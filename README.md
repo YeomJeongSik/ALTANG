@@ -1,2 +1,41 @@
 # ALTANG
-University Assignment in Computer Graphics
+
+C++20과 OpenGL 3.3 Core로 개발하는 알탕 프로젝트입니다.
+
+## 빌드와 실행
+
+Windows에서 Visual Studio의 C++ 데스크톱 개발 도구와 Windows SDK, CMake 3.28 이상, Ninja가 필요합니다.
+Visual Studio에서는 ALTANG_proj/ALTANG_proj.slnx를 열고 Debug x64에서 F5로 실행합니다. 솔루션은 저장소 루트에 있는 CMake 프리셋으로 빌드합니다.
+터미널을 사용할 때는 x64 Developer PowerShell에서 저장소 루트로 이동합니다.
+
+~~~powershell
+cmake --preset debug
+cmake --build --preset debug
+ctest --preset debug
+./out/debug/bin/Debug/altang_player.exe
+~~~
+
+Release 빌드는 위 명령의 프리셋을 release로 바꿉니다. 실행 파일은 out/release/bin/Release/altang_player.exe에 생성됩니다.
+스모크 테스트는 숨겨진 OpenGL 창에서 3프레임을 그리고 중앙 픽셀 색을 확인합니다.
+
+CPU 전용 구성은 그래픽 라이브러리 없이 게임 코드를 빌드하는 경로입니다. 007에서는 구성과 빌드 명령을 확인하고, 게임 구현 단계에서 CPU 타깃과 CTest를 등록합니다.
+
+~~~powershell
+cmake --preset cpu
+cmake --build --preset cpu
+~~~
+
+| 경로 | 역할 |
+|---|---|
+| ALTANG_proj/ | Visual Studio 솔루션과 실행 진입점 |
+| app/ | B 담당. 애플리케이션과 프레임 루프 |
+| platform/ | B 담당. GLFW 창, 이벤트, 컨텍스트 관리 |
+| render/ | B 담당. OpenGL 초기화와 화면 출력 |
+| game/ | A 담당 게임 코드. B가 관리하는 CMakeLists.txt에서 A의 Alkkagi.cmake를 연결 |
+
+그래픽 빌드를 처음 구성할 때 다음 배포 파일을 받습니다. 버전과 SHA-256은 [Dependencies.cmake](cmake/Dependencies.cmake)에 기록했습니다.
+
+| 라이브러리 | 버전 | 원본 라이선스 |
+|---|---|---|
+| GLFW | 3.4 | [LICENSE.md](https://github.com/glfw/glfw/blob/3.4/LICENSE.md) |
+| GLEW | 2.2.0 | [LICENSE.txt](https://github.com/nigels-com/glew/blob/glew-2.2.0/LICENSE.txt) |

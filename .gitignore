@@ -9,3 +9,8 @@
 /ALTANG_proj/x64/
 /ALTANG_proj/Debug/
 /ALTANG_proj/Release/
+
+# Native CMake build output and local presets
+/native/out/
+/out/
+/CMakeUserPresets.json

@@ -1,0 +1,76 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 28,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "debug",
+      "displayName": "Native Debug",
+      "generator": "Ninja Multi-Config",
+      "binaryDir": "${sourceDir}/out/${presetName}",
+      "cacheVariables": {
+        "BUILD_TESTING": "ON",
+        "ALTANG_BUILD_GRAPHICS": "ON"
+      }
+    },
+    {
+      "name": "release",
+      "inherits": "debug",
+      "displayName": "Native Release",
+      "binaryDir": "${sourceDir}/out/${presetName}"
+    },
+    {
+      "name": "cpu",
+      "inherits": "debug",
+      "displayName": "CPU only",
+      "binaryDir": "${sourceDir}/out/${presetName}",
+      "cacheVariables": {
+        "ALTANG_BUILD_GRAPHICS": "OFF"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "debug",
+      "configurePreset": "debug",
+      "configuration": "Debug"
+    },
+    {
+      "name": "release",
+      "configurePreset": "release",
+      "configuration": "Release"
+    },
+    {
+      "name": "cpu",
+      "configurePreset": "cpu",
+      "configuration": "Debug"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "debug",
+      "configurePreset": "debug",
+      "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "release",
+      "configurePreset": "release",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    }
+  ]
+}

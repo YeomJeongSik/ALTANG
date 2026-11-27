@@ -1,0 +1,31 @@
+cmake_minimum_required(VERSION 3.28)
+project(ALTANG VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+
+option(ALTANG_BUILD_GRAPHICS "Build the OpenGL application" ON)
+include(CTest)
+
+add_library(altang_build_options INTERFACE)
+target_compile_definitions(altang_build_options INTERFACE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(altang_build_options INTERFACE /W4 /permissive- /utf-8)
+endif()
+
+add_subdirectory(game)
+
+if(ALTANG_BUILD_GRAPHICS)
+    if(NOT WIN32)
+        message(FATAL_ERROR "The initial graphics target supports Windows x64.")
+    endif()
+    if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+        message(FATAL_ERROR "Select an x64 compiler environment.")
+    endif()
+    include(cmake/Dependencies.cmake)
+    add_subdirectory(platform)
+    add_subdirectory(render)
+    add_subdirectory(app)
+endif()
