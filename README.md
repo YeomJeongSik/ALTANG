@@ -39,3 +39,5 @@ cmake --build --preset cpu
 |---|---|---|
 | GLFW | 3.4 | [LICENSE.md](https://github.com/glfw/glfw/blob/3.4/LICENSE.md) |
 | GLEW | 2.2.0 | [LICENSE.txt](https://github.com/nigels-com/glew/blob/glew-2.2.0/LICENSE.txt) |
+
+A·B의 작업 경계와 게임 데이터는 [공통 개발 규격](document/공통_개발_규격.md)을 참고합니다.
