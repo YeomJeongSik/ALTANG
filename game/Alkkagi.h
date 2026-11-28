@@ -48,6 +48,8 @@ struct BattleState {
     BattlePhase phase;
     std::vector<StoneState> stones;
     std::uint32_t rngState = defaultBattleSeed;
+    std::size_t launchedStoneId = 0;
+    std::vector<std::size_t> damagedStoneIds{};
 };
 
 bool isOutsideBattlefield(Position center);

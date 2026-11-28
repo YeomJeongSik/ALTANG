@@ -144,6 +144,133 @@ bool checkLaunchVariants(const std::vector<altang::StoneSetup>& placement) {
     return true;
 }
 
+bool checkCollisions() {
+    std::vector<altang::StoneSetup> placement{
+        {altang::Team::Player, {240, 450}, 100},
+        {altang::Team::Player, {520, 450}, 100},
+        {altang::Team::Player, {650, 470}, 100},
+        {altang::Team::Enemy, {284, 450}, 100},
+        {altang::Team::Enemy, {328, 450}, 100},
+    };
+    altang::BattleState battle{};
+    if (!altang::startFirstBattle(altang::Team::Player, placement, battle, 123456789) ||
+        !altang::launchStone(battle, 1, 0, 0.3)) {
+        std::cerr << "Could not set up the reference collision.\n";
+        return false;
+    }
+
+    for (int tick = 1; tick <= 3; ++tick) {
+        altang::stepBattleMotion(battle);
+    }
+    const double directTargetHp = 74.93557186668397;
+    if (battle.stones.size() != 5 || !closeEnough(battle.stones[3].hp, directTargetHp) ||
+        !matchesMotion(battle.stones[3], 284.6978879282617, 449.9972998017377,
+                       195.0174461448254, -0.7545420229740414) ||
+        !matchesMotion(battle.stones[4], 328, 450, 0, 0)) {
+        std::cerr << "Direct hit did not match the WebGL reference.\n";
+        return false;
+    }
+
+    for (int tick = 4; tick <= 6; ++tick) {
+        altang::stepBattleMotion(battle);
+    }
+    if (!closeEnough(battle.stones[3].hp, directTargetHp) || battle.stones[4].hp != 100 ||
+        !matchesMotion(battle.stones[4], 328.7584934955426, 450.0004207220503,
+                       174.18623217547554, 0.09661782094591295)) {
+        std::cerr << "Chain hit must transmit velocity without direct damage.\n";
+        return false;
+    }
+
+    battle.stones[0].position = {240, 450};
+    battle.stones[0].velocity = {120, 0};
+    battle.stones[3].position = {280, 450};
+    battle.stones[3].velocity = {};
+    altang::stepBattleMotion(battle);
+    if (!closeEnough(battle.stones[3].hp, directTargetHp) || battle.stones[3].velocity.x <= 0.0) {
+        std::cerr << "A repeated contact must push without a second damage charge.\n";
+        return false;
+    }
+
+    placement[3].hp = 20;
+    if (!altang::startFirstBattle(altang::Team::Player, placement, battle, 123456789) ||
+        !altang::launchStone(battle, 1, 0, 0.3)) {
+        std::cerr << "Could not set up a lethal hit.\n";
+        return false;
+    }
+    for (int tick = 1; tick <= 3; ++tick) {
+        altang::stepBattleMotion(battle);
+    }
+    if (battle.stones.size() != 4 || battle.stones.back().id != 5 || battle.stones.back().hp != 100) {
+        std::cerr << "Lethal damage must remove the target without renumbering survivors.\n";
+        return false;
+    }
+
+    placement[1].position = {284, 450};
+    placement[3].position = {480, 150};
+    if (!altang::startFirstBattle(altang::Team::Player, placement, battle, 123456789) ||
+        !altang::launchStone(battle, 1, 0, 0.3)) {
+        std::cerr << "Could not set up a friendly contact.\n";
+        return false;
+    }
+    for (int tick = 1; tick <= 3; ++tick) {
+        altang::stepBattleMotion(battle);
+    }
+    if (battle.stones[1].hp != 100 || battle.stones[1].velocity.x <= 0.0) {
+        std::cerr << "A friendly collision must transmit velocity without damage.\n";
+        return false;
+    }
+
+    return true;
+}
+
+bool checkFieldOutRemoval(const std::vector<altang::StoneSetup>& placement) {
+    altang::BattleState battle{};
+    if (!altang::startFirstBattle(altang::Team::Player, placement, battle) ||
+        !altang::launchStone(battle, 1, 0, 0.3)) {
+        std::cerr << "Could not set up field-out replay.\n";
+        return false;
+    }
+    battle.stones.front().position = {911, 450};
+    battle.stones.front().velocity = {120, 0};
+    altang::stepBattleMotion(battle);
+    if (battle.stones.size() != 4 || battle.stones.front().position.x != 912.0) {
+        std::cerr << "A center exactly on the boundary must remain on the board.\n";
+        return false;
+    }
+
+    altang::stepBattleMotion(battle);
+    if (battle.stones.size() != 3 || battle.stones.front().id != 2) {
+        std::cerr << "A stone whose center crosses the boundary must be removed.\n";
+        return false;
+    }
+
+    if (!altang::startFirstBattle(altang::Team::Player, placement, battle) ||
+        !altang::launchStone(battle, 1, 0, 0.3)) {
+        std::cerr << "Could not set up survivor containment.\n";
+        return false;
+    }
+    battle.stones.back().position = {913, 150};
+    battle.stones.front().position = {912, 450};
+    battle.stones.front().velocity = {120, 0};
+    altang::stepBattleMotion(battle);
+    if (battle.stones.size() != 2 || battle.stones.front().id != 2) {
+        std::cerr << "Simultaneous field-outs must remove both out-of-bounds stones.\n";
+        return false;
+    }
+
+    battle.stones.front().position = {912, 450};
+    battle.stones.front().velocity = {120, 30};
+    battle.phase = altang::BattlePhase::Moving;
+    altang::stepBattleMotion(battle);
+    if (battle.stones.size() != 2 || battle.stones.front().position.x != 912.0 ||
+        battle.stones.front().velocity.x != 0.0 || battle.stones.front().velocity.y <= 0.0) {
+        std::cerr << "Survivors must stop at the boundary only on the affected axis.\n";
+        return false;
+    }
+
+    return true;
+}
+
 }
 
 int main() {
@@ -211,7 +338,8 @@ int main() {
         }
     }
 
-    if (!checkMotionReplay(placement) || !checkLaunchVariants(placement)) {
+    if (!checkMotionReplay(placement) || !checkLaunchVariants(placement) ||
+        !checkCollisions() || !checkFieldOutRemoval(placement)) {
         return 1;
     }
 }

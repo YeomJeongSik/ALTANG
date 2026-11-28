@@ -13,6 +13,16 @@ constexpr double maxLaunchSpeed = 720.0;
 constexpr double damping = 1.4;
 constexpr double stopSpeed = 6.0;
 constexpr double stopDelaySeconds = 0.2;
+constexpr double restitution = 0.85;
+constexpr double maxCollisionSpeed = 1000.0;
+constexpr int separationPasses = 4;
+constexpr double overlapTolerance = 0.001;
+
+struct CollisionChange {
+    Position displacement{};
+    Position velocity{};
+    double damage = 0.0;
+};
 
 double nextRandom(std::uint32_t& state) {
     state ^= state << 13;
@@ -23,6 +33,134 @@ double nextRandom(std::uint32_t& state) {
 
 bool isTeam(Team team) {
     return team == Team::Player || team == Team::Enemy;
+}
+
+bool hasBothTeams(const std::vector<StoneState>& stones) {
+    bool hasPlayer = false;
+    bool hasEnemy = false;
+    for (const auto& stone : stones) {
+        hasPlayer = hasPlayer || stone.team == Team::Player;
+        hasEnemy = hasEnemy || stone.team == Team::Enemy;
+    }
+    return hasPlayer && hasEnemy;
+}
+
+void resolveFieldOuts(std::vector<StoneState>& stones) {
+    if (hasBothTeams(stones)) {
+        std::erase_if(stones, [](const StoneState& stone) { return isOutsideBattlefield(stone.position); });
+        if (hasBothTeams(stones)) {
+            return;
+        }
+    }
+
+    // Once one team is gone, keep the survivors on the board.
+    for (auto& stone : stones) {
+        if (stone.position.x < board::left || stone.position.x > board::right) {
+            stone.position.x = std::clamp(stone.position.x, board::left, board::right);
+            stone.velocity.x = 0.0;
+        }
+        if (stone.position.y < board::top || stone.position.y > board::bottom) {
+            stone.position.y = std::clamp(stone.position.y, board::top, board::bottom);
+            stone.velocity.y = 0.0;
+        }
+    }
+}
+
+Position contactNormal(Position offset, double distance) {
+    return distance == 0.0 ? Position{1.0, 0.0} : Position{offset.x / distance, offset.y / distance};
+}
+
+void separateStones(std::vector<StoneState>& stones) {
+    for (int pass = 0; pass < separationPasses; ++pass) {
+        for (std::size_t i = 0; i < stones.size(); ++i) {
+            for (std::size_t j = i + 1; j < stones.size(); ++j) {
+                auto& a = stones[i];
+                auto& b = stones[j];
+                const Position offset{b.position.x - a.position.x, b.position.y - a.position.y};
+                const double distance = std::hypot(offset.x, offset.y);
+                const double overlap = a.radius + b.radius - distance;
+                if (overlap <= overlapTolerance) {
+                    continue;
+                }
+
+                const Position normal = contactNormal(offset, distance);
+                const Position displacement{normal.x * overlap / 2.0, normal.y * overlap / 2.0};
+                a.position.x -= displacement.x;
+                a.position.y -= displacement.y;
+                b.position.x += displacement.x;
+                b.position.y += displacement.y;
+            }
+        }
+    }
+}
+
+void resolveCollisions(BattleState& battle) {
+    auto& stones = battle.stones;
+    std::vector<CollisionChange> changes(stones.size());
+    // Read positions and velocities before applying any pair's result.
+    for (std::size_t i = 0; i < stones.size(); ++i) {
+        for (std::size_t j = i + 1; j < stones.size(); ++j) {
+            const auto& a = stones[i];
+            const auto& b = stones[j];
+            const Position offset{b.position.x - a.position.x, b.position.y - a.position.y};
+            const double distance = std::hypot(offset.x, offset.y);
+            const double overlap = a.radius + b.radius - distance;
+            if (overlap < 0.0) {
+                continue;
+            }
+
+            const Position normal = contactNormal(offset, distance);
+            const Position displacement{normal.x * overlap / 2.0, normal.y * overlap / 2.0};
+            changes[i].displacement.x -= displacement.x;
+            changes[i].displacement.y -= displacement.y;
+            changes[j].displacement.x += displacement.x;
+            changes[j].displacement.y += displacement.y;
+
+            const double closingSpeed = (a.velocity.x - b.velocity.x) * normal.x +
+                (a.velocity.y - b.velocity.y) * normal.y;
+            if (closingSpeed <= 0.0) {
+                continue;
+            }
+
+            const double impulse = (1.0 + restitution) * closingSpeed / 2.0;
+            changes[i].velocity.x -= impulse * normal.x;
+            changes[i].velocity.y -= impulse * normal.y;
+            changes[j].velocity.x += impulse * normal.x;
+            changes[j].velocity.y += impulse * normal.y;
+
+            if (a.team == b.team || (a.id != battle.launchedStoneId && b.id != battle.launchedStoneId)) {
+                continue;
+            }
+
+            const std::size_t targetIndex = a.id == battle.launchedStoneId ? j : i;
+            const std::size_t targetId = stones[targetIndex].id;
+            auto& damagedIds = battle.damagedStoneIds;
+            if (std::find(damagedIds.begin(), damagedIds.end(), targetId) == damagedIds.end()) {
+                changes[targetIndex].damage += std::min(8.0 + closingSpeed * 0.08, 80.0);
+                damagedIds.push_back(targetId);
+            }
+        }
+    }
+
+    for (std::size_t i = 0; i < stones.size(); ++i) {
+        auto& stone = stones[i];
+        const auto& change = changes[i];
+        stone.position.x += change.displacement.x;
+        stone.position.y += change.displacement.y;
+        stone.velocity.x += change.velocity.x;
+        stone.velocity.y += change.velocity.y;
+        const double speed = std::hypot(stone.velocity.x, stone.velocity.y);
+        if (speed > maxCollisionSpeed) {
+            stone.velocity.x *= maxCollisionSpeed / speed;
+            stone.velocity.y *= maxCollisionSpeed / speed;
+        }
+    }
+    separateStones(stones);
+
+    for (std::size_t i = 0; i < stones.size(); ++i) {
+        stones[i].hp -= changes[i].damage;
+    }
+    std::erase_if(stones, [](const StoneState& stone) { return stone.hp <= 0.0; });
 }
 
 }
@@ -107,6 +245,8 @@ bool launchStone(BattleState& battle, std::size_t stoneId, double angleDegrees, 
     for (auto& current : battle.stones) {
         current.stillSeconds = 0.0;
     }
+    battle.launchedStoneId = stoneId;
+    battle.damagedStoneIds.clear();
     battle.phase = BattlePhase::Moving;
     return true;
 }
@@ -116,11 +256,18 @@ void stepBattleMotion(BattleState& battle) {
         return;
     }
 
-    const double dampingFactor = std::exp(-damping * motionStepSeconds);
-    bool anyMoving = false;
     for (auto& stone : battle.stones) {
         stone.position.x += stone.velocity.x * motionStepSeconds;
         stone.position.y += stone.velocity.y * motionStepSeconds;
+    }
+
+    resolveFieldOuts(battle.stones);
+    resolveCollisions(battle);
+    resolveFieldOuts(battle.stones);
+
+    const double dampingFactor = std::exp(-damping * motionStepSeconds);
+    bool anyMoving = false;
+    for (auto& stone : battle.stones) {
         stone.velocity.x *= dampingFactor;
         stone.velocity.y *= dampingFactor;
 
