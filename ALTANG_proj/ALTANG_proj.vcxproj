@@ -39,6 +39,7 @@
     <ClCompile Include="..\game\Alkkagi.cpp" Condition="Exists('$(ProjectDir)..\game\Alkkagi.cpp')" />
     <ClCompile Include="..\game\tests\FirstBattleReplay.cpp" Condition="Exists('$(ProjectDir)..\game\tests\FirstBattleReplay.cpp')" />
     <ClCompile Include="..\game\tests\BattleRoundReplay.cpp" Condition="Exists('$(ProjectDir)..\game\tests\BattleRoundReplay.cpp')" />
+    <ClCompile Include="..\game\tests\BattleCommandReplay.cpp" Condition="Exists('$(ProjectDir)..\game\tests\BattleCommandReplay.cpp')" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\app\Application.h" />

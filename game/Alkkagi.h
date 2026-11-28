@@ -18,6 +18,14 @@ inline constexpr double normalStoneRadius = 20.0;
 
 enum class Team { Player, Enemy };
 enum class BattlePhase { AwaitingAction, Moving, MotionSettled, Won, Lost };
+enum class BattleCommand { Aim, Fire, CancelAim, Pause, Resume };
+
+struct PowerGauge {
+    double marker;
+    double center;
+    double halfWidth;
+    double power;
+};
 
 inline constexpr std::uint32_t defaultBattleSeed = 20261007;
 inline constexpr double motionStepSeconds = 1.0 / 120.0;
@@ -62,6 +70,12 @@ struct BattleState {
     StoneState attackerBeforeLaunch{};
     std::vector<StoneState> roundStartStones{};
     std::uint32_t roundStartRngState = defaultBattleSeed;
+    bool paused = false;
+    bool aiming = false;
+    double aimAngleDegrees = 270.0;
+    std::size_t actionTicks = 0;
+    std::size_t enemyTargetId = 0;
+    double enemyPower = 0.0;
 };
 
 bool isOutsideBattlefield(Position center);
@@ -71,5 +85,8 @@ bool launchStone(BattleState& battle, std::size_t stoneId, double angleDegrees, 
 void stepBattleMotion(BattleState& battle);
 bool finishBattleAction(BattleState& battle);
 bool restartBattleRound(BattleState& battle);
+PowerGauge getBattlePowerGauge(const BattleState& battle);
+bool applyBattleCommand(BattleState& battle, BattleCommand command, std::size_t stoneId = 0, double angleDegrees = 0.0);
+void stepBattleTick(BattleState& battle);
 
 }

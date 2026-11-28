@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <tuple>
 #include <utility>
 
 namespace altang {
@@ -17,6 +18,7 @@ constexpr double restitution = 0.85;
 constexpr double maxCollisionSpeed = 1000.0;
 constexpr int separationPasses = 4;
 constexpr double overlapTolerance = 0.001;
+constexpr std::size_t enemyWaitTicks = 60;
 
 struct CollisionChange {
     Position displacement{};
@@ -74,11 +76,83 @@ void rebuildPendingActions(BattleState& battle, Team firstSide) {
     }
 }
 
+const StoneState* activeStone(const BattleState& battle) {
+    if (battle.actionIndex >= battle.actionQueue.size()) {
+        return nullptr;
+    }
+    const auto id = battle.actionQueue[battle.actionIndex].stoneId;
+    const auto stone = std::find_if(battle.stones.begin(), battle.stones.end(), [id](const StoneState& candidate) {
+        return candidate.id == id && candidate.hp > 0.0;
+    });
+    return stone == battle.stones.end() ? nullptr : &*stone;
+}
+
+double segmentDistance(Position point, Position from, Position to) {
+    const Position offset{to.x - from.x, to.y - from.y};
+    const Position relative{point.x - from.x, point.y - from.y};
+    const double lengthSquared = offset.x * offset.x + offset.y * offset.y;
+    const double progress = lengthSquared == 0.0 ? 0.0 :
+        std::clamp((relative.x * offset.x + relative.y * offset.y) / lengthSquared, 0.0, 1.0);
+    return std::hypot(relative.x - progress * offset.x, relative.y - progress * offset.y);
+}
+
+void planEnemyShot(BattleState& battle, const StoneState& attacker) {
+    const StoneState* target = nullptr;
+    std::tuple<bool, double, double, std::size_t> bestRank{};
+    for (const auto& stone : battle.stones) {
+        if (stone.team != Team::Player || stone.hp <= 0.0) {
+            continue;
+        }
+        const bool blocked = std::any_of(battle.stones.begin(), battle.stones.end(), [&](const StoneState& other) {
+            return other.id != attacker.id && other.id != stone.id && other.hp > 0.0 &&
+                segmentDistance(other.position, attacker.position, stone.position) <= other.radius + attacker.radius;
+        });
+        const double distance = std::hypot(stone.position.x - attacker.position.x,
+                                           stone.position.y - attacker.position.y);
+        const double edge = std::min({stone.position.x - board::left, board::right - stone.position.x,
+                                      stone.position.y - board::top, board::bottom - stone.position.y});
+        const auto rank = blocked ? std::tuple{true, distance, 0.0, stone.id} :
+            std::tuple{false, edge, stone.hp, stone.id};
+        if (!target || rank < bestRank) {
+            target = &stone;
+            bestRank = rank;
+        }
+    }
+    if (!target) {
+        return;
+    }
+
+    const Position offset{target->position.x - attacker.position.x, target->position.y - attacker.position.y};
+    battle.enemyTargetId = target->id;
+    battle.aimAngleDegrees = std::fmod(std::atan2(offset.y, offset.x) * 180.0 / std::numbers::pi + 360.0, 360.0);
+    const double distance = std::max(0.0, std::hypot(offset.x, offset.y) - attacker.radius - target->radius);
+    battle.enemyPower = std::clamp(damping * (distance + 70.0) / maxLaunchSpeed, 0.25, 1.0);
+}
+
+void beginAction(BattleState& battle) {
+    battle.currentTurn = battle.actionQueue[battle.actionIndex].team;
+    battle.phase = BattlePhase::AwaitingAction;
+    battle.paused = false;
+    battle.aiming = false;
+    battle.aimAngleDegrees = battle.currentTurn == Team::Player ? 270.0 : 90.0;
+    battle.actionTicks = 0;
+    battle.enemyTargetId = 0;
+    battle.enemyPower = 0.0;
+    if (battle.currentTurn == Team::Enemy) {
+        if (const StoneState* attacker = activeStone(battle)) {
+            planEnemyShot(battle, *attacker);
+        }
+    }
+}
+
+bool isTerminal(const BattleState& battle) {
+    return battle.phase == BattlePhase::Won || battle.phase == BattlePhase::Lost;
+}
+
 void prepareRound(BattleState& battle) {
     battle.actionIndex = 0;
     rebuildPendingActions(battle, battle.firstTeam);
-    battle.currentTurn = battle.actionQueue.front().team;
-    battle.phase = BattlePhase::AwaitingAction;
+    beginAction(battle);
     battle.launchedStoneId = 0;
     battle.damagedStoneIds.clear();
     battle.attackerBeforeLaunch = {};
@@ -266,7 +340,7 @@ bool startFirstBattle(Team firstTeam, const std::vector<StoneSetup>& placement, 
 }
 
 bool launchStone(BattleState& battle, std::size_t stoneId, double angleDegrees, double power, bool perfect) {
-    if (battle.phase != BattlePhase::AwaitingAction ||
+    if (battle.paused || battle.phase != BattlePhase::AwaitingAction ||
         !std::isfinite(angleDegrees) || angleDegrees < 0.0 || angleDegrees >= 360.0 ||
         !std::isfinite(power) || power <= 0.0 || power > 1.0 ||
         battle.actionIndex >= battle.actionQueue.size() ||
@@ -298,12 +372,13 @@ bool launchStone(BattleState& battle, std::size_t stoneId, double angleDegrees, 
     }
     battle.launchedStoneId = stoneId;
     battle.damagedStoneIds.clear();
+    battle.aiming = false;
     battle.phase = BattlePhase::Moving;
     return true;
 }
 
 void stepBattleMotion(BattleState& battle) {
-    if (battle.phase != BattlePhase::Moving) {
+    if (battle.paused || battle.phase != BattlePhase::Moving) {
         return;
     }
 
@@ -339,7 +414,7 @@ void stepBattleMotion(BattleState& battle) {
 }
 
 bool finishBattleAction(BattleState& battle) {
-    if (battle.phase != BattlePhase::MotionSettled) {
+    if (battle.paused || battle.phase != BattlePhase::MotionSettled) {
         return false;
     }
 
@@ -373,8 +448,7 @@ bool finishBattleAction(BattleState& battle) {
     if (battle.actionIndex >= battle.actionQueue.size()) {
         beginRound(battle);
     } else {
-        battle.currentTurn = battle.actionQueue[battle.actionIndex].team;
-        battle.phase = BattlePhase::AwaitingAction;
+        beginAction(battle);
     }
     return true;
 }
@@ -388,6 +462,93 @@ bool restartBattleRound(BattleState& battle) {
     battle.rngState = battle.roundStartRngState;
     prepareRound(battle);
     return true;
+}
+
+PowerGauge getBattlePowerGauge(const BattleState& battle) {
+    const double elapsed = static_cast<double>(battle.actionTicks) * motionStepSeconds;
+    const double marker = 0.5 - 0.5 * std::cos(elapsed * std::numbers::pi / 2.7);
+    const double center = 0.5 + 0.3 * std::sin(elapsed * std::numbers::pi * 2.0 / 3.2);
+    constexpr double halfWidth = 0.07;
+    const double power = std::clamp(1.0 - std::max(0.0, std::abs(marker - center) - halfWidth) / 0.65, 0.1, 1.0);
+    return {marker, center, halfWidth, power};
+}
+
+bool applyBattleCommand(BattleState& battle, BattleCommand command, std::size_t stoneId, double angleDegrees) {
+    if (battle.round == 0 || isTerminal(battle)) {
+        return false;
+    }
+
+    if (command == BattleCommand::Pause || command == BattleCommand::Resume) {
+        const bool pause = command == BattleCommand::Pause;
+        if (battle.paused == pause) {
+            return false;
+        }
+        battle.paused = pause;
+        if (pause) {
+            battle.aiming = false;
+        }
+        return true;
+    }
+
+    if (battle.paused || battle.phase != BattlePhase::AwaitingAction || battle.currentTurn != Team::Player) {
+        return false;
+    }
+
+    const StoneState* actor = activeStone(battle);
+    if (!actor) {
+        return false;
+    }
+    if (command == BattleCommand::CancelAim) {
+        if (!battle.aiming || (stoneId != 0 && stoneId != actor->id)) {
+            return false;
+        }
+        battle.aiming = false;
+        return true;
+    }
+    if (stoneId != actor->id) {
+        return false;
+    }
+
+    switch (command) {
+    case BattleCommand::Aim:
+        if (!std::isfinite(angleDegrees) || angleDegrees < 0.0 || angleDegrees >= 360.0) {
+            return false;
+        }
+        battle.aimAngleDegrees = angleDegrees;
+        battle.aiming = true;
+        return true;
+    case BattleCommand::Fire: {
+        const auto gauge = getBattlePowerGauge(battle);
+        return launchStone(battle, stoneId, battle.aimAngleDegrees, gauge.power, gauge.power == 1.0);
+    }
+    default:
+        return false;
+    }
+}
+
+void stepBattleTick(BattleState& battle) {
+    if (battle.paused || isTerminal(battle)) {
+        return;
+    }
+    if (battle.phase == BattlePhase::Moving) {
+        stepBattleMotion(battle);
+    }
+    if (battle.phase == BattlePhase::MotionSettled) {
+        finishBattleAction(battle);
+        return;
+    }
+    if (battle.phase != BattlePhase::AwaitingAction) {
+        return;
+    }
+
+    const StoneState* actor = activeStone(battle);
+    if (!actor) {
+        return;
+    }
+    ++battle.actionTicks;
+    if (battle.currentTurn == Team::Enemy && battle.actionTicks >= enemyWaitTicks && battle.enemyTargetId != 0) {
+        launchStone(battle, actor->id, battle.aimAngleDegrees, battle.enemyPower);
+    }
 }
 
 }
