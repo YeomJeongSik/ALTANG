@@ -24,6 +24,7 @@
     <ClCompile Include="..\render\RenderDevice.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="..\game\Alkkagi.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="..\game\BattleProgression.cpp"><Filter>소스 파일</Filter></ClCompile>
+    <ClCompile Include="..\game\BattleMaterials.cpp"><Filter>소스 파일</Filter></ClCompile>
     <ClCompile Include="..\game\tests\FirstBattleReplay.cpp"><Filter>소스 파일\테스트</Filter></ClCompile>
     <ClCompile Include="..\game\tests\BattleRoundReplay.cpp"><Filter>소스 파일\테스트</Filter></ClCompile>
     <ClCompile Include="..\game\tests\BattleCommandReplay.cpp"><Filter>소스 파일\테스트</Filter></ClCompile>
@@ -35,5 +36,6 @@
     <ClInclude Include="..\render\RenderDevice.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="..\game\Alkkagi.h"><Filter>헤더 파일</Filter></ClInclude>
     <ClInclude Include="..\game\BattleProgression.h"><Filter>헤더 파일</Filter></ClInclude>
+    <ClInclude Include="..\game\BattleMaterials.h"><Filter>헤더 파일</Filter></ClInclude>
   </ItemGroup>
 </Project>

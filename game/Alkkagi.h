@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -66,6 +67,12 @@ struct StoneSetup {
     double hp;
 };
 
+struct ShockState {
+    Team sourceTeam;
+    bool canRelay;
+    std::size_t expiresAfterAction;
+};
+
 struct StoneState {
     std::size_t id;
     Team team;
@@ -79,6 +86,32 @@ struct StoneState {
     double basePush = 0.0;
     int priority = 10;
     StoneMaterial material = StoneMaterial::None;
+    bool boss = false;
+    std::size_t bornRound = 0;
+    std::size_t completedActions = 0;
+    double rockGrowth = 0.0;
+    double pushBuff = 0.0;
+    double resistBuff = 0.0;
+    bool activeUsed = false;
+    int corrosionTier = 0;
+    std::size_t corrosionExpires = 0;
+    double iceContact = 0.0;
+    std::size_t iceContactExpires = 0;
+    bool iceZone = false;
+    std::optional<ShockState> shock{};
+};
+
+struct StoneTrail {
+    std::size_t owner;
+    Position from;
+    Position to;
+};
+
+struct MaterialBattleState {
+    std::vector<StoneTrail> trails;
+    std::size_t iceTicks = 0;
+    std::size_t electricTicks = 0;
+    std::size_t action = 0;
 };
 
 struct ActionSlot {
@@ -115,6 +148,13 @@ struct BattleState {
     std::array<int, 7> materialLevelsBeforeLaunch{};
     std::vector<RewardCard> rewardChoices{};
     bool rewardSelected = false;
+    std::size_t bossActions = 0;
+    std::size_t roundStartBossActions = 0;
+    std::array<int, 7> roundStartEnemyLevels{};
+    MaterialBattleState materialBattle{};
+    MaterialBattleState roundStartMaterialBattle{};
+    std::vector<std::array<std::size_t, 3>> materialContacts{};
+    bool endAbilityApplied = false;
 };
 
 bool isOutsideBattlefield(Position center);
@@ -130,5 +170,6 @@ void stepBattleTick(BattleState& battle);
 double battleMaxHP(const BattleState& battle, const StoneState& stone);
 bool confirmBattleReward(BattleState& battle, std::size_t expectedStage, std::string_view key, std::size_t targetId = 0);
 bool advanceBattleStage(BattleState& battle, std::size_t expectedStage);
+bool useBattleActive(BattleState& battle, ActiveItem item, std::size_t actorId);
 
 }

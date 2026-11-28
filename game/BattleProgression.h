@@ -5,7 +5,8 @@
 namespace altang::progression {
 
 double nextRandom(std::uint32_t& state);
-void purgePlayerMaterials(BattleState& battle);
+void purgeMaterials(BattleState& battle);
+void summonAfterBossAction(BattleState& battle, const StoneState& boss);
 void prepareRewards(BattleState& battle);
 void prepareNextStage(BattleState& battle);
 
