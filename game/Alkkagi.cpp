@@ -35,14 +35,60 @@ bool isTeam(Team team) {
     return team == Team::Player || team == Team::Enemy;
 }
 
+bool hasLivingStone(const std::vector<StoneState>& stones, Team team) {
+    return std::any_of(stones.begin(), stones.end(), [team](const StoneState& stone) {
+        return stone.team == team && stone.hp > 0.0;
+    });
+}
+
 bool hasBothTeams(const std::vector<StoneState>& stones) {
-    bool hasPlayer = false;
-    bool hasEnemy = false;
-    for (const auto& stone : stones) {
-        hasPlayer = hasPlayer || stone.team == Team::Player;
-        hasEnemy = hasEnemy || stone.team == Team::Enemy;
+    return hasLivingStone(stones, Team::Player) && hasLivingStone(stones, Team::Enemy);
+}
+
+bool hasLivingStone(const std::vector<StoneState>& stones, std::size_t id) {
+    return std::any_of(stones.begin(), stones.end(), [id](const StoneState& stone) {
+        return stone.id == id && stone.hp > 0.0;
+    });
+}
+
+void rebuildPendingActions(BattleState& battle, Team firstSide) {
+    battle.actionQueue.resize(battle.actionIndex);
+    std::vector<ActionSlot> first;
+    std::vector<ActionSlot> second;
+    for (const auto& stone : battle.stones) {
+        const bool alreadyActed = std::any_of(battle.actionQueue.begin(), battle.actionQueue.end(),
+            [&stone](const ActionSlot& slot) { return slot.stoneId == stone.id; });
+        if (stone.hp > 0.0 && !alreadyActed) {
+            auto& side = stone.team == firstSide ? first : second;
+            side.push_back({stone.id, stone.team});
+        }
     }
-    return hasPlayer && hasEnemy;
+
+    for (std::size_t index = 0; index < std::max(first.size(), second.size()); ++index) {
+        if (index < first.size()) {
+            battle.actionQueue.push_back(first[index]);
+        }
+        if (index < second.size()) {
+            battle.actionQueue.push_back(second[index]);
+        }
+    }
+}
+
+void prepareRound(BattleState& battle) {
+    battle.actionIndex = 0;
+    rebuildPendingActions(battle, battle.firstTeam);
+    battle.currentTurn = battle.actionQueue.front().team;
+    battle.phase = BattlePhase::AwaitingAction;
+    battle.launchedStoneId = 0;
+    battle.damagedStoneIds.clear();
+    battle.attackerBeforeLaunch = {};
+}
+
+void beginRound(BattleState& battle) {
+    ++battle.round;
+    battle.roundStartStones = battle.stones;
+    battle.roundStartRngState = battle.rngState;
+    prepareRound(battle);
 }
 
 void resolveFieldOuts(std::vector<StoneState>& stones) {
@@ -213,6 +259,8 @@ bool startFirstBattle(Team firstTeam, const std::vector<StoneSetup>& placement, 
         return false;
     }
 
+    battle.firstTeam = firstTeam;
+    beginRound(battle);
     result = std::move(battle);
     return true;
 }
@@ -220,7 +268,9 @@ bool startFirstBattle(Team firstTeam, const std::vector<StoneSetup>& placement, 
 bool launchStone(BattleState& battle, std::size_t stoneId, double angleDegrees, double power, bool perfect) {
     if (battle.phase != BattlePhase::AwaitingAction ||
         !std::isfinite(angleDegrees) || angleDegrees < 0.0 || angleDegrees >= 360.0 ||
-        !std::isfinite(power) || power <= 0.0 || power > 1.0) {
+        !std::isfinite(power) || power <= 0.0 || power > 1.0 ||
+        battle.actionIndex >= battle.actionQueue.size() ||
+        battle.actionQueue[battle.actionIndex].stoneId != stoneId) {
         return false;
     }
 
@@ -241,6 +291,7 @@ bool launchStone(BattleState& battle, std::size_t stoneId, double angleDegrees, 
     const double finalPower = perfect ? 1.0 : std::clamp(power + powerOffset, 0.0, 1.0);
     const double speed = maxLaunchSpeed * finalPower;
 
+    battle.attackerBeforeLaunch = *stone;
     stone->velocity = {std::cos(radians) * speed, std::sin(radians) * speed};
     for (auto& current : battle.stones) {
         current.stillSeconds = 0.0;
@@ -285,6 +336,58 @@ void stepBattleMotion(BattleState& battle) {
     if (!anyMoving) {
         battle.phase = BattlePhase::MotionSettled;
     }
+}
+
+bool finishBattleAction(BattleState& battle) {
+    if (battle.phase != BattlePhase::MotionSettled) {
+        return false;
+    }
+
+    const bool playerAlive = hasLivingStone(battle.stones, Team::Player);
+    const bool enemyAlive = hasLivingStone(battle.stones, Team::Enemy);
+    if (!playerAlive || !enemyAlive) {
+        const bool playerAttacked = battle.attackerBeforeLaunch.id != 0 &&
+            battle.attackerBeforeLaunch.team == Team::Player;
+        const bool won = playerAlive || (!enemyAlive && playerAttacked);
+        if (won && !playerAlive) {
+            StoneState survivor = battle.attackerBeforeLaunch;
+            survivor.position = {480.0, 470.0};
+            survivor.hp = 1.0;
+            survivor.velocity = {};
+            survivor.stillSeconds = 0.0;
+            battle.stones.push_back(survivor);
+        }
+        battle.actionQueue.clear();
+        battle.actionIndex = 0;
+        battle.phase = won ? BattlePhase::Won : BattlePhase::Lost;
+        return true;
+    }
+
+    ++battle.actionIndex;
+    if (battle.actionIndex < battle.actionQueue.size()) {
+        const ActionSlot next = battle.actionQueue[battle.actionIndex];
+        if (!hasLivingStone(battle.stones, next.stoneId)) {
+            rebuildPendingActions(battle, next.team);
+        }
+    }
+    if (battle.actionIndex >= battle.actionQueue.size()) {
+        beginRound(battle);
+    } else {
+        battle.currentTurn = battle.actionQueue[battle.actionIndex].team;
+        battle.phase = BattlePhase::AwaitingAction;
+    }
+    return true;
+}
+
+bool restartBattleRound(BattleState& battle) {
+    if (battle.roundStartStones.empty()) {
+        return false;
+    }
+
+    battle.stones = battle.roundStartStones;
+    battle.rngState = battle.roundStartRngState;
+    prepareRound(battle);
+    return true;
 }
 
 }
