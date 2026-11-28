@@ -15,12 +15,12 @@ namespace {
 
 void readInitialBattle() {
 #if ALTANG_HAS_GAME
-    // This is the 11b connection fixture, not the game's default placement.
+    // Use a valid connection fixture on the reference board.
     const std::vector<StoneSetup> placement{
-        {Team::Player, {1, 2}, 10},
-        {Team::Player, {3, 4}, 20},
-        {Team::Player, {5, 6}, 30},
-        {Team::Enemy, {7, 8}, 40},
+        {Team::Player, {240, 450}, 10},
+        {Team::Player, {480, 450}, 20},
+        {Team::Player, {720, 450}, 30},
+        {Team::Enemy, {480, 150}, 40},
     };
     BattleState battle{};
     if (!startFirstBattle(Team::Enemy, placement, battle)) {

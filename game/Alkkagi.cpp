@@ -14,6 +14,12 @@ bool isTeam(Team team) {
 
 }
 
+bool isOutsideBattlefield(Position center) {
+    return !std::isfinite(center.x) || !std::isfinite(center.y) ||
+        center.x < board::left || center.x > board::right ||
+        center.y < board::top || center.y > board::bottom;
+}
+
 bool startFirstBattle(
     Team firstTeam, const std::vector<StoneSetup>& placement, BattleState& result) {
     if (!isTeam(firstTeam)) {
@@ -26,10 +32,20 @@ bool startFirstBattle(
     std::size_t enemyCount = 0;
 
     for (const StoneSetup& stone : placement) {
-        if (!isTeam(stone.team) || !std::isfinite(stone.position.x) ||
-            !std::isfinite(stone.position.y) || !std::isfinite(stone.hp) ||
-            stone.hp <= 0.0) {
+        const Position center = stone.position;
+        const double radius = board::normalStoneRadius;
+        if (!isTeam(stone.team) || !std::isfinite(center.x) || !std::isfinite(center.y) ||
+            !std::isfinite(stone.hp) || stone.hp <= 0.0 ||
+            center.x < board::left + radius || center.x > board::right - radius ||
+            center.y < board::top + radius || center.y > board::bottom - radius) {
             return false;
+        }
+
+        for (const StoneState& other : battle.stones) {
+            if (std::hypot(center.x - other.position.x, center.y - other.position.y) <
+                radius + other.radius) {
+                return false;
+            }
         }
 
         if (stone.team == Team::Player) {
@@ -39,7 +55,7 @@ bool startFirstBattle(
         }
 
         battle.stones.push_back({
-            battle.stones.size() + 1, stone.team, stone.position, stone.hp
+            battle.stones.size() + 1, stone.team, center, stone.hp, radius
         });
     }
 
