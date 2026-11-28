@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace altang {
@@ -16,7 +17,10 @@ inline constexpr double normalStoneRadius = 20.0;
 }
 
 enum class Team { Player, Enemy };
-enum class BattlePhase { AwaitingAction };
+enum class BattlePhase { AwaitingAction, Moving, MotionSettled };
+
+inline constexpr std::uint32_t defaultBattleSeed = 20261007;
+inline constexpr double motionStepSeconds = 1.0 / 120.0;
 
 struct Position {
     double x;
@@ -35,17 +39,21 @@ struct StoneState {
     Position position;
     double hp;
     double radius = board::normalStoneRadius;
+    Position velocity{};
+    double stillSeconds = 0.0;
 };
 
 struct BattleState {
     Team currentTurn;
     BattlePhase phase;
     std::vector<StoneState> stones;
+    std::uint32_t rngState = defaultBattleSeed;
 };
 
 bool isOutsideBattlefield(Position center);
 
-bool startFirstBattle(
-    Team firstTeam, const std::vector<StoneSetup>& placement, BattleState& result);
+bool startFirstBattle(Team firstTeam, const std::vector<StoneSetup>& placement, BattleState& result, std::uint32_t seed = defaultBattleSeed);
+bool launchStone(BattleState& battle, std::size_t stoneId, double angleDegrees, double power, bool perfect = false);
+void stepBattleMotion(BattleState& battle);
 
 }
