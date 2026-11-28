@@ -1,0 +1,17 @@
+# B import services are CPU-only and do not link GLFW/OpenGL or the game.
+add_library(altang_core STATIC "${PROJECT_SOURCE_DIR}/native/core/Json.cpp")
+target_include_directories(altang_core PUBLIC "${PROJECT_SOURCE_DIR}/native/core")
+target_include_directories(altang_core SYSTEM PUBLIC "${PROJECT_SOURCE_DIR}/native/third_party/json/single_include")
+target_link_libraries(altang_core PUBLIC altang_build_options PRIVATE bcrypt)
+add_library(ufbx STATIC "${PROJECT_SOURCE_DIR}/native/third_party/ufbx/ufbx.c")
+target_include_directories(ufbx PUBLIC "${PROJECT_SOURCE_DIR}/native/third_party/ufbx")
+add_library(altang_model STATIC "${PROJECT_SOURCE_DIR}/native/asset/ModelImport.cpp" "${PROJECT_SOURCE_DIR}/native/asset/Rig.cpp")
+target_include_directories(altang_model PUBLIC "${PROJECT_SOURCE_DIR}/native/asset" "${PROJECT_SOURCE_DIR}/native/contracts")
+target_include_directories(altang_model SYSTEM PUBLIC "${PROJECT_SOURCE_DIR}/native/third_party/glm")
+target_link_libraries(altang_model PUBLIC altang_core PRIVATE ufbx)
+if(BUILD_TESTING)
+    add_executable(altang_model_test "${PROJECT_SOURCE_DIR}/native/tests/cpu/ModelTest.cpp")
+    target_link_libraries(altang_model_test PRIVATE altang_model)
+    add_test(NAME model_import COMMAND altang_model_test
+        "${PROJECT_SOURCE_DIR}/reference/web/fixtures/enhanced/provided-static-7400.fbx")
+endif()

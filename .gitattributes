@@ -1,0 +1,2 @@
+/native/third_party/** -text -whitespace
+/reference/** -text -whitespace
