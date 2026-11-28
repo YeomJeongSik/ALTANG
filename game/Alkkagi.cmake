@@ -7,4 +7,12 @@ if(BUILD_TESTING)
     add_executable(altang_first_battle_replay tests/FirstBattleReplay.cpp)
     target_link_libraries(altang_first_battle_replay PRIVATE altang_game altang_build_options)
     add_test(NAME alkkagi_first_battle_replay COMMAND altang_first_battle_replay)
+
+    add_executable(altang_battle_round_replay tests/BattleRoundReplay.cpp)
+    target_link_libraries(altang_battle_round_replay PRIVATE altang_game altang_build_options)
+    add_test(NAME alkkagi_battle_round_replay COMMAND altang_battle_round_replay)
+
+    add_executable(altang_battle_command_replay tests/BattleCommandReplay.cpp)
+    target_link_libraries(altang_battle_command_replay PRIVATE altang_game altang_build_options)
+    add_test(NAME alkkagi_battle_command_replay COMMAND altang_battle_command_replay)
 endif()

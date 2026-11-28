@@ -3,6 +3,11 @@
 #include "platform/Window.h"
 #include "render/RenderDevice.h"
 #include "Json.h"
+#include "app/GameInput.h"
+#include "app/BattlePresentation.h"
+#include <glm/gtc/type_ptr.hpp>
+#include "platform/InputRouter.h"
+#include <algorithm>
 #include <windows.h>
 #include <wrl.h>
 #include <WebView2.h>
@@ -11,6 +16,7 @@
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 
 namespace altang {
 namespace {
@@ -50,21 +56,153 @@ struct State:std::enable_shared_from_this<State> {
     std::unique_ptr<RenderDevice> device;
     std::unique_ptr<BaselineScene> scene;
     BattleState battle=baselineBattle();
+    InputRouter input;
+    GameInput commands;
+    BattlePresentation presentation;
+    bool battleStarted{};
+    std::uint64_t battleTicks{};
+    double tickRemainder{};
     bool threeD{};unsigned initialCalls{},renderCalls{};
     const std::filesystem::path resources=runtimeResources();
     static constexpr const wchar_t* page=L"https://altang.local/native.html";
 
     void fail(const std::exception& e){error=e.what();closing=true;}
     void resize(){if(controller){RECT bounds{};GetClientRect(window,&bounds);require(controller->put_Bounds(bounds),"WEB_BOUNDS");}}
+    void beginBattle(BattleState next) {
+        battle = std::move(next);
+        battleStarted = true;
+        battleTicks = 0;
+        tickRemainder = 0.0;
+        commands.begin();
+        input.focus(false);
+        input.focus(true);
+    }
+
+    void advanceBattle(int ticks) {
+        if (!battleStarted || ticks <= 0) {
+            return;
+        }
+        static constexpr BattleCommand actions[]{BattleCommand::Aim, BattleCommand::Fire,
+            BattleCommand::CancelAim, BattleCommand::Pause, BattleCommand::Resume};
+        for (const auto& command : commands.take()) {
+            applyBattleCommand(battle, actions[static_cast<unsigned>(command.action)],
+                               static_cast<std::size_t>(command.actor), command.angle);
+        }
+        for (int tick = 0; tick < ticks && !battle.paused &&
+             battle.phase != BattlePhase::Won && battle.phase != BattlePhase::Lost; ++tick) {
+            stepBattleTick(battle);
+            ++battleTicks;
+        }
+    }
+
+    void advanceClock(double seconds) {
+        if (!battleStarted || proof) {
+            return;
+        }
+        tickRemainder += std::min(seconds, 0.1);
+        const int ticks = static_cast<int>(tickRemainder / motionStepSeconds);
+        tickRemainder -= ticks * motionStepSeconds;
+        advanceBattle(ticks);
+    }
+
+    Json snapshot() {
+        BattleHud hud;
+        hud.connected = battleStarted;
+        hud.paused = !battleStarted || battle.paused;
+        hud.angle = battle.aimAngleDegrees;
+        hud.clock = static_cast<double>(battleTicks) * motionStepSeconds;
+        hud.tick = battleTicks;
+        const auto gauge = getBattlePowerGauge(battle);
+        hud.marker = gauge.marker;
+        hud.center = gauge.center;
+        hud.halfWidth = gauge.halfWidth;
+        hud.power = battle.currentTurn == Team::Enemy ? battle.enemyPower : gauge.power;
+        switch (battle.phase) {
+        case BattlePhase::AwaitingAction:
+            hud.phase = battle.currentTurn == Team::Enemy ? "ai" : battle.aiming ? "aim" : "prepare";
+            break;
+        case BattlePhase::Moving:
+        case BattlePhase::MotionSettled:
+            hud.phase = "physics";
+            break;
+        case BattlePhase::Won:
+            hud.phase = "won";
+            break;
+        case BattlePhase::Lost:
+            hud.phase = "lost";
+            break;
+        }
+        if (battle.actionIndex < battle.actionQueue.size()) {
+            const auto id = battle.actionQueue[battle.actionIndex].stoneId;
+            if (std::any_of(battle.stones.begin(), battle.stones.end(),
+                            [id](const StoneState& stone) { return stone.id == id; })) {
+                hud.actor = id;
+            }
+        }
+        return presentation.update(battle, hud, commands.generation());
+    }
     Json call(const Json& request){
         if(!ready||closing)throw std::runtime_error("WEB_NOT_READY");
         const auto op=request.at("op").get<std::string>();
-        if(op=="initial-state"){
-            ++initialCalls;Json units=Json::array();
-            const auto display=displayStones(battle);
-            for(std::size_t i=0;i<battle.stones.size();++i){const auto& stone=battle.stones[i];units.push_back({{"id",stone.id},{"side",stone.team==Team::Player?"P":"E"},{"x",stone.position.x},{"y",stone.position.y},{"hp",stone.hp},{"r",display[i].radius}});}
-            return {{"ok",true},{"first",battle.currentTurn==Team::Player?"P":"E"},{"units",std::move(units)}};
+        if(op=="input-focus"){input.focus(request.at("active").get<bool>());return {{"ok",true}};}
+        if(op=="input-key"){
+            static constexpr const char* keys[]={"Fire","Cancel","Pause","ToggleView","Left","Right","Save","SaveAs","Open","Undo","Redo","FocusRuntime"};
+            const auto key=request.at("key").get<std::string>();std::size_t index=0;while(index<std::size(keys)&&key!=keys[index])++index;if(index==std::size(keys))throw std::runtime_error("INPUT_KEY");
+            const auto capture=request.value("capture",Json::object());InputCapture c{capture.value("modal",false),capture.value("text",false),capture.value("ime",false),capture.value("gesture",false),capture.value("editor",false),capture.value("runtimeFocused",true)};
+            const auto intent=input.key(static_cast<InputKey>(index),request.at("down").get<bool>(),request.value("repeat",false),c);
+            static constexpr const char* intents[]={"Fire","Cancel","Pause","ToggleView","AimLeft","AimRight","Save","SaveAs","Open","Undo","Redo","FocusRuntime"};
+            return {{"ok",true},{"intent",intent?Json(intents[static_cast<unsigned>(*intent)]):Json(nullptr)}};
         }
+        if(op=="input-point"){
+            const auto mode=request.at("mode").get<std::string>();const int w=request.at("width").get<int>(),h=request.at("height").get<int>();
+            if(w<64||h<64||w>1920||h>1080)throw std::runtime_error("INPUT_SIZE");
+            std::optional<std::array<double,2>> point;
+            if(mode=="2d")point=InputRouter::logicalPoint(request.at("x").get<double>(),request.at("y").get<double>(),w,h);
+            else if(mode=="3d")point=baselineLogicalPoint(request.at("x").get<double>(),request.at("y").get<double>(),w,h);
+            else throw std::runtime_error("INPUT_MODE");return {{"ok",true},{"point",point?Json(*point):Json(nullptr)}};
+        }
+        if(op=="input-command"){
+            static constexpr const char* names[]={"Aim","Fire","CancelAim","Pause","Resume"};const auto kind=request.at("kind").get<std::string>();std::size_t action=0;while(action<std::size(names)&&kind!=names[action])++action;if(action==std::size(names))throw std::runtime_error("INPUT_COMMAND");
+            HostCommand command{request.at("generation").get<std::uint64_t>(),request.at("id").get<std::uint64_t>(),request.value("actor",std::uint64_t{}),static_cast<HostAction>(action),request.value("angle",0.)};
+            const auto result=commands.submit(command);if(result!=InputResult::Queued&&result!=InputResult::Duplicate)throw std::runtime_error("INPUT_REJECTED_"+std::to_string(static_cast<unsigned>(result)));
+            return {{"ok",true},{"queued",true},{"duplicate",result==InputResult::Duplicate},{"accepted",false},{"id",command.id},{"pending",commands.pending()}};
+        }
+        if (op == "begin-game") {
+            beginBattle(baselineBattle(request.value("seed", defaultBattleSeed)));
+        }
+        if (op == "restart-round") {
+            if (!battleStarted || !restartBattleRound(battle)) {
+                throw std::runtime_error("BATTLE_RESTART");
+            }
+            commands.begin();
+            return snapshot();
+        }
+        if (op == "proof-ticks" && proof) {
+            const int ticks = request.at("ticks").get<int>();
+            if (ticks < 1 || ticks > 600) {
+                throw std::runtime_error("PROOF_TICKS");
+            }
+            advanceBattle(ticks);
+            return snapshot();
+        }
+        if (op == "proof-battle" && proof) {
+            const bool loss = request.value("loss", false);
+            const std::vector<StoneSetup> placement{
+                {Team::Player, {480, 440}, loss ? 1.0 : 100.0}, {Team::Player, {360, 440}, 100},
+                {Team::Player, {600, 440}, 100}, {Team::Enemy, {480, 330}, loss ? 100.0 : 1.0},
+            };
+            BattleState fixture{};
+            if (!startFirstBattle(Team::Enemy, placement, fixture, 123456789)) {
+                throw std::runtime_error("PROOF_BATTLE");
+            }
+            if (loss) {
+                // Exercise a last-stone loss through the same AI and collision path.
+                fixture.stones.erase(fixture.stones.begin() + 1, fixture.stones.begin() + 3);
+            }
+            beginBattle(std::move(fixture));
+            return snapshot();
+        }
+        if(op=="initial-state"||op=="begin-game"||op=="snapshot"){++initialCalls;return snapshot();}
         if(op=="view"){
             const auto mode=request.at("mode").get<std::string>();if(mode!="2d"&&mode!="3d")throw std::runtime_error("WEB_VIEW_MODE");
             const int width=request.at("width").get<int>(),height=request.at("height").get<int>();
@@ -73,9 +211,12 @@ struct State:std::enable_shared_from_this<State> {
                 glWindow=std::make_unique<Window>(false);device=std::make_unique<RenderDevice>();
                 scene=std::make_unique<BaselineScene>(resources);
             }
-            const bool next=mode=="3d";scene->render(displayStones(battle),next,width,height);const auto rgba=scene->pixels();
+            const auto frame=snapshot();const bool next=mode=="3d";scene->render(displayStones(battle),next,width,height);const auto rgba=scene->pixels();
             threeD=next;++renderCalls;
-            return {{"ok",true},{"mode",mode},{"width",width},{"height",height},{"rgba",base64(std::string_view(reinterpret_cast<const char*>(rgba.data()),rgba.size()))}};
+            const auto camera=baselineCamera(next,width,height);const auto vp=camera.projection*camera.view,inverse=glm::inverse(vp);
+            const auto matrix=[](const glm::mat4& m){return std::vector<float>(glm::value_ptr(m),glm::value_ptr(m)+16);};
+            const auto vector=[](const glm::vec3& v){return std::array{v.x,v.y,v.z};};
+            return {{"ok",true},{"mode",mode},{"width",width},{"height",height},{"generation",frame["generation"]},{"revision",frame["revision"]},{"view",matrix(camera.view)},{"projection",matrix(camera.projection)},{"vp",matrix(vp)},{"invVP",matrix(inverse)},{"eye",vector(camera.eye)},{"right",vector(camera.right)},{"up",vector(camera.up)},{"rgba",base64(std::string_view(reinterpret_cast<const char*>(rgba.data()),rgba.size()))}};
         }
         throw std::runtime_error("WEB_COMMAND_UNSUPPORTED");
     }
@@ -161,13 +302,19 @@ int runWebPlayer(bool proof){
         }catch(const std::exception& e){self->fail(e);}return S_OK;
     }).Get()),"WEB_ENVIRONMENT_START");
     const auto start=std::chrono::steady_clock::now();
+    auto previous = start;
     while(!state->closing){
         MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){if(message.message==WM_QUIT){state->closing=true;break;}TranslateMessage(&message);DispatchMessageW(&message);}
-        if((!state->ready||proof)&&std::chrono::steady_clock::now()-start>std::chrono::seconds(60)){state->error="WEB_STARTUP_TIMEOUT";state->closing=true;}
+        const auto now = std::chrono::steady_clock::now();
+        if (!state->closing) {
+            state->advanceClock(std::chrono::duration<double>(now - previous).count());
+        }
+        previous = now;
+        if((!state->ready||proof)&&now-start>std::chrono::seconds(60)){state->error="WEB_STARTUP_TIMEOUT";state->closing=true;}
         if(!state->closing)MsgWaitForMultipleObjectsEx(0,nullptr,16,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
     }
     if(!state->error.empty())throw std::runtime_error(state->error);
-    if(proof){if(!state->passed)throw std::runtime_error("WEB_PROOF");std::cout<<"Web UI passed: play scope, C++ initial state, 2D/3D command roundtrip.\n";}
+    if(proof){if(!state->passed)throw std::runtime_error("WEB_PROOF");std::cout<<"Web UI passed: keyboard and pointer commands, native battle, AI, result and HUD.\n";}
     return 0;
 }
 }

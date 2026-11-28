@@ -11,14 +11,21 @@ def build(source,output):
     old="projectEngine.registerRuntime('alkkagi',input=>input?.sceneObjects?AlkkagiProject.create(input,AlkkagiCore.Game,SceneProject.world(input)):new AlkkagiCore.Game(input));"
     if engine.count(old)!=1:raise ValueError('RUNTIME_ANCHOR')
     engine=engine.replace(old,"projectEngine.registerRuntime('alkkagi',input=>nativeBaselineGame(input));")
-    engine=engine.replace('function canAim(){','function canAim(){return false;',1)
+    engine=engine.replace('function canAim(){','function canAim(){if(game?.nativeBaseline&&!game.nativeConnected)return false;',1)
     engine=engine.replace('new Render3D.View(canvas3D,legacyResources())','new NativeBaselineView(canvas3D,legacyResources())')
-    anchor='return {ok:true,errors:[]};'  # Do not alter unrelated source checks.
+    tick_start=engine.index('function tickAlkkagi(time,delta){');tick_end=engine.index('\n}',tick_start)+2
+    engine=engine[:tick_start]+"function tickAlkkagi(time,delta){if(game?.nativeBaseline&&activeTab===3&&!document.hidden&&!showSetup&&activeEditor==='none'&&game.pullNative()){boardDirty=true;renderGame();}return false;}"+engine[tick_end:]
+    engine=engine.replace('gaugeValues(game.s.clock-game.s.gaugeStarted)','(game.nativeGauge||gaugeValues(game.s.clock-game.s.gaugeStarted))')
+    resume="if(battleResume)return false;const reason=battleResumeReason();if(reason){renderNotice('재개 보류 · '+reason,true);return false;}"
+    if engine.count(resume)!=1:raise ValueError('BATTLE_RESUME_ANCHOR')
+    engine=engine.replace(resume,resume+"if(game?.nativeBaseline)return game.resume();",1)
+    engine=engine.replace("function setAimAngle(angle){if(!canAim()||!Number.isFinite(angle)||angle<0||angle>=360)return false;game.s.angle=angle;game.s.phase='aim';return true;}","function setAimAngle(angle){if(!canAim()||!Number.isFinite(angle)||angle<0||angle>=360)return false;if(game?.nativeBaseline)return game.queueNative('Aim',{angle});game.s.angle=angle;game.s.phase='aim';return true;}")
+    engine=engine.replace("function cancelAim(){if(game?.s.phase==='aim')game.s.phase='prepare';}","function cancelAim(){if(game?.s.phase==='aim'){if(game.nativeBaseline)game.queueNative('CancelAim');else game.s.phase='prepare';}}")
     view='''
 class NativeBaselineView extends Render3D.View {
  draw(game,visual){
   if(!game?.nativeBaseline)return super.draw(game,visual);
-  const width=Math.max(64,Math.min(1920,this.canvas.width)),height=Math.max(64,Math.min(1080,this.canvas.height)),key=width+':'+height;
+  const width=Math.max(64,Math.min(1920,this.canvas.width)),height=Math.max(64,Math.min(1080,this.canvas.height)),key=width+':'+height+':'+game.nativeGeneration+':'+game.s.units.map(u=>[u.id,u.x,u.y,u.r,u.side].join(',')).join(';');
   if(this.nativeKey!==key){this.nativeFrame=nativeFrame(width,height,'3d');this.nativeKey=key;}
   const frame=this.nativeFrame,gl=this.gl,read=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING),draw=gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING),active=gl.getParameter(gl.ACTIVE_TEXTURE),scissor=gl.isEnabled(gl.SCISSOR_TEST);
   gl.activeTexture(gl.TEXTURE0);const texture=gl.getParameter(gl.TEXTURE_BINDING_2D),pbo=gl.getParameter(gl.PIXEL_UNPACK_BUFFER_BINDING);
@@ -33,7 +40,14 @@ class NativeBaselineView extends Render3D.View {
    if(gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Native presentation target');
    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,null);gl.disable(gl.SCISSOR_TEST);
    gl.blitFramebuffer(0,height,width,0,0,0,this.canvas.width,this.canvas.height,gl.COLOR_BUFFER_BIT,gl.LINEAR);
-   if(gl.getError()!==gl.NO_ERROR)throw Error('Native presentation failed');this.nativeFrameCount=(this.nativeFrameCount||0)+1;this.cameraMoving=false;return true;
+   if(gl.getError()!==gl.NO_ERROR)throw Error('Native presentation failed');
+   this.view=new Float32Array(frame.view);this.projection=new Float32Array(frame.projection);this.vp=new Float32Array(frame.vp);this.invVP=new Float32Array(frame.invVP);this.eye=frame.eye;this.right=frame.right;this.up=frame.up;this.frustum=this.clipPlanes();
+   this.units=game.s.units;this.currentGame=game;this.sceneMaterials=null;this.debugMode=visual?.debugMode||null;this.wireColor=[.9,.95,.9];this.unitModels.clear();this.displayMeshes.clear();
+   for(const unit of game.s.units){const r=unit.r*.01,m=new Float32Array([r,0,0,0,0,r,0,0,0,0,r,0,(unit.x-480)*.01,0,(unit.y-300)*.01,1]);this.unitModels.set(unit,m);this.displayMeshes.set(unit.id,this.stoneCPU);}
+   if(!this.rect||this.rect.height<=0){const rect=this.canvas.getBoundingClientRect();this.layout(rect.width>0&&rect.height>0?rect:{left:0,top:0,width:this.canvas.width,height:this.canvas.height},[]);}
+   this.frameStats={vertices:0,polygons:0,drawCalls:0};
+   const geometry=this.buildGeometry(game,visual||{});gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,this.canvas.width,this.canvas.height);this.batch(geometry.aim,{depth:false});this.batch(geometry.status,{depth:false});this.batch(geometry.labels,{atlas:true,depth:false});
+   this.nativeFrameCount=(this.nativeFrameCount||0)+1;this.nativeHudVertices=geometry.status.length+geometry.aim.length+geometry.labels.length;this.cameraMoving=false;return true;
   }finally{
    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,read);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,draw);gl.bindTexture(gl.TEXTURE_2D,texture);gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER,pbo);for(const [key,value]of unpack)gl.pixelStorei(key,value);gl.activeTexture(active);if(scissor)gl.enable(gl.SCISSOR_TEST);
   }
@@ -46,8 +60,8 @@ class NativeBaselineView extends Render3D.View {
     text=text[:start]+engine+text[end:]
     text=text.replace(tag,'<script src="native-host.js"></script>\n'+tag,1)
     text=text.replace('</head>','<script>document.documentElement.classList.add("native-starting");</script><link rel="stylesheet" href="native-play.css">\n</head>',1)
-    text=text.replace('</body>','<script src="native-play.js"></script><script src="native-startup.js"></script>\n</body>',1)
+    text=text.replace('</body>','<script src="native-play.js"></script><script src="native-input.js"></script><script src="native-startup.js"></script>\n</body>',1)
     output.parent.mkdir(parents=True,exist_ok=True);encoded=text.encode('utf-8');output.write_bytes(encoded)
-    (output.parent/'native-ui-manifest.json').write_text(json.dumps({'sourceSHA256':SOURCE_SHA,'nativeUISHA256':hashlib.sha256(encoded).hexdigest(),'scope':'Play/settings/HUD/Scene/material/node UI','backend':'WebView2 UI; Native initial state and baseline OpenGL view','runtimeRequiresPrototypeSource':False},indent=2)+'\n',encoding='utf-8')
+    (output.parent/'native-ui-manifest.json').write_text(json.dumps({'sourceSHA256':SOURCE_SHA,'nativeUISHA256':hashlib.sha256(encoded).hexdigest(),'scope':'Play/settings/HUD/Scene/material/node UI','backend':'WebView2 UI; native battle rules and OpenGL view','runtimeRequiresPrototypeSource':False},indent=2)+'\n',encoding='utf-8')
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--source',type=Path,required=True);p.add_argument('--output',type=Path,required=True);a=p.parse_args();build(a.source,a.output)

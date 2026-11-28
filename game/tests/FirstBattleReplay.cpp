@@ -1,5 +1,6 @@
 #include "game/Alkkagi.h"
 
+#include <cmath>
 #include <iostream>
 #include <limits>
 #include <vector>
@@ -17,10 +18,256 @@ bool matchesStart(const altang::BattleState& battle, altang::Team firstTeam, con
         const auto& stone = battle.stones[i];
         if (stone.id != i + 1 || stone.team != expected.team || stone.hp != expected.hp ||
             stone.position.x != expected.position.x || stone.position.y != expected.position.y ||
-            stone.radius != 20.0) {
+            stone.radius != 20.0 || stone.velocity.x != 0.0 || stone.velocity.y != 0.0 ||
+            stone.stillSeconds != 0.0) {
             return false;
         }
     }
+    return true;
+}
+
+bool closeEnough(double actual, double expected) {
+    return std::abs(actual - expected) < 1e-9;
+}
+
+bool matchesMotion(const altang::StoneState& stone, double x, double y, double vx, double vy) {
+    return closeEnough(stone.position.x, x) && closeEnough(stone.position.y, y) &&
+        closeEnough(stone.velocity.x, vx) && closeEnough(stone.velocity.y, vy);
+}
+
+bool checkMotionReplay(const std::vector<altang::StoneSetup>& placement) {
+    const auto player = altang::Team::Player;
+    const auto moving = altang::BattlePhase::Moving;
+    const auto settled = altang::BattlePhase::MotionSettled;
+    constexpr std::uint32_t seed = 123456789;
+    constexpr std::uint32_t rngAfterShot = 2238813396;
+
+    altang::BattleState first{};
+    altang::BattleState replay{};
+    if (!altang::startFirstBattle(player, placement, first, seed) ||
+        !altang::startFirstBattle(player, placement, replay, seed)) {
+        std::cerr << "Could not set up motion replay.\n";
+        return false;
+    }
+
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    altang::stepBattleMotion(first);
+    if (altang::launchStone(first, 999, 0, 0.3) ||
+        altang::launchStone(first, 4, 0, 0.3) ||
+        altang::launchStone(first, 1, -1, 0.3) ||
+        altang::launchStone(first, 1, 360, 0.3) ||
+        altang::launchStone(first, 1, nan, 0.3) ||
+        altang::launchStone(first, 1, 0, 0) ||
+        altang::launchStone(first, 1, 0, 1.01) ||
+        altang::launchStone(first, 1, 0, nan) ||
+        first.rngState != seed || !matchesStart(first, player, placement)) {
+        std::cerr << "Invalid launches must leave the battle and RNG unchanged.\n";
+        return false;
+    }
+
+    if (!altang::launchStone(first, 1, 0, 0.3) ||
+        !altang::launchStone(replay, 1, 0, 0.3) ||
+        first.phase != moving || first.rngState != rngAfterShot ||
+        altang::launchStone(first, 1, 0, 0.3) || first.rngState != rngAfterShot ||
+        !matchesMotion(first.stones.front(), 240, 450, 218.36601767451648, 6.044334407972237)) {
+        std::cerr << "Launch did not match the WebGL reference.\n";
+        return false;
+    }
+
+    altang::stepBattleMotion(first);
+    altang::stepBattleMotion(replay);
+    if (!matchesMotion(first.stones.front(), 241.8197168139543, 450.05036945339975,
+                       215.83321753093963, 5.974226928707046)) {
+        std::cerr << "First motion tick did not match the WebGL reference.\n";
+        return false;
+    }
+
+    int steps = 1;
+    while (first.phase == moving && steps < 400) {
+        altang::stepBattleMotion(first);
+        altang::stepBattleMotion(replay);
+        ++steps;
+        const auto& stone = replay.stones.front();
+        if (first.phase != replay.phase || first.rngState != replay.rngState ||
+            !matchesMotion(first.stones.front(), stone.position.x, stone.position.y, stone.velocity.x, stone.velocity.y)) {
+            std::cerr << "Same seed and input produced a different trajectory.\n";
+            return false;
+        }
+    }
+
+    altang::stepBattleMotion(first);
+    if (steps != 333 || first.phase != settled || first.currentTurn != player ||
+        altang::launchStone(first, 1, 0, 0.3) || first.rngState != rngAfterShot ||
+        !matchesMotion(first.stones.front(), 393.6636599877175, 454.2533840989085, 0, 0)) {
+        std::cerr << "Settled motion did not match the WebGL reference.\n";
+        return false;
+    }
+    for (std::size_t i = 1; i < placement.size(); ++i) {
+        if (!matchesMotion(first.stones[i], placement[i].position.x, placement[i].position.y, 0, 0)) {
+            std::cerr << "Unhit stones must stay at their starting positions.\n";
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool checkLaunchVariants(const std::vector<altang::StoneSetup>& placement) {
+    altang::BattleState battle{};
+    if (!altang::startFirstBattle(altang::Team::Enemy, placement, battle, 123456789) ||
+        !altang::launchStone(battle, 4, 180, 0.5, true) || battle.rngState != 2238813396 ||
+        !matchesMotion(battle.stones.back(), 480, 150, -719.6247994545776, -23.241084526310395)) {
+        std::cerr << "Perfect launch must use full power and consume both random values.\n";
+        return false;
+    }
+
+    if (!altang::startFirstBattle(altang::Team::Player, placement, battle, 0) ||
+        battle.rngState != 20261007 || !altang::launchStone(battle, 1, 0, 0.3) ||
+        battle.rngState != 3952130901 ||
+        !matchesMotion(battle.stones.front(), 240, 450, 263.60147965786, -20.590110266242508)) {
+        std::cerr << "Zero seed must produce the default WebGL trajectory.\n";
+        return false;
+    }
+
+    if (!altang::startFirstBattle(altang::Team::Player, placement, battle, 1) ||
+        !altang::launchStone(battle, 1, 0, 0.001) || battle.rngState != 67634689) {
+        std::cerr << "Could not set up a launch whose power clamps to zero.\n";
+        return false;
+    }
+    altang::stepBattleMotion(battle);
+    if (battle.phase != altang::BattlePhase::MotionSettled ||
+        !matchesMotion(battle.stones.front(), 240, 450, 0, 0)) {
+        std::cerr << "Zero effective power must settle without changing position.\n";
+        return false;
+    }
+
+    return true;
+}
+
+bool checkCollisions() {
+    std::vector<altang::StoneSetup> placement{
+        {altang::Team::Player, {240, 450}, 100},
+        {altang::Team::Player, {520, 450}, 100},
+        {altang::Team::Player, {650, 470}, 100},
+        {altang::Team::Enemy, {284, 450}, 100},
+        {altang::Team::Enemy, {328, 450}, 100},
+    };
+    altang::BattleState battle{};
+    if (!altang::startFirstBattle(altang::Team::Player, placement, battle, 123456789) ||
+        !altang::launchStone(battle, 1, 0, 0.3)) {
+        std::cerr << "Could not set up the reference collision.\n";
+        return false;
+    }
+
+    for (int tick = 1; tick <= 3; ++tick) {
+        altang::stepBattleMotion(battle);
+    }
+    const double directTargetHp = 74.93557186668397;
+    if (battle.stones.size() != 5 || !closeEnough(battle.stones[3].hp, directTargetHp) ||
+        !matchesMotion(battle.stones[3], 284.6978879282617, 449.9972998017377,
+                       195.0174461448254, -0.7545420229740414) ||
+        !matchesMotion(battle.stones[4], 328, 450, 0, 0)) {
+        std::cerr << "Direct hit did not match the WebGL reference.\n";
+        return false;
+    }
+
+    for (int tick = 4; tick <= 6; ++tick) {
+        altang::stepBattleMotion(battle);
+    }
+    if (!closeEnough(battle.stones[3].hp, directTargetHp) || battle.stones[4].hp != 100 ||
+        !matchesMotion(battle.stones[4], 328.7584934955426, 450.0004207220503,
+                       174.18623217547554, 0.09661782094591295)) {
+        std::cerr << "Chain hit must transmit velocity without direct damage.\n";
+        return false;
+    }
+
+    battle.stones[0].position = {240, 450};
+    battle.stones[0].velocity = {120, 0};
+    battle.stones[3].position = {280, 450};
+    battle.stones[3].velocity = {};
+    altang::stepBattleMotion(battle);
+    if (!closeEnough(battle.stones[3].hp, directTargetHp) || battle.stones[3].velocity.x <= 0.0) {
+        std::cerr << "A repeated contact must push without a second damage charge.\n";
+        return false;
+    }
+
+    placement[3].hp = 20;
+    if (!altang::startFirstBattle(altang::Team::Player, placement, battle, 123456789) ||
+        !altang::launchStone(battle, 1, 0, 0.3)) {
+        std::cerr << "Could not set up a lethal hit.\n";
+        return false;
+    }
+    for (int tick = 1; tick <= 3; ++tick) {
+        altang::stepBattleMotion(battle);
+    }
+    if (battle.stones.size() != 4 || battle.stones.back().id != 5 || battle.stones.back().hp != 100) {
+        std::cerr << "Lethal damage must remove the target without renumbering survivors.\n";
+        return false;
+    }
+
+    placement[1].position = {284, 450};
+    placement[3].position = {480, 150};
+    if (!altang::startFirstBattle(altang::Team::Player, placement, battle, 123456789) ||
+        !altang::launchStone(battle, 1, 0, 0.3)) {
+        std::cerr << "Could not set up a friendly contact.\n";
+        return false;
+    }
+    for (int tick = 1; tick <= 3; ++tick) {
+        altang::stepBattleMotion(battle);
+    }
+    if (battle.stones[1].hp != 100 || battle.stones[1].velocity.x <= 0.0) {
+        std::cerr << "A friendly collision must transmit velocity without damage.\n";
+        return false;
+    }
+
+    return true;
+}
+
+bool checkFieldOutRemoval(const std::vector<altang::StoneSetup>& placement) {
+    altang::BattleState battle{};
+    if (!altang::startFirstBattle(altang::Team::Player, placement, battle) ||
+        !altang::launchStone(battle, 1, 0, 0.3)) {
+        std::cerr << "Could not set up field-out replay.\n";
+        return false;
+    }
+    battle.stones.front().position = {911, 450};
+    battle.stones.front().velocity = {120, 0};
+    altang::stepBattleMotion(battle);
+    if (battle.stones.size() != 4 || battle.stones.front().position.x != 912.0) {
+        std::cerr << "A center exactly on the boundary must remain on the board.\n";
+        return false;
+    }
+
+    altang::stepBattleMotion(battle);
+    if (battle.stones.size() != 3 || battle.stones.front().id != 2) {
+        std::cerr << "A stone whose center crosses the boundary must be removed.\n";
+        return false;
+    }
+
+    if (!altang::startFirstBattle(altang::Team::Player, placement, battle) ||
+        !altang::launchStone(battle, 1, 0, 0.3)) {
+        std::cerr << "Could not set up survivor containment.\n";
+        return false;
+    }
+    battle.stones.back().position = {913, 150};
+    battle.stones.front().position = {912, 450};
+    battle.stones.front().velocity = {120, 0};
+    altang::stepBattleMotion(battle);
+    if (battle.stones.size() != 2 || battle.stones.front().id != 2) {
+        std::cerr << "Simultaneous field-outs must remove both out-of-bounds stones.\n";
+        return false;
+    }
+
+    battle.stones.front().position = {912, 450};
+    battle.stones.front().velocity = {120, 30};
+    battle.phase = altang::BattlePhase::Moving;
+    altang::stepBattleMotion(battle);
+    if (battle.stones.size() != 2 || battle.stones.front().position.x != 912.0 ||
+        battle.stones.front().velocity.x != 0.0 || battle.stones.front().velocity.y <= 0.0) {
+        std::cerr << "Survivors must stop at the boundary only on the affected axis.\n";
+        return false;
+    }
+
     return true;
 }
 
@@ -89,5 +336,10 @@ int main() {
             std::cerr << "A stone center past a boundary must be classified as out.\n";
             return 1;
         }
+    }
+
+    if (!checkMotionReplay(placement) || !checkLaunchVariants(placement) ||
+        !checkCollisions() || !checkFieldOutRemoval(placement)) {
+        return 1;
     }
 }

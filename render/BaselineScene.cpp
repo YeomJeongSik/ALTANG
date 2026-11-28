@@ -82,6 +82,24 @@ struct BaselineScene::Impl {
         glBindVertexArray(mesh.vao);glDrawElements(GL_TRIANGLES,mesh.count,GL_UNSIGNED_INT,nullptr);
     }
 };
+BaselineCamera baselineCamera(bool threeD,int width,int height){
+    require(width>=64&&height>=64&&width<=1920&&height<=1080,"BASELINE_SIZE");
+    const float aspect=float(width)/height;
+    const auto projection=threeD?glm::perspective(glm::radians(45.f),aspect,.05f,100.f):glm::ortho(-5.1f,5.1f,-5.1f/aspect,5.1f/aspect,.05f,100.f);
+    const auto view=threeD?glm::lookAt(glm::vec3(7,9,9),glm::vec3(0),glm::vec3(0,1,0)):glm::lookAt(glm::vec3(0,10,0),glm::vec3(0),glm::vec3(0,0,-1));
+    const auto inverse=glm::inverse(view);
+    return {projection,view,threeD?glm::vec3(7,9,9):glm::vec3(0,10,0),glm::vec3(inverse[0]),glm::vec3(inverse[1])};
+}
+glm::mat4 baselineViewProjection(bool threeD,int width,int height){const auto camera=baselineCamera(threeD,width,height);return camera.projection*camera.view;}
+std::optional<std::array<double,2>> baselineLogicalPoint(double x,double y,int width,int height){
+    if(!std::isfinite(x)||!std::isfinite(y)||x<0||y<0||x>width||y>height)return {};
+    const auto inverse=glm::inverse(baselineViewProjection(true,width,height));
+    auto a=inverse*glm::vec4(float(2*x/width-1),float(1-2*y/height),-1,1),b=inverse*glm::vec4(float(2*x/width-1),float(1-2*y/height),1,1);
+    a/=a.w;b/=b.w;const auto direction=glm::vec3(b-a);if(std::abs(direction.y)<1e-7f)return {};
+    const float t=-a.y/direction.y;if(t<0||t>1)return {};const auto point=glm::vec3(a)+direction*t;
+    const double lx=480+point.x*100,ly=300+point.z*100;
+    if(lx<0||ly<0||lx>960||ly>600)return {};return std::array{lx,ly};
+}
 BaselineScene::BaselineScene(const std::filesystem::path& resources):impl_(std::make_unique<Impl>(resources)){}
 BaselineScene::~BaselineScene()=default;
 void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int width,int height){
@@ -90,10 +108,7 @@ void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int 
     auto& p=*impl_;p.target(width,height);glBindFramebuffer(GL_FRAMEBUFFER,p.framebuffer);glViewport(0,0,width,height);
     glDisable(GL_SCISSOR_TEST);glDisable(GL_BLEND);glDisable(GL_CULL_FACE);glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LESS);
     glClearColor(.07f,.10f,.15f,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);glUseProgram(p.program.id);
-    const float aspect=float(width)/height;
-    const auto projection=threeD?glm::perspective(glm::radians(45.f),aspect,.05f,100.f):glm::ortho(-5.1f,5.1f,-5.1f/aspect,5.1f/aspect,.05f,100.f);
-    const auto view=threeD?glm::lookAt(glm::vec3(7,9,9),glm::vec3(0),glm::vec3(0,1,0)):glm::lookAt(glm::vec3(0,10,0),glm::vec3(0),glm::vec3(0,0,-1));
-    const auto vp=projection*view;p.draw(p.field,p.fieldFit,vp,{.42f,.28f,.15f},threeD);
+    const auto vp=baselineViewProjection(threeD,width,height);p.draw(p.field,p.fieldFit,vp,{.42f,.28f,.15f},threeD);
     for(const auto& stone:stones){
         const auto model=glm::translate(glm::mat4(1),gameWorld(stone.x,stone.y,.015))*glm::scale(glm::mat4(1),glm::vec3(float(stone.radius*.01)));
         p.draw(p.stone,model,vp,stone.enemy?glm::vec3(.10f,.13f,.18f):glm::vec3(.88f,.91f,.95f),threeD);

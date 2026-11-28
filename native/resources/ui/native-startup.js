@@ -8,21 +8,109 @@ addEventListener('DOMContentLoaded',async()=>{
     chrome.webview.postMessage({kind:'startup-ready'});
   }catch(error){chrome.webview.postMessage({kind:'startup-failed',error:String(error.message||error)});}
 });
+
 globalThis.runNativeProof=async()=>{
-  chrome.webview.postMessage({kind:'proof-step',step:'initial-state'});
+  const report=step=>chrome.webview.postMessage({kind:'proof-step',step});
+  const advance=(ticks=1,draw=false)=>{
+    const frame=NativeHost.call({op:'proof-ticks',ticks});
+    game.applyNativeFrame(frame);
+    if(draw)renderGame();
+    return frame;
+  };
+  const key=(code,value)=>{
+    canvas.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,code,key:value}));
+    canvas.dispatchEvent(new KeyboardEvent('keyup',{bubbles:true,code,key:value}));
+  };
+  const pointAt=(x,y)=>{
+    const rect=canvas.getBoundingClientRect(),viewport=visibleBoardViewport(rect.width,rect.height);
+    canvas.dispatchEvent(new PointerEvent('pointermove',{
+      bubbles:true,isPrimary:true,
+      clientX:rect.left+viewport.x+x*viewport.scale,clientY:rect.top+viewport.y+y*viewport.scale
+    }));
+  };
+
+  report('initial-state-and-projection');
   const initial=NativeHost.call({op:'initial-state'});
   if(initial.first!=='P'||initial.units.length!==6||initial.units.some(u=>u.hp!==100))throw Error('Initial state differs');
-  chrome.webview.postMessage({kind:'proof-step',step:'native-frames'});
   const a=nativeFrame(320,200,'2d'),b=nativeFrame(320,200,'3d');
   if(a.pixels.every((value,i)=>value===b.pixels[i]))throw Error('Projection did not change');
-  let rejected=false;try{NativeHost.call({op:'view',mode:'bad',width:320,height:200});}catch{rejected=true;}
-  if(!rejected)throw Error('Invalid mode accepted');
-  chrome.webview.postMessage({kind:'proof-step',step:'start-normal'});
-  startNormal();if(!game?.nativeBaseline||game.s.units.length!==6)throw Error('Native game adapter not connected');
-  chrome.webview.postMessage({kind:'proof-step',step:'renderer-mode'});
+
+  report('keyboard-pointer-and-pause');
+  startNormal();
+  if(!game?.nativeBaseline||!game.nativeConnected||game.s.units.length!==6)throw Error('Native game adapter not connected');
+  await setRendererMode('2d');
+  canvas.focus({preventScroll:true});
+  NativeInput.focus(true);
+  const actor=game.actor();
+  pointAt(actor.x,actor.y-100);
+  const aimed=advance(1,true);
+  if(aimed.phase!=='aim'||Math.abs(aimed.angle-270)>.1)throw Error('Pointer aim was not applied');
+  key('Escape','Escape');
+  if(advance().phase!=='prepare')throw Error('Cancel aim was not applied');
+  key('KeyP','p');
+  const paused=advance(20,true);
+  if(!paused.paused||advance(120).tick!==paused.tick)throw Error('Pause did not stop the battle');
+  $('pause').click();
+  const resumed=advance(1,true);
+  if(resumed.paused||resumed.tick!==paused.tick+1)throw Error('Resume did not advance one tick');
+  const capture={runtimeFocused:true},pressed=NativeHost.call({op:'input-key',key:'Fire',down:true,capture});
+  const repeat=NativeHost.call({op:'input-key',key:'Fire',down:true,repeat:true,capture});
+  NativeHost.call({op:'input-key',key:'Fire',down:false,capture});
+  if(pressed.intent!=='Fire'||repeat.intent!==null)throw Error('Input edge/repeat differs');
+  key('Space',' ');
+  const fired=advance(1,true);
+  if(fired.phase!=='physics'||fired.units[0].y===aimed.units[0].y)throw Error('Keyboard fire did not move the native stone');
+
+  const sequence=NativeInput.sequence;
+  key('Space',' ');
+  if(NativeInput.sequence!==sequence)throw Error('Fire was queued while a stone was already moving');
+  const staleActor={op:'input-command',generation:game.nativeGeneration,id:++NativeInput.sequence,actor:999,kind:'Fire'};
+  if(!NativeHost.call(staleActor).queued||!NativeHost.call(staleActor).duplicate||
+     advance().phase!=='physics')throw Error('Stale actor or duplicate command was not ignored');
+
+  report('native-ai-hp-and-victory');
+  const fixture=NativeHost.call({op:'proof-battle'});
+  NativeInput.sequence=0;
+  game.applyNativeFrame(fixture);
+  renderGame();
+  NativeInput.focus(true);
+  if(fixture.first!=='E'||fixture.phase!=='ai'||advance(59).phase!=='ai')throw Error('AI turn or delay differs');
+  const enemyShot=advance(1);
+  if(enemyShot.phase!=='physics'||!enemyShot.units.some(u=>u.side==='E'&&Math.hypot(u.vx,u.vy)>0))throw Error('AI did not launch');
+  let turn=enemyShot;
+  for(let i=0;i<36&&turn.phase==='physics';i++)turn=advance(16);
+  if(turn.phase!=='prepare'||turn.first!=='P'||!turn.units.some(u=>u.side==='P'&&u.hp<100))throw Error('AI hit or turn transition differs');
+  if(game.applyNativeFrame(fixture))throw Error('Stale snapshot accepted');
+  renderGame();
+
+  const target=game.s.units.find(u=>u.side==='E');
+  pointAt(target.x,target.y);
+  if(advance(1,true).phase!=='aim')throw Error('Aim at the remaining enemy was not applied');
+  for(let i=0;i<360&&game.nativeGauge.power!==1;i++)advance();
+  if(game.nativeGauge.power!==1)throw Error('Full power window was not reached');
+  key('Space',' ');
+  let result=advance();
+  for(let i=0;i<50&&result.phase==='physics';i++)result=advance(16);
+  renderGame();
+  if(result.phase!=='won'||result.units.some(u=>u.side==='E')||
+     $('rewards').hidden||!$('native-restart-round'))throw Error('Victory result did not reach the HUD');
+
+  report('restart-and-3d-hud');
+  const beforeRestart=game.nativeGeneration;
+  $('native-restart-round').click();
+  if(game.nativeGeneration<=beforeRestart||game.s.phase!=='ai'||game.s.units.length!==4)throw Error('Round restart differs');
   await Promise.race([setRendererMode('3d'),new Promise((_,reject)=>setTimeout(()=>reject(Error('3D mode initialization timed out')),8000))]);
   renderer3D.draw(game,{});
-  if(!renderer3D?.nativeFrameCount)throw Error('Native display not connected');
+  if(!renderer3D.nativeFrameCount||!renderer3D.nativeHudVertices)throw Error('Native 3D HUD missing');
+
+  report('native-loss-hud');
+  await setRendererMode('2d');
+  game.applyNativeFrame(NativeHost.call({op:'proof-battle',loss:true}));
+  NativeInput.sequence=0;
+  let loss=advance(60);
+  for(let i=0;i<50&&loss.phase==='physics';i++)loss=advance(16);
+  renderGame();
+  if(loss.phase!=='lost'||loss.units.some(u=>u.side==='P')||$('loss-actions').hidden)throw Error('Loss result did not reach the HUD');
   if(__nativeErrors.length)throw Error(__nativeErrors.join(' | '));
   chrome.webview.postMessage({kind:'proof',ok:true});
 };

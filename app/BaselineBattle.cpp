@@ -9,12 +9,12 @@ template<class Stone> double displayRadius(const Stone& stone){
 }
 }
 
-BattleState baselineBattle(){
+BattleState baselineBattle(std::uint32_t seed){
     // Display fixture from the reference field. Game bounds/radii remain A's contract.
     const std::vector<StoneSetup> placement{
         {Team::Player,{360,440},100},{Team::Player,{480,440},100},{Team::Player,{600,440},100},
         {Team::Enemy,{360,160},100},{Team::Enemy,{480,160},100},{Team::Enemy,{600,160},100}};
-    BattleState state{};if(!startFirstBattle(Team::Player,placement,state))throw std::runtime_error("BASELINE_INITIAL_STATE");return state;
+    BattleState state{};if(!startFirstBattle(Team::Player,placement,state,seed))throw std::runtime_error("BASELINE_INITIAL_STATE");return state;
 }
 std::vector<DisplayStone> displayStones(const BattleState& state){
     std::vector<DisplayStone> result;result.reserve(state.stones.size());
