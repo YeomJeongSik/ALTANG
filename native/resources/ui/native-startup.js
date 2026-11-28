@@ -93,11 +93,38 @@ globalThis.runNativeProof=async()=>{
   for(let i=0;i<50&&result.phase==='physics';i++)result=advance(16);
   renderGame();
   if(result.phase!=='won'||result.units.some(u=>u.side==='E')||
-     $('rewards').hidden||!$('native-restart-round'))throw Error('Victory result did not reach the HUD');
+     $('rewards').hidden||$('rewards').querySelectorAll('[data-reward]').length!==3)throw Error('Victory result did not reach the HUD');
+
+  report('native-reward-selection-and-stage-transition');
+  const won=NativeHost.call({op:'snapshot'}),scope={generation:won.generation,revision:won.revision};
+  const premature=NativeHost.call({op:'progress-command',kind:'NextStage',payload:{},expected:scope});
+  if(premature.accepted||premature.revision!==won.revision||premature.progression.stage!==1)throw Error('Premature transition changed battle');
+  const card=game.s.choices.find(c=>c.kind==='hp')||game.s.choices[0];
+  let button=$('rewards').querySelector('[data-reward="'+card.key+'"]');button.click();
+  if(game.s.rewardSelected)throw Error('Reward applied on first click');
+  $('rewards').querySelector('[data-reward="'+card.key+'"]').click();
+  if(['clone','material'].includes(card.kind)){
+    if(game.confirmReward(card.key,999))throw Error('Invalid target accepted');
+    const targets=game.targets(card),buttons=$('rewards').querySelectorAll('[data-target]');
+    if(!targets.length||buttons.length!==targets.length)throw Error('Native reward targets differ');
+    buttons[0].click();if(game.s.rewardSelected)throw Error('Target applied on first click');
+    $('rewards').querySelector('[data-target="'+targets[0].id+'"]').click();
+  }
+  if(!game.s.rewardSelected||game.s.rewardKey!==card.key||$('next-stage').disabled||game.confirmReward(card.key))throw Error('Native reward confirmation differs');
+  const selected=NativeHost.call({op:'snapshot'}),survivors=selected.units.filter(u=>u.side==='P').sort((a,b)=>b.priority-a.priority||a.id-b.id);
+  const duplicate=NativeHost.call({op:'progress-command',kind:'ConfirmReward',payload:{key:card.key,targetId:0},expected:scope});
+  if(duplicate.accepted||duplicate.reason!=='PROGRESSION_STALE'||duplicate.revision!==selected.revision)throw Error('Duplicate reward changed battle');
+  $('next-stage').click();
+  const players=game.s.units.filter(u=>u.side==='P');
+  if(game.s.stage!==2||game.nativeGeneration<=won.generation||game.s.phase!=='prepare'||!$('rewards').hidden||NativeInput.sequence!==0||players.length!==survivors.length)throw Error('Native stage transition not displayed');
+  if(players.some((u,i)=>u.mat!==survivors[i].mat||u.baseHP!==survivors[i].baseHP||u.hp!==u.nativeMaxHP))throw Error('Survivor growth differs after transition');
+  if(game.s.units.filter(u=>u.side==='E').length!==3||pendingCardKey!==null||pendingTarget!==null)throw Error('New stage roster or selection differs');
+  game.applyNativeFrame(NativeHost.call({op:'proof-battle'}));
+  renderGame();
 
   report('restart-and-3d-hud');
   const beforeRestart=game.nativeGeneration;
-  $('native-restart-round').click();
+  if(!game.restart())throw Error('Round restart failed');resetUI();
   if(game.nativeGeneration<=beforeRestart||game.s.phase!=='ai'||game.s.units.length!==4)throw Error('Round restart differs');
   await Promise.race([setRendererMode('3d'),new Promise((_,reject)=>setTimeout(()=>reject(Error('3D mode initialization timed out')),8000))]);
   renderer3D.draw(game,{});
@@ -111,6 +138,12 @@ globalThis.runNativeProof=async()=>{
   for(let i=0;i<50&&loss.phase==='physics';i++)loss=advance(16);
   renderGame();
   if(loss.phase!=='lost'||loss.units.some(u=>u.side==='P')||$('loss-actions').hidden)throw Error('Loss result did not reach the HUD');
+  report('native-boss-and-active-state');
+  game.applyNativeFrame(NativeHost.call({op:'proof-boss'}));renderGame();
+  const boss=game.s.units.find(u=>u.boss);
+  if(game.s.stage!==10||!boss||boss.r!==38||boss.hp!==300||game.s.queue.filter(q=>q.id===boss.id).length!==3)throw Error('Boss state did not reach Web UI');
+  if(!game.useActive('push')||game.s.teams.P.inventory.push!==0||game.actor().buffs.push!==10||game.useActive('push'))throw Error('Native active receipt differs');
+  if(!game.restart()||game.s.stage!==10||game.s.units.filter(u=>u.boss).length!==1)throw Error('Boss restart differs');
   if(__nativeErrors.length)throw Error(__nativeErrors.join(' | '));
   chrome.webview.postMessage({kind:'proof',ok:true});
 };

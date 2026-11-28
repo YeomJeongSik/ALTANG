@@ -60,6 +60,7 @@ struct State:std::enable_shared_from_this<State> {
     GameInput commands;
     BattlePresentation presentation;
     bool battleStarted{};
+    std::string confirmedRewardKey;
     std::uint64_t battleTicks{};
     double tickRemainder{};
     bool threeD{};unsigned initialCalls{},renderCalls{};
@@ -70,6 +71,7 @@ struct State:std::enable_shared_from_this<State> {
     void resize(){if(controller){RECT bounds{};GetClientRect(window,&bounds);require(controller->put_Bounds(bounds),"WEB_BOUNDS");}}
     void beginBattle(BattleState next) {
         battle = std::move(next);
+        confirmedRewardKey.clear();
         battleStarted = true;
         battleTicks = 0;
         tickRemainder = 0.0;
@@ -112,6 +114,7 @@ struct State:std::enable_shared_from_this<State> {
         hud.angle = battle.aimAngleDegrees;
         hud.clock = static_cast<double>(battleTicks) * motionStepSeconds;
         hud.tick = battleTicks;
+        hud.rewardKey = confirmedRewardKey;
         const auto gauge = getBattlePowerGauge(battle);
         hud.marker = gauge.marker;
         hud.center = gauge.center;
@@ -167,6 +170,51 @@ struct State:std::enable_shared_from_this<State> {
             const auto result=commands.submit(command);if(result!=InputResult::Queued&&result!=InputResult::Duplicate)throw std::runtime_error("INPUT_REJECTED_"+std::to_string(static_cast<unsigned>(result)));
             return {{"ok",true},{"queued",true},{"duplicate",result==InputResult::Duplicate},{"accepted",false},{"id",command.id},{"pending",commands.pending()}};
         }
+        if (op == "progress-command") {
+            const auto kind = request.at("kind").get<std::string>();
+            if (kind != "ConfirmReward" && kind != "NextStage" && kind != "UseActive") {
+                throw std::runtime_error("PROGRESSION_COMMAND");
+            }
+            const auto& expected = request.at("expected");
+            const auto generation = expected.at("generation").get<std::uint64_t>();
+            const auto revision = expected.at("revision").get<std::uint64_t>();
+            auto frame = snapshot();
+            if (generation != frame.at("generation") || revision != frame.at("revision")) {
+                frame["accepted"] = false;
+                frame["reason"] = "PROGRESSION_STALE";
+                return frame;
+            }
+            const auto& payload = request.at("payload");
+            bool accepted = false;
+            if (kind == "ConfirmReward") {
+                const auto key = payload.at("key").get<std::string>();
+                const auto target = payload.value("targetId", std::uint64_t{});
+                accepted = confirmBattleReward(battle, battle.stage, key, static_cast<std::size_t>(target));
+                if (accepted) confirmedRewardKey = key;
+            } else if (kind == "UseActive") {
+                const auto type = payload.at("type").get<std::string>();
+                const auto actor = payload.at("actorId").get<std::size_t>();
+                static constexpr const char* names[]{"heal", "push", "resist"};
+                std::size_t index = 0;
+                while (index < std::size(names) && type != names[index]) ++index;
+                if (index == std::size(names)) throw std::runtime_error("ACTIVE_TYPE");
+                if (!commands.pending()) accepted = useBattleActive(battle, static_cast<ActiveItem>(index), actor);
+            } else {
+                accepted = advanceBattleStage(battle, battle.stage);
+                if (accepted) {
+                    confirmedRewardKey.clear();
+                    commands.begin();
+                    battleTicks = 0;
+                    tickRemainder = 0.0;
+                    input.focus(false);
+                    input.focus(true);
+                }
+            }
+            frame = snapshot();
+            frame["accepted"] = accepted;
+            if (!accepted) frame["reason"] = "PROGRESSION_REJECTED";
+            return frame;
+        }
         if (op == "begin-game") {
             beginBattle(baselineBattle(request.value("seed", defaultBattleSeed)));
         }
@@ -174,6 +222,7 @@ struct State:std::enable_shared_from_this<State> {
             if (!battleStarted || !restartBattleRound(battle)) {
                 throw std::runtime_error("BATTLE_RESTART");
             }
+            confirmedRewardKey.clear();
             commands.begin();
             return snapshot();
         }
@@ -183,6 +232,17 @@ struct State:std::enable_shared_from_this<State> {
                 throw std::runtime_error("PROOF_TICKS");
             }
             advanceBattle(ticks);
+            return snapshot();
+        }
+        if (op == "proof-boss" && proof) {
+            auto fixture = baselineBattle();
+            std::erase_if(fixture.stones, [](const StoneState& stone) { return stone.team == Team::Enemy; });
+            fixture.stage = 9;
+            fixture.phase = BattlePhase::Won;
+            fixture.rewardSelected = true;
+            if (!advanceBattleStage(fixture, 9)) throw std::runtime_error("PROOF_BOSS");
+            fixture.playerGrowth.activeCharges[1] = 1;
+            beginBattle(std::move(fixture));
             return snapshot();
         }
         if (op == "proof-battle" && proof) {

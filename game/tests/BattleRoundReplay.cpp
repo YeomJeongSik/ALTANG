@@ -120,12 +120,12 @@ bool checkOutcome(altang::Team attacker, bool playerOut, bool enemyOut, altang::
     }
 
     if (playerOut && enemyOut && expected == altang::BattlePhase::Won) {
-        if (battle.stones.size() != 1) {
+        if (battle.stones.size() != 3) {
             return false;
         }
         const auto& restored = battle.stones.front();
         if (restored.id != actor || restored.team != altang::Team::Player || restored.hp != 1 ||
-            restored.position.x != 480 || restored.position.y != 470 ||
+            restored.position.x != 380 || restored.position.y != 470 ||
             restored.velocity.x != 0.0 || restored.velocity.y != 0.0) {
             return false;
         }

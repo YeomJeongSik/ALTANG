@@ -1,8 +1,11 @@
 #include "game/Alkkagi.h"
+#include "game/BattleProgression.h"
+#include "game/BattleMaterials.h"
 
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <limits>
 #include <tuple>
 #include <utility>
 
@@ -23,15 +26,8 @@ constexpr std::size_t enemyWaitTicks = 60;
 struct CollisionChange {
     Position displacement{};
     Position velocity{};
-    double damage = 0.0;
 };
 
-double nextRandom(std::uint32_t& state) {
-    state ^= state << 13;
-    state ^= state >> 17;
-    state ^= state << 5;
-    return static_cast<double>(state) / 4294967296.0;
-}
 
 bool isTeam(Team team) {
     return team == Team::Player || team == Team::Enemy;
@@ -53,7 +49,68 @@ bool hasLivingStone(const std::vector<StoneState>& stones, std::size_t id) {
     });
 }
 
+void rebuildBossActions(BattleState& battle, Team firstSide) {
+    const auto remaining = std::vector<ActionSlot>(battle.actionQueue.begin() + battle.actionIndex,
+        battle.actionQueue.end());
+    battle.actionQueue.resize(battle.actionIndex);
+    std::vector<const StoneState*> players;
+    std::vector<const StoneState*> enemies;
+    for (const auto& stone : battle.stones) {
+        if (stone.hp <= 0.0 || stone.bornRound >= battle.round) {
+            continue;
+        }
+        if (stone.team == Team::Enemy) {
+            enemies.push_back(&stone);
+        } else if (std::none_of(battle.actionQueue.begin(), battle.actionQueue.end(),
+            [&](const ActionSlot& slot) { return slot.stoneId == stone.id; })) {
+            players.push_back(&stone);
+        }
+    }
+    const auto priorityOrder = [](const StoneState* a, const StoneState* b) {
+        return a->priority != b->priority ? a->priority > b->priority : a->id < b->id;
+    };
+    std::sort(players.begin(), players.end(), priorityOrder);
+    std::sort(enemies.begin(), enemies.end(), priorityOrder);
+    std::size_t response = 0;
+    if (!enemies.empty()) {
+        const auto seek = [&](std::size_t id) {
+            return std::find_if(enemies.begin(), enemies.end(), [id](const StoneState* stone) {
+                return stone->id == id;
+            });
+        };
+        const auto prior = std::find_if(battle.actionQueue.rbegin(), battle.actionQueue.rend(),
+            [&](const ActionSlot& slot) { return slot.team == Team::Enemy && seek(slot.stoneId) != enemies.end(); });
+        if (prior != battle.actionQueue.rend()) {
+            response = (static_cast<std::size_t>(seek(prior->stoneId) - enemies.begin()) + 1) % enemies.size();
+        }
+        const auto upcoming = std::find_if(remaining.begin(), remaining.end(), [&](const ActionSlot& slot) {
+            return slot.team == Team::Enemy && seek(slot.stoneId) != enemies.end();
+        });
+        if (upcoming != remaining.end()) {
+            response = static_cast<std::size_t>(seek(upcoming->stoneId) - enemies.begin());
+        }
+    }
+
+    const auto addResponse = [&] {
+        if (!enemies.empty()) {
+            battle.actionQueue.push_back({enemies[response]->id, Team::Enemy});
+            response = (response + 1) % enemies.size();
+        }
+    };
+    if (firstSide == Team::Enemy) {
+        addResponse();
+    }
+    for (const auto* player : players) {
+        battle.actionQueue.push_back({player->id, Team::Player});
+        addResponse();
+    }
+}
+
 void rebuildPendingActions(BattleState& battle, Team firstSide) {
+    if (battle.stage % 10 == 0) {
+        rebuildBossActions(battle, firstSide);
+        return;
+    }
     battle.actionQueue.resize(battle.actionIndex);
     std::vector<ActionSlot> first;
     std::vector<ActionSlot> second;
@@ -87,15 +144,6 @@ const StoneState* activeStone(const BattleState& battle) {
     return stone == battle.stones.end() ? nullptr : &*stone;
 }
 
-double segmentDistance(Position point, Position from, Position to) {
-    const Position offset{to.x - from.x, to.y - from.y};
-    const Position relative{point.x - from.x, point.y - from.y};
-    const double lengthSquared = offset.x * offset.x + offset.y * offset.y;
-    const double progress = lengthSquared == 0.0 ? 0.0 :
-        std::clamp((relative.x * offset.x + relative.y * offset.y) / lengthSquared, 0.0, 1.0);
-    return std::hypot(relative.x - progress * offset.x, relative.y - progress * offset.y);
-}
-
 void planEnemyShot(BattleState& battle, const StoneState& attacker) {
     const StoneState* target = nullptr;
     std::tuple<bool, double, double, std::size_t> bestRank{};
@@ -105,7 +153,7 @@ void planEnemyShot(BattleState& battle, const StoneState& attacker) {
         }
         const bool blocked = std::any_of(battle.stones.begin(), battle.stones.end(), [&](const StoneState& other) {
             return other.id != attacker.id && other.id != stone.id && other.hp > 0.0 &&
-                segmentDistance(other.position, attacker.position, stone.position) <= other.radius + attacker.radius;
+                materials::segmentDistance(other.position, attacker.position, stone.position) <= other.radius + attacker.radius;
         });
         const double distance = std::hypot(stone.position.x - attacker.position.x,
                                            stone.position.y - attacker.position.y);
@@ -126,10 +174,15 @@ void planEnemyShot(BattleState& battle, const StoneState& attacker) {
     battle.enemyTargetId = target->id;
     battle.aimAngleDegrees = std::fmod(std::atan2(offset.y, offset.x) * 180.0 / std::numbers::pi + 360.0, 360.0);
     const double distance = std::max(0.0, std::hypot(offset.x, offset.y) - attacker.radius - target->radius);
-    battle.enemyPower = std::clamp(damping * (distance + 70.0) / maxLaunchSpeed, 0.25, 1.0);
+    const double speed = maxLaunchSpeed * (attacker.boss ? 0.7 : 1.0);
+    battle.enemyPower = std::clamp(damping * (distance + 70.0) / speed, 0.25, 1.0);
 }
 
 void beginAction(BattleState& battle) {
+    ++battle.materialBattle.action;
+    battle.materialContacts.clear();
+    battle.endAbilityApplied = false;
+    battle.launchedStoneId = 0;
     battle.currentTurn = battle.actionQueue[battle.actionIndex].team;
     battle.phase = BattlePhase::AwaitingAction;
     battle.paused = false;
@@ -138,6 +191,16 @@ void beginAction(BattleState& battle) {
     battle.actionTicks = 0;
     battle.enemyTargetId = 0;
     battle.enemyPower = 0.0;
+    const auto actingId = battle.actionQueue[battle.actionIndex].stoneId;
+    const auto actor = std::find_if(battle.stones.begin(), battle.stones.end(), [actingId](const StoneState& stone) {
+        return stone.id == actingId;
+    });
+    if (actor != battle.stones.end()) {
+        actor->activeUsed = false;
+        actor->resistBuff = 0.0;
+        actor->iceZone = false;
+        std::erase_if(battle.materialBattle.trails, [actingId](const StoneTrail& trail) { return trail.owner == actingId; });
+    }
     if (battle.currentTurn == Team::Enemy) {
         if (const StoneState* attacker = activeStone(battle)) {
             planEnemyShot(battle, *attacker);
@@ -151,10 +214,11 @@ bool isTerminal(const BattleState& battle) {
 
 void prepareRound(BattleState& battle) {
     battle.actionIndex = 0;
+    battle.actionQueue.clear();
     rebuildPendingActions(battle, battle.firstTeam);
     beginAction(battle);
     battle.launchedStoneId = 0;
-    battle.damagedStoneIds.clear();
+    battle.contactedStoneIds.clear();
     battle.attackerBeforeLaunch = {};
 }
 
@@ -162,6 +226,11 @@ void beginRound(BattleState& battle) {
     ++battle.round;
     battle.roundStartStones = battle.stones;
     battle.roundStartRngState = battle.rngState;
+    battle.roundStartGrowth = battle.playerGrowth;
+    battle.roundStartNextStoneId = battle.nextStoneId;
+    battle.roundStartBossActions = battle.bossActions;
+    battle.roundStartEnemyLevels = battle.enemyMaterialLevels;
+    battle.roundStartMaterialBattle = battle.materialBattle;
     prepareRound(battle);
 }
 
@@ -190,7 +259,13 @@ Position contactNormal(Position offset, double distance) {
     return distance == 0.0 ? Position{1.0, 0.0} : Position{offset.x / distance, offset.y / distance};
 }
 
-void separateStones(std::vector<StoneState>& stones) {
+double pushStrength(const BattleState& battle, const StoneState& stone) {
+    const double bonus = stone.team == Team::Player ? battle.playerGrowth.push : 0.0;
+    return std::clamp(stone.basePush + bonus + stone.pushBuff, 0.0, 40.0);
+}
+
+void separateStones(BattleState& battle, const std::vector<double>& inverseMass) {
+    auto& stones = battle.stones;
     for (int pass = 0; pass < separationPasses; ++pass) {
         for (std::size_t i = 0; i < stones.size(); ++i) {
             for (std::size_t j = i + 1; j < stones.size(); ++j) {
@@ -204,11 +279,15 @@ void separateStones(std::vector<StoneState>& stones) {
                 }
 
                 const Position normal = contactNormal(offset, distance);
-                const Position displacement{normal.x * overlap / 2.0, normal.y * overlap / 2.0};
-                a.position.x -= displacement.x;
-                a.position.y -= displacement.y;
-                b.position.x += displacement.x;
-                b.position.y += displacement.y;
+                const double inverseA = inverseMass[i];
+                const double inverseB = inverseMass[j];
+                const double inverseSum = inverseA + inverseB;
+                const double offsetA = overlap * inverseA / inverseSum;
+                const double offsetB = overlap * inverseB / inverseSum;
+                a.position.x -= normal.x * offsetA;
+                a.position.y -= normal.y * offsetA;
+                b.position.x += normal.x * offsetB;
+                b.position.y += normal.y * offsetB;
             }
         }
     }
@@ -217,6 +296,13 @@ void separateStones(std::vector<StoneState>& stones) {
 void resolveCollisions(BattleState& battle) {
     auto& stones = battle.stones;
     std::vector<CollisionChange> changes(stones.size());
+    std::vector<std::pair<std::size_t, std::size_t>> contacts;
+    std::vector<materials::Damage> damage;
+    std::vector<double> inverseMass;
+    inverseMass.reserve(stones.size());
+    for (const auto& stone : stones) {
+        inverseMass.push_back(1.0 / materials::mass(battle, stone));
+    }
     // Read positions and velocities before applying any pair's result.
     for (std::size_t i = 0; i < stones.size(); ++i) {
         for (std::size_t j = i + 1; j < stones.size(); ++j) {
@@ -230,11 +316,15 @@ void resolveCollisions(BattleState& battle) {
             }
 
             const Position normal = contactNormal(offset, distance);
-            const Position displacement{normal.x * overlap / 2.0, normal.y * overlap / 2.0};
-            changes[i].displacement.x -= displacement.x;
-            changes[i].displacement.y -= displacement.y;
-            changes[j].displacement.x += displacement.x;
-            changes[j].displacement.y += displacement.y;
+            const double inverseA = inverseMass[i];
+            const double inverseB = inverseMass[j];
+            const double inverseSum = inverseA + inverseB;
+            const double offsetA = overlap * inverseA / inverseSum;
+            const double offsetB = overlap * inverseB / inverseSum;
+            changes[i].displacement.x -= normal.x * offsetA;
+            changes[i].displacement.y -= normal.y * offsetA;
+            changes[j].displacement.x += normal.x * offsetB;
+            changes[j].displacement.y += normal.y * offsetB;
 
             const double closingSpeed = (a.velocity.x - b.velocity.x) * normal.x +
                 (a.velocity.y - b.velocity.y) * normal.y;
@@ -242,23 +332,34 @@ void resolveCollisions(BattleState& battle) {
                 continue;
             }
 
-            const double impulse = (1.0 + restitution) * closingSpeed / 2.0;
-            changes[i].velocity.x -= impulse * normal.x;
-            changes[i].velocity.y -= impulse * normal.y;
-            changes[j].velocity.x += impulse * normal.x;
-            changes[j].velocity.y += impulse * normal.y;
-
-            if (a.team == b.team || (a.id != battle.launchedStoneId && b.id != battle.launchedStoneId)) {
-                continue;
+            contacts.emplace_back(i, j);
+            double impulseFactor = 1.0;
+            if (a.id == battle.launchedStoneId || b.id == battle.launchedStoneId) {
+                const bool aAttacked = a.id == battle.launchedStoneId;
+                const std::size_t targetIndex = aAttacked ? j : i;
+                const std::size_t targetId = stones[targetIndex].id;
+                auto& directHits = battle.contactedStoneIds;
+                if (std::find(directHits.begin(), directHits.end(), targetId) == directHits.end()) {
+                    directHits.push_back(targetId);
+                    const std::size_t sourceIndex = aAttacked ? i : j;
+                    const auto& source = stones[sourceIndex];
+                    const double push = pushStrength(battle, source);
+                    impulseFactor = 1.0 + push / 40.0;
+                    if (source.material == StoneMaterial::Water && materials::level(battle, source) >= 1) {
+                        impulseFactor *= 1.25;
+                    }
+                    if (a.team != b.team) {
+                        damage.push_back({sourceIndex, targetIndex,
+                            std::min(8.0 + closingSpeed * 0.08 + push * 0.5, 80.0), materials::DamageKind::Basic});
+                    }
+                }
             }
 
-            const std::size_t targetIndex = a.id == battle.launchedStoneId ? j : i;
-            const std::size_t targetId = stones[targetIndex].id;
-            auto& damagedIds = battle.damagedStoneIds;
-            if (std::find(damagedIds.begin(), damagedIds.end(), targetId) == damagedIds.end()) {
-                changes[targetIndex].damage += std::min(8.0 + closingSpeed * 0.08, 80.0);
-                damagedIds.push_back(targetId);
-            }
+            const double impulse = (1.0 + restitution) * closingSpeed / inverseSum * impulseFactor;
+            changes[i].velocity.x -= impulse * normal.x * inverseA;
+            changes[i].velocity.y -= impulse * normal.y * inverseA;
+            changes[j].velocity.x += impulse * normal.x * inverseB;
+            changes[j].velocity.y += impulse * normal.y * inverseB;
         }
     }
 
@@ -275,12 +376,8 @@ void resolveCollisions(BattleState& battle) {
             stone.velocity.y *= maxCollisionSpeed / speed;
         }
     }
-    separateStones(stones);
-
-    for (std::size_t i = 0; i < stones.size(); ++i) {
-        stones[i].hp -= changes[i].damage;
-    }
-    std::erase_if(stones, [](const StoneState& stone) { return stone.hp <= 0.0; });
+    separateStones(battle, inverseMass);
+    materials::resolveContacts(battle, contacts, damage);
 }
 
 }
@@ -324,9 +421,10 @@ bool startFirstBattle(Team firstTeam, const std::vector<StoneSetup>& placement, 
             ++enemyCount;
         }
 
-        battle.stones.push_back({
+        auto& placed = battle.stones.emplace_back(StoneState{
             battle.stones.size() + 1, stone.team, center, stone.hp, radius
         });
+        placed.priority = 11 - static_cast<int>(stone.team == Team::Player ? playerCount : enemyCount);
     }
 
     if (playerCount != startingPlayerStones || enemyCount == 0) {
@@ -334,6 +432,7 @@ bool startFirstBattle(Team firstTeam, const std::vector<StoneSetup>& placement, 
     }
 
     battle.firstTeam = firstTeam;
+    battle.nextStoneId = battle.stones.size() + 1;
     beginRound(battle);
     result = std::move(battle);
     return true;
@@ -356,22 +455,23 @@ bool launchStone(BattleState& battle, std::size_t stoneId, double angleDegrees, 
     }
 
     // The reference battle uses the standard player and medium enemy aim errors.
-    const double angleError = stone->team == Team::Player ? 6.0 : 7.0;
-    const double powerError = stone->team == Team::Player ? 0.08 : 0.10;
-    const double angleOffset = (nextRandom(battle.rngState) * 2.0 - 1.0) * angleError;
-    const double powerOffset = (nextRandom(battle.rngState) * 2.0 - 1.0) * powerError;
+    const double angleError = stone->team == Team::Player ? battle.playerGrowth.angleError : 7.0;
+    const double powerError = stone->team == Team::Player ? battle.playerGrowth.powerError : 0.10;
+    const double angleOffset = (progression::nextRandom(battle.rngState) * 2.0 - 1.0) * angleError;
+    const double powerOffset = (progression::nextRandom(battle.rngState) * 2.0 - 1.0) * powerError;
     const double angle = std::fmod(angleDegrees + angleOffset + 360.0, 360.0);
     const double radians = angle * std::numbers::pi / 180.0;
     const double finalPower = perfect ? 1.0 : std::clamp(power + powerOffset, 0.0, 1.0);
-    const double speed = maxLaunchSpeed * finalPower;
+    const double speed = maxLaunchSpeed * finalPower * (stone->boss ? 0.7 : 1.0);
 
     battle.attackerBeforeLaunch = *stone;
+    battle.materialLevelsBeforeLaunch = battle.playerGrowth.materialLevels;
     stone->velocity = {std::cos(radians) * speed, std::sin(radians) * speed};
     for (auto& current : battle.stones) {
         current.stillSeconds = 0.0;
     }
     battle.launchedStoneId = stoneId;
-    battle.damagedStoneIds.clear();
+    battle.contactedStoneIds.clear();
     battle.aiming = false;
     battle.phase = BattlePhase::Moving;
     return true;
@@ -383,8 +483,10 @@ void stepBattleMotion(BattleState& battle) {
     }
 
     for (auto& stone : battle.stones) {
+        const Position previous = stone.position;
         stone.position.x += stone.velocity.x * motionStepSeconds;
         stone.position.y += stone.velocity.y * motionStepSeconds;
+        materials::appendTrail(battle, stone, previous);
     }
 
     resolveFieldOuts(battle.stones);
@@ -408,6 +510,13 @@ void stepBattleMotion(BattleState& battle) {
         anyMoving = anyMoving || stone.velocity.x != 0.0 || stone.velocity.y != 0.0;
     }
 
+    if (!anyMoving && !battle.endAbilityApplied) {
+        battle.endAbilityApplied = true;
+        materials::applyEndAbility(battle);
+        anyMoving = std::any_of(battle.stones.begin(), battle.stones.end(), [](const StoneState& stone) {
+            return stone.velocity.x != 0.0 || stone.velocity.y != 0.0;
+        });
+    }
     if (!anyMoving) {
         battle.phase = BattlePhase::MotionSettled;
     }
@@ -416,6 +525,14 @@ void stepBattleMotion(BattleState& battle) {
 bool finishBattleAction(BattleState& battle) {
     if (battle.paused || battle.phase != BattlePhase::MotionSettled) {
         return false;
+    }
+
+    const auto actor = std::find_if(battle.stones.begin(), battle.stones.end(), [&](const StoneState& stone) {
+        return stone.id == battle.launchedStoneId;
+    });
+    materials::finishAction(battle, actor == battle.stones.end() ? nullptr : &*actor);
+    if (actor != battle.stones.end() && actor->boss) {
+        progression::summonAfterBossAction(battle, *actor);
     }
 
     const bool playerAlive = hasLivingStone(battle.stones, Team::Player);
@@ -431,13 +548,20 @@ bool finishBattleAction(BattleState& battle) {
             survivor.velocity = {};
             survivor.stillSeconds = 0.0;
             battle.stones.push_back(survivor);
+            battle.playerGrowth.materialLevels = battle.materialLevelsBeforeLaunch;
         }
         battle.actionQueue.clear();
         battle.actionIndex = 0;
+        progression::purgeMaterials(battle);
+        materials::clearStage(battle);
         battle.phase = won ? BattlePhase::Won : BattlePhase::Lost;
+        if (won) {
+            progression::prepareRewards(battle);
+        }
         return true;
     }
 
+    progression::purgeMaterials(battle);
     ++battle.actionIndex;
     if (battle.actionIndex < battle.actionQueue.size()) {
         const ActionSlot next = battle.actionQueue[battle.actionIndex];
@@ -460,7 +584,24 @@ bool restartBattleRound(BattleState& battle) {
 
     battle.stones = battle.roundStartStones;
     battle.rngState = battle.roundStartRngState;
+    battle.playerGrowth = battle.roundStartGrowth;
+    battle.nextStoneId = battle.roundStartNextStoneId;
+    battle.bossActions = battle.roundStartBossActions;
+    battle.enemyMaterialLevels = battle.roundStartEnemyLevels;
+    battle.materialBattle = battle.roundStartMaterialBattle;
+    battle.rewardChoices.clear();
+    battle.rewardSelected = false;
     prepareRound(battle);
+    return true;
+}
+
+bool advanceBattleStage(BattleState& battle, std::size_t expectedStage) {
+    if (battle.phase != BattlePhase::Won || battle.stage != expectedStage || !battle.rewardSelected ||
+        battle.stage == std::numeric_limits<std::size_t>::max()) {
+        return false;
+    }
+    progression::prepareNextStage(battle);
+    beginRound(battle);
     return true;
 }
 
@@ -530,8 +671,19 @@ void stepBattleTick(BattleState& battle) {
     if (battle.paused || isTerminal(battle)) {
         return;
     }
+    materials::stepTimedEffects(battle);
     if (battle.phase == BattlePhase::Moving) {
         stepBattleMotion(battle);
+    } else if (!hasBothTeams(battle.stones)) {
+        battle.phase = BattlePhase::MotionSettled;
+    } else if (battle.phase == BattlePhase::AwaitingAction && !activeStone(battle)) {
+        rebuildPendingActions(battle, battle.currentTurn);
+        if (battle.actionIndex >= battle.actionQueue.size()) {
+            beginRound(battle);
+        } else {
+            beginAction(battle);
+        }
+        return;
     }
     if (battle.phase == BattlePhase::MotionSettled) {
         finishBattleAction(battle);

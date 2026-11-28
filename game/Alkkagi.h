@@ -1,7 +1,11 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace altang {
@@ -19,6 +23,28 @@ inline constexpr double normalStoneRadius = 20.0;
 enum class Team { Player, Enemy };
 enum class BattlePhase { AwaitingAction, Moving, MotionSettled, Won, Lost };
 enum class BattleCommand { Aim, Fire, CancelAim, Pause, Resume };
+enum class StoneMaterial { None, Fire, Water, Glass, Rock, Ice, Electric };
+enum class ActiveItem { Heal, Push, Resist };
+enum class RewardKind { Health, Resistance, Push, Accuracy, Imbue, UpgradeMaterial, Clone, Charge };
+
+struct RewardCard {
+    RewardKind kind;
+    int grade;
+    std::string key;
+    StoneMaterial material = StoneMaterial::None;
+    ActiveItem item = ActiveItem::Heal;
+};
+
+struct TeamGrowth {
+    double hpBonus = 0.0;
+    double resistance = 0.0;
+    double push = 0.0;
+    double angleError = 6.0;
+    double powerError = 0.08;
+    std::array<int, 4> grades{};
+    std::array<int, 7> materialLevels{};
+    std::array<int, 3> activeCharges{};
+};
 
 struct PowerGauge {
     double marker;
@@ -41,6 +67,12 @@ struct StoneSetup {
     double hp;
 };
 
+struct ShockState {
+    Team sourceTeam;
+    bool canRelay;
+    std::size_t expiresAfterAction;
+};
+
 struct StoneState {
     std::size_t id;
     Team team;
@@ -49,6 +81,37 @@ struct StoneState {
     double radius = board::normalStoneRadius;
     Position velocity{};
     double stillSeconds = 0.0;
+    double baseHP = hp;
+    double baseResistance = 0.0;
+    double basePush = 0.0;
+    int priority = 10;
+    StoneMaterial material = StoneMaterial::None;
+    bool boss = false;
+    std::size_t bornRound = 0;
+    std::size_t completedActions = 0;
+    double rockGrowth = 0.0;
+    double pushBuff = 0.0;
+    double resistBuff = 0.0;
+    bool activeUsed = false;
+    int corrosionTier = 0;
+    std::size_t corrosionExpires = 0;
+    double iceContact = 0.0;
+    std::size_t iceContactExpires = 0;
+    bool iceZone = false;
+    std::optional<ShockState> shock{};
+};
+
+struct StoneTrail {
+    std::size_t owner;
+    Position from;
+    Position to;
+};
+
+struct MaterialBattleState {
+    std::vector<StoneTrail> trails;
+    std::size_t iceTicks = 0;
+    std::size_t electricTicks = 0;
+    std::size_t action = 0;
 };
 
 struct ActionSlot {
@@ -62,7 +125,7 @@ struct BattleState {
     std::vector<StoneState> stones;
     std::uint32_t rngState = defaultBattleSeed;
     std::size_t launchedStoneId = 0;
-    std::vector<std::size_t> damagedStoneIds{};
+    std::vector<std::size_t> contactedStoneIds{};
     Team firstTeam = Team::Player;
     std::size_t round = 0;
     std::vector<ActionSlot> actionQueue{};
@@ -76,6 +139,22 @@ struct BattleState {
     std::size_t actionTicks = 0;
     std::size_t enemyTargetId = 0;
     double enemyPower = 0.0;
+    std::size_t stage = 1;
+    std::size_t nextStoneId = 1;
+    TeamGrowth playerGrowth{};
+    std::array<int, 7> enemyMaterialLevels{};
+    TeamGrowth roundStartGrowth{};
+    std::size_t roundStartNextStoneId = 1;
+    std::array<int, 7> materialLevelsBeforeLaunch{};
+    std::vector<RewardCard> rewardChoices{};
+    bool rewardSelected = false;
+    std::size_t bossActions = 0;
+    std::size_t roundStartBossActions = 0;
+    std::array<int, 7> roundStartEnemyLevels{};
+    MaterialBattleState materialBattle{};
+    MaterialBattleState roundStartMaterialBattle{};
+    std::vector<std::array<std::size_t, 3>> materialContacts{};
+    bool endAbilityApplied = false;
 };
 
 bool isOutsideBattlefield(Position center);
@@ -88,5 +167,9 @@ bool restartBattleRound(BattleState& battle);
 PowerGauge getBattlePowerGauge(const BattleState& battle);
 bool applyBattleCommand(BattleState& battle, BattleCommand command, std::size_t stoneId = 0, double angleDegrees = 0.0);
 void stepBattleTick(BattleState& battle);
+double battleMaxHP(const BattleState& battle, const StoneState& stone);
+bool confirmBattleReward(BattleState& battle, std::size_t expectedStage, std::string_view key, std::size_t targetId = 0);
+bool advanceBattleStage(BattleState& battle, std::size_t expectedStage);
+bool useBattleActive(BattleState& battle, ActiveItem item, std::size_t actorId);
 
 }

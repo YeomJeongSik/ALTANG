@@ -1,0 +1,384 @@
+#include "game/Alkkagi.h"
+
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+const std::vector<altang::StoneSetup> placement{
+    {altang::Team::Player, {380, 470}, 100},
+    {altang::Team::Player, {480, 470}, 100},
+    {altang::Team::Player, {580, 470}, 100},
+    {altang::Team::Enemy, {380, 130}, 70},
+    {altang::Team::Enemy, {480, 130}, 70},
+    {altang::Team::Enemy, {580, 130}, 70},
+};
+
+bool near(double actual, double expected) {
+    return std::abs(actual - expected) < 1e-9;
+}
+
+bool winBattle(altang::BattleState& battle) {
+    for (auto& stone : battle.stones) {
+        if (stone.team == altang::Team::Enemy) {
+            stone.position.x = 913.0;
+        }
+    }
+    battle.phase = altang::BattlePhase::Moving;
+    altang::stepBattleMotion(battle);
+    return altang::finishBattleAction(battle) && battle.phase == altang::BattlePhase::Won;
+}
+
+bool cardsMatch(const altang::BattleState& battle, const std::vector<std::string_view>& expected) {
+    return std::equal(battle.rewardChoices.begin(), battle.rewardChoices.end(), expected.begin(), expected.end(),
+        [](const altang::RewardCard& card, std::string_view key) { return card.key == key; });
+}
+
+bool checkHealthAndAdvance() {
+    altang::BattleState battle{};
+    if (!altang::startFirstBattle(altang::Team::Player, placement, battle, 493827156) ||
+        altang::confirmBattleReward(battle, 1, "hp|0|") || altang::advanceBattleStage(battle, 1) ||
+        !winBattle(battle) || !cardsMatch(battle, {"material|0|fire", "accuracy|0|", "hp|0|"}) ||
+        battle.rngState != 1360765320 ||
+        altang::advanceBattleStage(battle, 1) || altang::confirmBattleReward(battle, 2, "hp|0|") ||
+        altang::confirmBattleReward(battle, 1, "hp|1|")) {
+        return false;
+    }
+
+    battle.stones.front().hp = 3;
+    if (!altang::confirmBattleReward(battle, 1, "hp|0|") ||
+        altang::confirmBattleReward(battle, 1, "hp|0|") || battle.playerGrowth.hpBonus != 20 ||
+        battle.stones.front().hp != 3 || altang::battleMaxHP(battle, battle.stones.front()) != 120 ||
+        !altang::advanceBattleStage(battle, 1) || altang::advanceBattleStage(battle, 1)) {
+        return false;
+    }
+
+    if (battle.stage != 2 || battle.round != 1 || battle.currentTurn != altang::Team::Player ||
+        battle.actionQueue.size() != 6 || battle.actionQueue[0].stoneId != 1 ||
+        battle.actionQueue[1].stoneId != 4 || !battle.rewardChoices.empty() || battle.rewardSelected ||
+        battle.playerGrowth.grades[0] != 1 || battle.rngState != 1360765320) {
+        return false;
+    }
+    for (std::size_t i = 0; i < battle.stones.size(); ++i) {
+        const auto& stone = battle.stones[i];
+        if (stone.id != i + 1 || stone.hp != (i < 3 ? 120 : 70) ||
+            stone.position.x != (380.0 + 100.0 * static_cast<double>(i % 3)) ||
+            stone.position.y != (i < 3 ? 470 : 130)) {
+            return false;
+        }
+    }
+
+    battle.stones.front().hp = 1;
+    return altang::restartBattleRound(battle) && battle.stage == 2 &&
+        battle.stones.front().hp == 120 && battle.playerGrowth.hpBonus == 20;
+}
+
+bool checkCloneAndMaterials() {
+    altang::BattleState clone{};
+    if (!altang::startFirstBattle(altang::Team::Player, placement, clone, 1234567890) || !winBattle(clone) ||
+        !cardsMatch(clone, {"material|0|ice", "charge|0|heal", "clone|1|"}) ||
+        altang::confirmBattleReward(clone, 1, "clone|1|", 4) ||
+        !altang::confirmBattleReward(clone, 1, "clone|1|", 1) ||
+        clone.stones.size() != 4 || clone.stones.back().id != 7 || clone.stones.back().position.x != 425 ||
+        !altang::advanceBattleStage(clone, 1) || clone.stones.size() != 7 ||
+        clone.stones[1].id != 2 || clone.stones[1].position.x != 430 || clone.stones[1].priority != 10) {
+        return false;
+    }
+
+    altang::BattleState imbue{};
+    if (!altang::startFirstBattle(altang::Team::Player, placement, imbue, 123456789) || !winBattle(imbue) ||
+        !cardsMatch(imbue, {"material|0|glass", "material|0|electric", "charge|0|resist"}) ||
+        altang::confirmBattleReward(imbue, 1, "material|0|glass", 0) ||
+        !altang::confirmBattleReward(imbue, 1, "material|0|glass", 1) ||
+        !altang::advanceBattleStage(imbue, 1) || imbue.stones.front().material != altang::StoneMaterial::Glass) {
+        return false;
+    }
+
+    altang::BattleState level{};
+    if (!altang::startFirstBattle(altang::Team::Player, placement, level, 4197530826)) {
+        return false;
+    }
+    constexpr auto glass = static_cast<std::size_t>(altang::StoneMaterial::Glass);
+    level.stones.front().material = altang::StoneMaterial::Glass;
+    level.playerGrowth.materialLevels[glass] = 1;
+    if (!winBattle(level) || !cardsMatch(level, {"level|2|glass", "material|0|electric", "charge|0|heal"}) ||
+        !altang::confirmBattleReward(level, 1, "level|2|glass") ||
+        !altang::advanceBattleStage(level, 1) || level.playerGrowth.materialLevels[glass] != 2) {
+        return false;
+    }
+    level.stones.front().position.x = 913;
+    level.phase = altang::BattlePhase::Moving;
+    altang::stepBattleMotion(level);
+    return altang::finishBattleAction(level) && level.playerGrowth.materialLevels[glass] == 0 &&
+        altang::restartBattleRound(level) && level.playerGrowth.materialLevels[glass] == 2;
+}
+
+bool checkOtherGrowth() {
+    altang::BattleState battle{};
+    if (!altang::startFirstBattle(altang::Team::Player, placement, battle, 246913578) || !winBattle(battle) ||
+        !altang::confirmBattleReward(battle, 1, "accuracy|0|") || !altang::advanceBattleStage(battle, 1) ||
+        !altang::launchStone(battle, 1, 0, 0.3) || battle.rngState != 1625560568 ||
+        !near(battle.stones.front().velocity.x, 205.4618367133469) ||
+        !near(battle.stones.front().velocity.y, 3.99637009059676)) {
+        return false;
+    }
+    if (!altang::startFirstBattle(altang::Team::Player, placement, battle, 864197523) || !winBattle(battle) ||
+        !altang::confirmBattleReward(battle, 1, "resistance|0|") || !altang::advanceBattleStage(battle, 1) ||
+        battle.playerGrowth.resistance != 3) {
+        return false;
+    }
+    if (!altang::startFirstBattle(altang::Team::Player, placement, battle, 1728395046) || !winBattle(battle) ||
+        !altang::confirmBattleReward(battle, 1, "push|0|") || !altang::advanceBattleStage(battle, 1) ||
+        battle.playerGrowth.push != 2) {
+        return false;
+    }
+    if (!altang::startFirstBattle(altang::Team::Player, placement, battle, 123456789) || !winBattle(battle) ||
+        !altang::confirmBattleReward(battle, 1, "charge|0|resist") || !altang::advanceBattleStage(battle, 1)) {
+        return false;
+    }
+    return battle.playerGrowth.activeCharges[static_cast<std::size_t>(altang::ActiveItem::Resist)] == 1;
+}
+
+bool checkLaterStages() {
+    altang::BattleState battle{};
+    if (!altang::startFirstBattle(altang::Team::Player, placement, battle, 493827156)) {
+        return false;
+    }
+    battle.stage = 5;
+    if (!winBattle(battle) || !altang::confirmBattleReward(battle, 5, "hp|0|") ||
+        !altang::advanceBattleStage(battle, 5) || battle.stage != 6 || battle.stones.size() != 8 ||
+        battle.stones[3].hp != 80 || battle.stones[3].baseResistance != 3 || battle.stones[3].basePush != 2 ||
+        battle.stones[3].material != altang::StoneMaterial::Fire || battle.stones[4].material != altang::StoneMaterial::None) {
+        return false;
+    }
+
+    if (!altang::startFirstBattle(altang::Team::Player, placement, battle, 493827156)) {
+        return false;
+    }
+    battle.stage = 9;
+    return winBattle(battle) && altang::confirmBattleReward(battle, 9, "hp|0|") &&
+        altang::advanceBattleStage(battle, 9) && battle.stage == 10 && !battle.rewardSelected;
+}
+
+bool checkBoss() {
+    using namespace altang;
+    BattleState battle{};
+    if (!startFirstBattle(Team::Player, placement, battle, 493827156)) {
+        return false;
+    }
+    std::erase_if(battle.stones, [](const StoneState& stone) { return stone.team == Team::Enemy; });
+    battle.stage = 9;
+    battle.phase = BattlePhase::Won;
+    battle.rewardSelected = true;
+    const auto queue = [&] {
+        std::vector<std::size_t> ids;
+        for (const auto& slot : battle.actionQueue) {
+            ids.push_back(slot.stoneId);
+        }
+        return ids;
+    };
+    const auto settle = [&](std::size_t id) {
+        if (!launchStone(battle, id, 0, 0.5, true)) {
+            return false;
+        }
+        for (auto& stone : battle.stones) {
+            if (stone.id == id && stone.boss && !near(std::hypot(stone.velocity.x, stone.velocity.y), 504)) {
+                return false;
+            }
+            stone.velocity = {};
+            stone.stillSeconds = 0.2;
+        }
+        stepBattleTick(battle);
+        return battle.phase == BattlePhase::AwaitingAction;
+    };
+    if (!advanceBattleStage(battle, 9) || battle.stones.size() != 4 ||
+        queue() != std::vector<std::size_t>{1, 4, 2, 4, 3, 4}) {
+        return false;
+    }
+    const auto boss = battle.stones.back();
+    if (!boss.boss || boss.hp != 300 || boss.radius != 38 || boss.baseResistance != 60 ||
+        !settle(1) || !settle(4) || battle.stones.size() != 4 ||
+        !settle(2) || !settle(4) || battle.stones.size() != 5) {
+        return false;
+    }
+    const auto minion = battle.stones.back();
+    if (minion.id != 5 || minion.bornRound != 1 || minion.position.x != 418 || minion.position.y != 108 ||
+        minion.hp != 80 || minion.baseResistance != 3 || minion.basePush != 2 ||
+        queue() != std::vector<std::size_t>{1, 4, 2, 4, 3, 4} || !settle(3) || !settle(4) ||
+        battle.round != 2 || queue() != std::vector<std::size_t>{1, 4, 2, 5, 3, 4}) {
+        return false;
+    }
+
+    const auto rng = battle.rngState;
+    if (!settle(1) || !settle(4) || battle.stones.size() != 6 || !restartBattleRound(battle) ||
+        battle.rngState != rng || battle.bossActions != 3 || battle.stones.size() != 5 || battle.nextStoneId != 6 ||
+        battle.actionIndex != 0 || queue() != std::vector<std::size_t>{1, 4, 2, 5, 3, 4}) {
+        return false;
+    }
+    battle.stones[3].position.x = 913.0;
+    battle.phase = BattlePhase::Moving;
+    stepBattleTick(battle);
+    if (queue() != std::vector<std::size_t>{1, 5, 2, 5, 3, 5} ||
+        battle.actionQueue[battle.actionIndex].stoneId != 5) {
+        return false;
+    }
+    battle.rngState = 493827156;
+    if (!winBattle(battle) || !cardsMatch(battle, {"material|1|fire", "accuracy|1|", "hp|1|"}) ||
+        !confirmBattleReward(battle, 10, "hp|1|") || !advanceBattleStage(battle, 10) ||
+        battle.stage != 11 || battle.stones.front().hp != 140 || battle.stones.back().boss) {
+        return false;
+    }
+    std::erase_if(battle.stones, [](const StoneState& stone) { return stone.team == Team::Enemy; });
+    battle.phase = BattlePhase::Won;
+    battle.stage = 19;
+    battle.rewardSelected = true;
+    return advanceBattleStage(battle, 19) && battle.stones.back().boss && battle.stones.back().hp == 350;
+}
+
+altang::BattleState materialBattle(altang::StoneMaterial material, int level) {
+    altang::BattleState battle{};
+    altang::startFirstBattle(altang::Team::Player, placement, battle, 493827156);
+    battle.stones.front().material = material;
+    battle.playerGrowth.materialLevels[static_cast<std::size_t>(material)] = level;
+    return battle;
+}
+
+void placeForImpact(altang::BattleState& battle, std::size_t target, double x = 340, double speed = 120) {
+    battle.stones[0].position = {300, 300};
+    battle.stones[0].velocity = {speed, 0};
+    battle.stones[target].position = {x, 300};
+    battle.launchedStoneId = 1;
+    battle.phase = altang::BattlePhase::Moving;
+    altang::stepBattleMotion(battle);
+}
+
+bool checkContactEffects() {
+    using altang::StoneMaterial;
+    auto fire = materialBattle(StoneMaterial::Fire, 0);
+    placeForImpact(fire, 3);
+    if (!near(fire.stones[3].hp, 44.4)) {
+        return false;
+    }
+    placeForImpact(fire, 3);
+    if (!near(fire.stones[3].hp, 44.4)) {
+        return false;
+    }
+    auto rock = materialBattle(StoneMaterial::None, 0);
+    rock.stones[3].material = StoneMaterial::Rock;
+    rock.enemyMaterialLevels[static_cast<std::size_t>(StoneMaterial::Rock)] = 2;
+    placeForImpact(rock, 3);
+    if (!near(rock.stones[0].hp, 96.48) || rock.stones[3].rockGrowth != 5) {
+        return false;
+    }
+    auto glass = materialBattle(StoneMaterial::Glass, 2);
+    placeForImpact(glass, 3);
+    if (!near(glass.stones[3].hp, 52.4) || glass.stones[3].corrosionTier != 2) {
+        return false;
+    }
+    glass.contactedStoneIds.clear();
+    glass.materialContacts.clear();
+    glass.stones[3].velocity = {};
+    placeForImpact(glass, 3);
+    if (!near(glass.stones[3].hp, 52.4 - 17.6 * 1.35 * 1.15)) {
+        return false;
+    }
+    auto water = materialBattle(StoneMaterial::Water, 3);
+    water.stones[1].hp = 70;
+    placeForImpact(water, 1);
+    if (water.stones[1].hp != 88) {
+        return false;
+    }
+    auto ice = materialBattle(StoneMaterial::Ice, 3);
+    placeForImpact(ice, 1);
+    if (ice.stones[1].iceContact != 12) {
+        return false;
+    }
+    auto electric = materialBattle(StoneMaterial::Electric, 1);
+    electric.stones[4].position = {380, 300};
+    electric.stones[3].velocity = {10, 0};
+    placeForImpact(electric, 3);
+    return electric.stones[3].shock && electric.stones[3].shock->canRelay &&
+        electric.stones[4].shock && !electric.stones[4].shock->canRelay &&
+        electric.stones[4].shock->expiresAfterAction == electric.materialBattle.action + 1;
+}
+
+bool checkAreaAndActiveEffects() {
+    using namespace altang;
+    auto fire = materialBattle(StoneMaterial::Fire, 2);
+    placeForImpact(fire, 3, 380, 0);
+    auto water = materialBattle(StoneMaterial::Water, 2);
+    placeForImpact(water, 3, 380, 0);
+    if (fire.stones[3].hp != 52 || fire.phase != BattlePhase::MotionSettled ||
+        !near(water.stones[3].velocity.x, 180) || water.phase != BattlePhase::Moving) {
+        return false;
+    }
+    auto ice = materialBattle(StoneMaterial::Ice, 2);
+    placeForImpact(ice, 3, 380, 0);
+    ice.materialBattle.iceTicks = 59;
+    if (!ice.stones[0].iceZone || !finishBattleAction(ice)) {
+        return false;
+    }
+    stepBattleTick(ice);
+    if (ice.stones[3].hp != 69 || !restartBattleRound(ice) || ice.stones[0].iceZone ||
+        ice.materialBattle.iceTicks != 0) {
+        return false;
+    }
+    auto electric = materialBattle(StoneMaterial::Electric, 2);
+    electric.stones[0].position = {300, 300};
+    electric.stones[1].position = {430, 300};
+    electric.stones[1].material = StoneMaterial::Electric;
+    electric.stones[3].position = {360, 300};
+    for (int i = 0; i < 60; ++i) {
+        stepBattleTick(electric);
+    }
+    if (electric.stones[3].hp != 70) {
+        return false;
+    }
+    electric.playerGrowth.materialLevels[static_cast<std::size_t>(StoneMaterial::Electric)] = 3;
+    for (int i = 0; i < 60; ++i) {
+        stepBattleTick(electric);
+    }
+    if (electric.stones[3].hp != 68) {
+        return false;
+    }
+    auto active = materialBattle(StoneMaterial::None, 0);
+    active.playerGrowth.activeCharges = {1, 1, 1};
+    if (useBattleActive(active, ActiveItem::Heal, 1) || useBattleActive(active, ActiveItem::Push, 2)) {
+        return false;
+    }
+    active.stones[0].hp = 85;
+    return useBattleActive(active, ActiveItem::Heal, 1) && active.stones[0].hp == 100 &&
+        !useBattleActive(active, ActiveItem::Push, 1) && active.playerGrowth.activeCharges == std::array{0, 1, 1};
+}
+
+}
+
+int main() {
+    if (!checkBoss()) {
+        std::cerr << "Boss stats, response queue, summoning, replay, or rewards differ.\n";
+        return 1;
+    }
+    if (!checkContactEffects()) {
+        std::cerr << "Material contact effects differ.\n";
+        return 1;
+    }
+    if (!checkAreaAndActiveEffects()) {
+        std::cerr << "Area, timed effect, or active charge differs.\n";
+        return 1;
+    }
+    if (!checkHealthAndAdvance()) {
+        std::cerr << "Health reward, duplicate rejection, or stage transition differs.\n";
+        return 1;
+    }
+    if (!checkCloneAndMaterials()) {
+        std::cerr << "Clone order or material growth carry-over differs.\n";
+        return 1;
+    }
+    if (!checkOtherGrowth() || !checkLaterStages()) {
+        std::cerr << "Other rewards or later stage generation differ.\n";
+        return 1;
+    }
+}
