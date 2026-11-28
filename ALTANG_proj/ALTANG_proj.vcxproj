@@ -32,11 +32,18 @@
     <NMakeIncludeSearchPath>$(ProjectDir)..</NMakeIncludeSearchPath>
   </PropertyGroup>
   <ItemGroup>
-    <ClCompile Include="ALTANG_proj.cpp" />
+    <ClCompile Include="main.cpp" />
     <ClCompile Include="..\app\Application.cpp" />
     <ClCompile Include="..\platform\Window.cpp" />
     <ClCompile Include="..\render\RenderDevice.cpp" />
     <ClCompile Include="..\game\Alkkagi.cpp" Condition="Exists('$(ProjectDir)..\game\Alkkagi.cpp')" />
+    <ClCompile Include="..\game\tests\FirstBattleReplay.cpp" Condition="Exists('$(ProjectDir)..\game\tests\FirstBattleReplay.cpp')" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\app\Application.h" />
+    <ClInclude Include="..\platform\Window.h" />
+    <ClInclude Include="..\render\RenderDevice.h" />
+    <ClInclude Include="..\game\Alkkagi.h" Condition="Exists('$(ProjectDir)..\game\Alkkagi.h')" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>
