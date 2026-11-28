@@ -3,10 +3,49 @@
 #include "render/RenderDevice.h"
 
 #include <iostream>
+#include <stdexcept>
+
+#if ALTANG_HAS_GAME
+#include "game/Alkkagi.h"
+#include <vector>
+#endif
 
 namespace altang {
+namespace {
+
+void readInitialBattle() {
+#if ALTANG_HAS_GAME
+    // This is the 11b connection fixture, not the game's default placement.
+    const std::vector<StoneSetup> placement{
+        {Team::Player, {1, 2}, 10},
+        {Team::Player, {3, 4}, 20},
+        {Team::Player, {5, 6}, 30},
+        {Team::Enemy, {7, 8}, 40},
+    };
+    BattleState battle{};
+    if (!startFirstBattle(Team::Enemy, placement, battle)) {
+        throw std::runtime_error("The initial battle connection fixture was rejected.");
+    }
+
+    std::cout << "Initial battle: turn="
+              << (battle.currentTurn == Team::Player ? "Player" : "Enemy")
+              << " stones=" << battle.stones.size() << '\n';
+    for (const auto& stone : battle.stones) {
+        std::cout << "Stone " << stone.id << " team="
+                  << (stone.team == Team::Player ? "Player" : "Enemy")
+                  << " position=" << stone.position.x << ',' << stone.position.y
+                  << " hp=" << stone.hp << '\n';
+    }
+#else
+    // The independent B checkout stays runnable until the stage-13 A/B merge.
+    std::cout << "Game module not linked: stage-12 B scaffold only.\n";
+#endif
+}
+
+}
 
 int Application::run(bool smokeTest) {
+    readInitialBattle();
     Window window(!smokeTest);
     RenderDevice renderer;
     int frames = 0;
