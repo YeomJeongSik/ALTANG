@@ -82,13 +82,15 @@ struct BaselineScene::Impl {
         glBindVertexArray(mesh.vao);glDrawElements(GL_TRIANGLES,mesh.count,GL_UNSIGNED_INT,nullptr);
     }
 };
-glm::mat4 baselineViewProjection(bool threeD,int width,int height){
+BaselineCamera baselineCamera(bool threeD,int width,int height){
     require(width>=64&&height>=64&&width<=1920&&height<=1080,"BASELINE_SIZE");
     const float aspect=float(width)/height;
     const auto projection=threeD?glm::perspective(glm::radians(45.f),aspect,.05f,100.f):glm::ortho(-5.1f,5.1f,-5.1f/aspect,5.1f/aspect,.05f,100.f);
     const auto view=threeD?glm::lookAt(glm::vec3(7,9,9),glm::vec3(0),glm::vec3(0,1,0)):glm::lookAt(glm::vec3(0,10,0),glm::vec3(0),glm::vec3(0,0,-1));
-    return projection*view;
+    const auto inverse=glm::inverse(view);
+    return {projection,view,threeD?glm::vec3(7,9,9):glm::vec3(0,10,0),glm::vec3(inverse[0]),glm::vec3(inverse[1])};
 }
+glm::mat4 baselineViewProjection(bool threeD,int width,int height){const auto camera=baselineCamera(threeD,width,height);return camera.projection*camera.view;}
 std::optional<std::array<double,2>> baselineLogicalPoint(double x,double y,int width,int height){
     if(!std::isfinite(x)||!std::isfinite(y)||x<0||y<0||x>width||y>height)return {};
     const auto inverse=glm::inverse(baselineViewProjection(true,width,height));

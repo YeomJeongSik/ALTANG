@@ -4,6 +4,8 @@
 #include "render/RenderDevice.h"
 #include "Json.h"
 #include "app/GameInput.h"
+#include "app/BattlePresentation.h"
+#include <glm/gtc/type_ptr.hpp>
 #include "platform/InputRouter.h"
 #include <algorithm>
 #include <windows.h>
@@ -53,13 +55,14 @@ struct State:std::enable_shared_from_this<State> {
     std::unique_ptr<RenderDevice> device;
     std::unique_ptr<BaselineScene> scene;
     BattleState battle=baselineBattle();
-    InputRouter input;GameInput commands;
+    InputRouter input;GameInput commands;BattlePresentation presentation;BattleHud hud;
     bool threeD{};unsigned initialCalls{},renderCalls{};
     const std::filesystem::path resources=runtimeResources();
     static constexpr const wchar_t* page=L"https://altang.local/native.html";
 
     void fail(const std::exception& e){error=e.what();closing=true;}
     void resize(){if(controller){RECT bounds{};GetClientRect(window,&bounds);require(controller->put_Bounds(bounds),"WEB_BOUNDS");}}
+    Json snapshot(){return presentation.update(battle,hud,commands.generation());}
     Json call(const Json& request){
         if(!ready||closing)throw std::runtime_error("WEB_NOT_READY");
         const auto op=request.at("op").get<std::string>();
@@ -87,13 +90,8 @@ struct State:std::enable_shared_from_this<State> {
             const auto result=commands.submit(command);if(result!=InputResult::Queued&&result!=InputResult::Duplicate)throw std::runtime_error("INPUT_REJECTED_"+std::to_string(static_cast<unsigned>(result)));
             return {{"ok",true},{"queued",true},{"duplicate",result==InputResult::Duplicate},{"accepted",false},{"id",command.id},{"pending",commands.pending()}};
         }
-        if(op=="begin-game"){battle=baselineBattle();commands.begin();input.focus(false);input.focus(true);}
-        if(op=="initial-state"||op=="begin-game"){
-            ++initialCalls;Json units=Json::array();
-            const auto display=displayStones(battle);
-            for(std::size_t i=0;i<battle.stones.size();++i){const auto& stone=battle.stones[i];units.push_back({{"id",stone.id},{"side",stone.team==Team::Player?"P":"E"},{"x",stone.position.x},{"y",stone.position.y},{"hp",stone.hp},{"r",display[i].radius}});}
-            return {{"ok",true},{"first",battle.currentTurn==Team::Player?"P":"E"},{"generation",commands.generation()},{"units",std::move(units)}};
-        }
+        if(op=="begin-game"){battle=baselineBattle();hud=BattleHud{};commands.begin();input.focus(false);input.focus(true);}
+        if(op=="initial-state"||op=="begin-game"||op=="snapshot"){++initialCalls;return snapshot();}
         if(op=="view"){
             const auto mode=request.at("mode").get<std::string>();if(mode!="2d"&&mode!="3d")throw std::runtime_error("WEB_VIEW_MODE");
             const int width=request.at("width").get<int>(),height=request.at("height").get<int>();
@@ -102,9 +100,12 @@ struct State:std::enable_shared_from_this<State> {
                 glWindow=std::make_unique<Window>(false);device=std::make_unique<RenderDevice>();
                 scene=std::make_unique<BaselineScene>(resources);
             }
-            const bool next=mode=="3d";scene->render(displayStones(battle),next,width,height);const auto rgba=scene->pixels();
+            const auto frame=snapshot();const bool next=mode=="3d";scene->render(displayStones(battle),next,width,height);const auto rgba=scene->pixels();
             threeD=next;++renderCalls;
-            return {{"ok",true},{"mode",mode},{"width",width},{"height",height},{"rgba",base64(std::string_view(reinterpret_cast<const char*>(rgba.data()),rgba.size()))}};
+            const auto camera=baselineCamera(next,width,height);const auto vp=camera.projection*camera.view,inverse=glm::inverse(vp);
+            const auto matrix=[](const glm::mat4& m){return std::vector<float>(glm::value_ptr(m),glm::value_ptr(m)+16);};
+            const auto vector=[](const glm::vec3& v){return std::array{v.x,v.y,v.z};};
+            return {{"ok",true},{"mode",mode},{"width",width},{"height",height},{"generation",frame["generation"]},{"revision",frame["revision"]},{"view",matrix(camera.view)},{"projection",matrix(camera.projection)},{"vp",matrix(vp)},{"invVP",matrix(inverse)},{"eye",vector(camera.eye)},{"right",vector(camera.right)},{"up",vector(camera.up)},{"rgba",base64(std::string_view(reinterpret_cast<const char*>(rgba.data()),rgba.size()))}};
         }
         throw std::runtime_error("WEB_COMMAND_UNSUPPORTED");
     }

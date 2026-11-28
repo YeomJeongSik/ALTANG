@@ -32,6 +32,16 @@ globalThis.runNativeProof=async()=>{
   await Promise.race([setRendererMode('3d'),new Promise((_,reject)=>setTimeout(()=>reject(Error('3D mode initialization timed out')),8000))]);
   renderer3D.draw(game,{});
   if(!renderer3D?.nativeFrameCount)throw Error('Native display not connected');
+  if(!renderer3D.nativeHudVertices)throw Error('Native HUD geometry missing');
+  const stable=NativeHost.call({op:'snapshot'}),copy=structuredClone(stable),oldUnit=game.s.units[0];copy.revision++;copy.units[0].x+=20;copy.units[0].hp-=10;copy.first='E';copy.actorId=copy.units.find(u=>u.side==='E').id;copy.angle=45;copy.power=.75;copy.gauge.power=.75;
+  if(!game.applyNativeFrame(copy)||game.s.units[0]!==oldUnit||game.s.units[0].x!==copy.units[0].x||game.s.units[0].hp!==90||game.maxHP(game.s.units[0])!==100||game.s.firstSide!=='E'||game.s.angle!==45||game.s.power!==.75)throw Error('Snapshot HUD update differs');
+  if(game.applyNativeFrame(stable))throw Error('Stale snapshot accepted');
+  renderGame();renderer3D.draw(game,{});if(!renderer3D.nativeHudVertices)throw Error('Updated HUD missing');
+  const aiming=structuredClone(copy);aiming.revision++;aiming.first='P';aiming.actorId=aiming.units.find(u=>u.side==='P').id;aiming.paused=false;aiming.gameplayConnected=true;aiming.phase='aim';
+  game.applyNativeFrame(aiming);NativeInput.sequence=100;const priorAngle=game.s.angle;
+  if(!setAimAngle(90)||game.s.angle!==priorAngle||!game.lastNativeInput.queued)throw Error('Aim transport mutated display state');
+  cancelAim();if(game.s.phase!=='aim'||!game.lastNativeInput.queued)throw Error('Cancel transport mutated display state');
+  startNormal();await setRendererMode('3d');renderer3D.draw(game,{});
   if(__nativeErrors.length)throw Error(__nativeErrors.join(' | '));
   chrome.webview.postMessage({kind:'proof',ok:true});
 };

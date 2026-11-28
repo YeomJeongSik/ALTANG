@@ -7,6 +7,8 @@ struct DisplayStone { double x{}, y{}, radius{20}; bool enemy{}; };
 glm::vec3 gameWorld(double x,double y,double height=0);
 ModelAsset stoneMesh(bool medium=false);
 ModelAsset boxMesh();
+struct BaselineCamera {glm::mat4 projection{1},view{1};glm::vec3 eye{},right{},up{};};
+BaselineCamera baselineCamera(bool threeD,int width,int height);
 glm::mat4 baselineViewProjection(bool threeD,int width,int height);
 std::optional<std::array<double,2>> baselineLogicalPoint(double x,double y,int width,int height);
 
