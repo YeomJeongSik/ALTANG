@@ -3,6 +3,36 @@ globalThis.__nativeErrors=[];
 addEventListener('error',e=>__nativeErrors.push(String(e.message)));
 addEventListener('unhandledrejection',e=>__nativeErrors.push(String(e.reason?.message||e.reason)));
 const NativeHost={call(request){const reply=JSON.parse(chrome.webview.hostObjects.sync.altang.request(JSON.stringify(request)));if(!reply.ok)throw Error(reply.error||'Native request failed');return reply;}};
+// Presentation fields follow Project-ALTANG's NativeGame reward snapshot.
+function nativeRewardState(frame){
+  const p=frame.progression;
+  if(p==null)return {available:false,stage:1,rewardSide:'P',choices:[],rewardSelected:false,rewardKey:null,nativeView:{rewards:[]}};
+  const fail=()=>{throw Error('Native reward snapshot');},key=value=>typeof value==='string'&&/^[a-z0-9_|-]{1,80}$/.test(value);
+  if(!Number.isSafeInteger(p.stage)||p.stage<1||p.rewardSide!=='P'||!Array.isArray(p.choices)||p.choices.length>3||typeof p.rewardSelected!=='boolean'||!Array.isArray(p.nativeView?.rewards))fail();
+  if(p.teams){for(const team of ['P','E']){
+    const t=p.teams[team];if(!t||!['hp','resistance','push','angle','power'].every(k=>Number.isFinite(t[k])&&t[k]>=0))fail();
+    if(!['hp','resistance','push','accuracy'].every(k=>Number.isInteger(t.grades?.[k])&&t.grades[k]>=0&&t.grades[k]<=4)||
+       !AlkkagiCore.MATERIALS.every(k=>Number.isInteger(t.levels?.[k])&&t.levels[k]>=0&&t.levels[k]<=3)||
+       !['heal','push','resist'].every(k=>Number.isInteger(t.inventory?.[k])&&t.inventory[k]>=0&&t.inventory[k]<=3))fail();
+  }}
+  const keys=new Set();
+  for(const c of p.choices){
+    if(!key(c.key)||keys.has(c.key)||!['hp','resistance','push','accuracy','material','level','clone','charge'].includes(c.kind)||!Number.isInteger(c.grade)||c.grade<0||c.grade>3||typeof c.detail!=='string')fail();
+    if(['material','level'].includes(c.kind)?!AlkkagiCore.MATERIALS.includes(c.detail):c.kind==='charge'?!['heal','push','resist'].includes(c.detail):c.detail!=='')fail();
+    if(c.baseGrade!==undefined&&(!Number.isInteger(c.baseGrade)||c.baseGrade<0||c.baseGrade>4))fail();
+    keys.add(c.key);
+  }
+  if(p.rewardKey!==null&&(!p.rewardSelected||!keys.has(p.rewardKey)))fail();
+  const mapped=new Set();
+  for(const entry of p.nativeView.rewards){
+    if(!keys.has(entry.key)||mapped.has(entry.key)||!Array.isArray(entry.targets)||entry.targets.length>10)fail();
+    const ids=new Set();
+    for(const t of entry.targets){if(!Number.isSafeInteger(t.id)||ids.has(t.id)||!frame.units.some(u=>u.id===t.id&&u.side===p.rewardSide))fail();ids.add(t.id);}
+    mapped.add(entry.key);
+  }
+  if(mapped.size!==keys.size)fail();
+  return {available:true,stage:p.stage,rewardSide:p.rewardSide,choices:structuredClone(p.choices),rewardSelected:p.rewardSelected,rewardKey:p.rewardKey,nativeView:structuredClone(p.nativeView),teams:p.teams?structuredClone(p.teams):null};
+}
 function nativeBaselineGame(options={}){
   if(options.mode&&options.mode!=='normal'||options.localTwoPlayer||options.randomPlacement||options.customPriority||
      options.difficulty&&options.difficulty!=='medium')throw Error('현재는 보통 난이도의 1인 기본 전투를 지원합니다.');
@@ -15,6 +45,7 @@ function nativeBaselineGame(options={}){
     const ids=new Set();
     for(const u of frame.units){if(!Number.isSafeInteger(u.id)||u.id<1||ids.has(u.id)||!['P','E'].includes(u.side)||![u.x,u.y,u.r,u.hp,u.maxHP,u.vx,u.vy].every(Number.isFinite)||u.r<=0||u.maxHP<=0)throw Error('Native frame unit');ids.add(u.id);}
     if(frame.actorId&&!ids.has(frame.actorId)||![frame.angle,frame.power,frame.clock].every(Number.isFinite))throw Error('Native frame HUD');
+    const reward=nativeRewardState(frame);
     const replacement=frame.generation!==view.nativeGeneration;
     const templates={P:view.s.units.filter(u=>u.side==='P'),E:view.s.units.filter(u=>u.side==='E')},next=new Map();
     if(replacement){view.nativeNumbers.clear();view.nativeCounts={P:0,E:0};}
@@ -22,8 +53,12 @@ function nativeBaselineGame(options={}){
       if(!view.nativeNumbers.has(record.id))view.nativeNumbers.set(record.id,++view.nativeCounts[record.side]);
       const number=view.nativeNumbers.get(record.id),old=!replacement&&view.nativeUnits.get(record.id);
       const unit=old||{...templates[record.side][number-1],number,vx:0,vy:0,mat:'none',buffs:{push:0,resist:0},corrosion:null,shock:null};
-      Object.assign(unit,record,{number,nativeMaxHP:record.maxHP,baseHP:record.maxHP});next.set(record.id,unit);return unit;
+      Object.assign(unit,record,{number,nativeMaxHP:record.maxHP,baseHP:record.baseHP??record.maxHP});next.set(record.id,unit);return unit;
     });
+    view.nativeProgressionAvailable=reward.available;
+    Object.assign(view.s,{stage:reward.stage,rewardSide:reward.rewardSide,choices:reward.choices,rewardSelected:reward.rewardSelected,rewardKey:reward.rewardKey,nativeView:reward.nativeView});
+    if(reward.teams)view.s.teams=reward.teams;
+    if(replacement){view.nativeRewardError='';NativeInput.sequence=0;}
     view.nativeUnits=next;view.s.units=units;Object.assign(view.s,{actorId:frame.actorId,firstSide:frame.first,phase:frame.phase,paused:frame.paused,angle:frame.angle,power:frame.power,clock:frame.clock,ticks:frame.tick,round:frame.round,queue:frame.queue,cursor:frame.cursor});
     view.nativeGauge=frame.gauge;view.nativeGeneration=frame.generation;view.nativeRevision=frame.revision;view.nativeConnected=frame.gameplayConnected;return true;
   };
@@ -34,7 +69,31 @@ function nativeBaselineGame(options={}){
     NativeInput.sequence=0;
     return view.applyNativeFrame(frame);
   };
-  for(const method of ['restartStage','nextStage','confirmReward','useActive'])view[method]=()=>false;
+  view.targets=card=>(view.s.nativeView.rewards.find(r=>r.key===card.key)?.targets||[]).map(t=>view.nativeUnits.get(t.id));
+  view.progressionCommand=(kind,payload={})=>{
+    try{
+      const expected={generation:view.nativeGeneration,revision:view.nativeRevision};
+      const frame=NativeHost.call({op:'progress-command',kind,payload,expected});
+      if(typeof frame.accepted!=='boolean'||frame.accepted&&(frame.generation<expected.generation||frame.generation===expected.generation&&frame.revision<=expected.revision))throw Error('Native reward receipt');
+      const changed=view.applyNativeFrame(frame);
+      view.nativeRewardError=frame.accepted?'':frame.reason==='PROGRESSION_UNAVAILABLE'?'현재 버전에서는 보상 진행을 사용할 수 없습니다.':'보상 요청이 적용되지 않았습니다. 현재 선택을 확인하세요.';
+      if(!frame.accepted&&typeof renderRewards==='function')renderRewards();
+      return frame.accepted&&changed;
+    }catch(error){
+      view.nativeRewardError='보상 요청을 완료하지 못했습니다. 다시 시도하세요.';
+      if(typeof renderRewards==='function')renderRewards();
+      return false;
+    }
+  };
+  view.confirmReward=(key,targetId=0)=>{
+    const card=view.s.choices.find(c=>c.key===key);
+    if(!view.nativeProgressionAvailable||view.s.phase!=='won'||view.s.rewardSelected||!card)return false;
+    if(['clone','material'].includes(card.kind)?!view.targets(card).some(u=>u.id===targetId):targetId!==0)return false;
+    return view.progressionCommand('ConfirmReward',{key,targetId});
+  };
+  view.nextStage=()=>view.nativeProgressionAvailable&&view.s.phase==='won'&&view.s.rewardSelected?view.progressionCommand('NextStage'):false;
+  view.advanceRewardTeam=()=>false;
+  for(const method of ['restartStage','useActive'])view[method]=()=>false;
   view.step=()=>{};view.launch=()=>view.queueNative('Fire');view.launchTimed=view.launch;
   view.pause=()=>view.s.paused?false:view.queueNative('Pause');view.resume=()=>view.s.paused?view.queueNative('Resume'):false;
   view.applyNativeFrame(initial);return view;
