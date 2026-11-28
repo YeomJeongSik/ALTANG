@@ -1,4 +1,4 @@
-add_library(altang_game STATIC Alkkagi.cpp)
+add_library(altang_game STATIC Alkkagi.cpp BattleProgression.cpp)
 target_include_directories(altang_game PUBLIC "${PROJECT_SOURCE_DIR}")
 target_link_libraries(altang_game PRIVATE altang_build_options)
 
@@ -15,4 +15,8 @@ if(BUILD_TESTING)
     add_executable(altang_battle_command_replay tests/BattleCommandReplay.cpp)
     target_link_libraries(altang_battle_command_replay PRIVATE altang_game altang_build_options)
     add_test(NAME alkkagi_battle_command_replay COMMAND altang_battle_command_replay)
+
+    add_executable(altang_battle_progression_replay tests/BattleProgressionReplay.cpp)
+    target_link_libraries(altang_battle_progression_replay PRIVATE altang_game altang_build_options)
+    add_test(NAME alkkagi_battle_progression_replay COMMAND altang_battle_progression_replay)
 endif()
