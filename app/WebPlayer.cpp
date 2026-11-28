@@ -3,6 +3,9 @@
 #include "platform/Window.h"
 #include "render/RenderDevice.h"
 #include "Json.h"
+#include "app/GameInput.h"
+#include "platform/InputRouter.h"
+#include <algorithm>
 #include <windows.h>
 #include <wrl.h>
 #include <WebView2.h>
@@ -50,6 +53,7 @@ struct State:std::enable_shared_from_this<State> {
     std::unique_ptr<RenderDevice> device;
     std::unique_ptr<BaselineScene> scene;
     BattleState battle=baselineBattle();
+    InputRouter input;GameInput commands;
     bool threeD{};unsigned initialCalls{},renderCalls{};
     const std::filesystem::path resources=runtimeResources();
     static constexpr const wchar_t* page=L"https://altang.local/native.html";
@@ -59,11 +63,36 @@ struct State:std::enable_shared_from_this<State> {
     Json call(const Json& request){
         if(!ready||closing)throw std::runtime_error("WEB_NOT_READY");
         const auto op=request.at("op").get<std::string>();
-        if(op=="initial-state"){
+        if(op=="input-focus"){input.focus(request.at("active").get<bool>());return {{"ok",true}};}
+        if(op=="input-key"){
+            static constexpr const char* keys[]={"Fire","Cancel","Pause","ToggleView","Left","Right","Save","SaveAs","Open","Undo","Redo","FocusRuntime"};
+            const auto key=request.at("key").get<std::string>();std::size_t index=0;while(index<std::size(keys)&&key!=keys[index])++index;if(index==std::size(keys))throw std::runtime_error("INPUT_KEY");
+            const auto capture=request.value("capture",Json::object());InputCapture c{capture.value("modal",false),capture.value("text",false),capture.value("ime",false),capture.value("gesture",false),capture.value("editor",false),capture.value("runtimeFocused",true)};
+            const auto intent=input.key(static_cast<InputKey>(index),request.at("down").get<bool>(),request.value("repeat",false),c);
+            static constexpr const char* intents[]={"Fire","Cancel","Pause","ToggleView","AimLeft","AimRight","Save","SaveAs","Open","Undo","Redo","FocusRuntime"};
+            return {{"ok",true},{"intent",intent?Json(intents[static_cast<unsigned>(*intent)]):Json(nullptr)}};
+        }
+        if(op=="input-point"){
+            const auto mode=request.at("mode").get<std::string>();const int w=request.at("width").get<int>(),h=request.at("height").get<int>();
+            if(w<64||h<64||w>1920||h>1080)throw std::runtime_error("INPUT_SIZE");
+            std::optional<std::array<double,2>> point;
+            if(mode=="2d")point=InputRouter::logicalPoint(request.at("x").get<double>(),request.at("y").get<double>(),w,h);
+            else if(mode=="3d")point=baselineLogicalPoint(request.at("x").get<double>(),request.at("y").get<double>(),w,h);
+            else throw std::runtime_error("INPUT_MODE");return {{"ok",true},{"point",point?Json(*point):Json(nullptr)}};
+        }
+        if(op=="input-command"){
+            static constexpr const char* names[]={"Aim","Fire","CancelAim","Pause","Resume"};const auto kind=request.at("kind").get<std::string>();std::size_t action=0;while(action<std::size(names)&&kind!=names[action])++action;if(action==std::size(names))throw std::runtime_error("INPUT_COMMAND");
+            HostCommand command{request.at("generation").get<std::uint64_t>(),request.at("id").get<std::uint64_t>(),request.value("actor",std::uint64_t{}),static_cast<HostAction>(action),request.value("angle",0.)};
+            if((command.action==HostAction::Aim||command.action==HostAction::Fire)&&!std::any_of(battle.stones.begin(),battle.stones.end(),[&](const auto& stone){return stone.id==command.actor;}))throw std::runtime_error("INPUT_ACTOR");
+            const auto result=commands.submit(command);if(result!=InputResult::Queued&&result!=InputResult::Duplicate)throw std::runtime_error("INPUT_REJECTED_"+std::to_string(static_cast<unsigned>(result)));
+            return {{"ok",true},{"queued",true},{"duplicate",result==InputResult::Duplicate},{"accepted",false},{"id",command.id},{"pending",commands.pending()}};
+        }
+        if(op=="begin-game"){battle=baselineBattle();commands.begin();input.focus(false);input.focus(true);}
+        if(op=="initial-state"||op=="begin-game"){
             ++initialCalls;Json units=Json::array();
             const auto display=displayStones(battle);
             for(std::size_t i=0;i<battle.stones.size();++i){const auto& stone=battle.stones[i];units.push_back({{"id",stone.id},{"side",stone.team==Team::Player?"P":"E"},{"x",stone.position.x},{"y",stone.position.y},{"hp",stone.hp},{"r",display[i].radius}});}
-            return {{"ok",true},{"first",battle.currentTurn==Team::Player?"P":"E"},{"units",std::move(units)}};
+            return {{"ok",true},{"first",battle.currentTurn==Team::Player?"P":"E"},{"generation",commands.generation()},{"units",std::move(units)}};
         }
         if(op=="view"){
             const auto mode=request.at("mode").get<std::string>();if(mode!="2d"&&mode!="3d")throw std::runtime_error("WEB_VIEW_MODE");

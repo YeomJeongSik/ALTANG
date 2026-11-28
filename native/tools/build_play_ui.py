@@ -14,6 +14,8 @@ def build(source,output):
     engine=engine.replace('function canAim(){','function canAim(){return false;',1)
     engine=engine.replace('new Render3D.View(canvas3D,legacyResources())','new NativeBaselineView(canvas3D,legacyResources())')
     anchor='return {ok:true,errors:[]};'  # Do not alter unrelated source checks.
+    engine=engine.replace("function setAimAngle(angle){if(!canAim()||!Number.isFinite(angle)||angle<0||angle>=360)return false;game.s.angle=angle;game.s.phase='aim';return true;}","function setAimAngle(angle){if(!canAim()||!Number.isFinite(angle)||angle<0||angle>=360)return false;if(game?.nativeBaseline)return game.queueNative('Aim',{angle});game.s.angle=angle;game.s.phase='aim';return true;}")
+    engine=engine.replace("function cancelAim(){if(game?.s.phase==='aim')game.s.phase='prepare';}","function cancelAim(){if(game?.s.phase==='aim'){if(game.nativeBaseline)game.queueNative('CancelAim');else game.s.phase='prepare';}}")
     view='''
 class NativeBaselineView extends Render3D.View {
  draw(game,visual){
@@ -46,7 +48,7 @@ class NativeBaselineView extends Render3D.View {
     text=text[:start]+engine+text[end:]
     text=text.replace(tag,'<script src="native-host.js"></script>\n'+tag,1)
     text=text.replace('</head>','<script>document.documentElement.classList.add("native-starting");</script><link rel="stylesheet" href="native-play.css">\n</head>',1)
-    text=text.replace('</body>','<script src="native-play.js"></script><script src="native-startup.js"></script>\n</body>',1)
+    text=text.replace('</body>','<script src="native-play.js"></script><script src="native-input.js"></script><script src="native-startup.js"></script>\n</body>',1)
     output.parent.mkdir(parents=True,exist_ok=True);encoded=text.encode('utf-8');output.write_bytes(encoded)
     (output.parent/'native-ui-manifest.json').write_text(json.dumps({'sourceSHA256':SOURCE_SHA,'nativeUISHA256':hashlib.sha256(encoded).hexdigest(),'scope':'Play/settings/HUD/Scene/material/node UI','backend':'WebView2 UI; Native initial state and baseline OpenGL view','runtimeRequiresPrototypeSource':False},indent=2)+'\n',encoding='utf-8')
 if __name__=='__main__':

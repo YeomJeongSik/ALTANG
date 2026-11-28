@@ -51,3 +51,5 @@ if(BUILD_TESTING)
 endif()
 
 target_compile_definitions(altang_player PRIVATE UNICODE _UNICODE)
+
+target_sources(altang_player PRIVATE "${PROJECT_SOURCE_DIR}/platform/InputRouter.cpp")

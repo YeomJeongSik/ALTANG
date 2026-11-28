@@ -20,6 +20,15 @@ globalThis.runNativeProof=async()=>{
   chrome.webview.postMessage({kind:'proof-step',step:'start-normal'});
   startNormal();if(!game?.nativeBaseline||game.s.units.length!==6)throw Error('Native game adapter not connected');
   chrome.webview.postMessage({kind:'proof-step',step:'renderer-mode'});
+  NativeHost.call({op:'input-focus',active:true});
+  const capture={runtimeFocused:true},press=NativeHost.call({op:'input-key',key:'Fire',down:true,capture}),repeat=NativeHost.call({op:'input-key',key:'Fire',down:true,repeat:true,capture});
+  NativeHost.call({op:'input-key',key:'Fire',down:false,capture});
+  if(press.intent!=='Fire'||repeat.intent!==null)throw Error('Input edge/repeat differs');
+  const center=NativeHost.call({op:'input-point',mode:'2d',x:960,y:540,width:1920,height:1080}).point;
+  const projected=NativeHost.call({op:'input-point',mode:'3d',x:480,y:300,width:960,height:600}).point;
+  if(center[0]!==480||center[1]!==300||Math.abs(projected[0]-480)>.05||Math.abs(projected[1]-300)>.05)throw Error('Input coordinate differs');
+  const command={op:'input-command',generation:game.nativeGeneration,id:100,actor:game.s.actorId,kind:'Fire'},queued=NativeHost.call(command),duplicate=NativeHost.call(command);
+  if(!queued.queued||queued.accepted!==false||!duplicate.duplicate||duplicate.pending!==1)throw Error('Input handoff differs');
   await Promise.race([setRendererMode('3d'),new Promise((_,reject)=>setTimeout(()=>reject(Error('3D mode initialization timed out')),8000))]);
   renderer3D.draw(game,{});
   if(!renderer3D?.nativeFrameCount)throw Error('Native display not connected');
