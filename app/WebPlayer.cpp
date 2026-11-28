@@ -17,6 +17,7 @@
 #include <memory>
 #include <stdexcept>
 #include <utility>
+#include <set>
 
 namespace altang {
 namespace {
@@ -107,6 +108,9 @@ struct State:std::enable_shared_from_this<State> {
         advanceBattle(ticks);
     }
 
+    void ensureScene(){
+        if(!scene){glWindow=std::make_unique<Window>(false);device=std::make_unique<RenderDevice>();scene=std::make_unique<BaselineScene>(resources);}
+    }
     Json snapshot() {
         BattleHud hud;
         hud.connected = battleStarted;
@@ -142,7 +146,9 @@ struct State:std::enable_shared_from_this<State> {
                 hud.actor = id;
             }
         }
-        return presentation.update(battle, hud, commands.generation());
+        auto frame=presentation.update(battle,hud,commands.generation());
+        frame["sceneBindings"]=scene?scene->bindingInfo():Json{{"field",false},{"roles",Json::array()},{"meshes",0}};
+        return frame;
     }
     Json call(const Json& request){
         if(!ready||closing)throw std::runtime_error("WEB_NOT_READY");
@@ -216,7 +222,23 @@ struct State:std::enable_shared_from_this<State> {
             return frame;
         }
         if (op == "begin-game") {
-            beginBattle(baselineBattle(request.value("seed", defaultBattleSeed)));
+            auto next=baselineBattle(request.value("seed",defaultBattleSeed));
+            if(request.contains("placements")){
+                const auto& rows=request.at("placements");if(!rows.is_array()||rows.size()>6)throw std::runtime_error("SCENE_PLACEMENTS");
+                auto placement=std::vector<StoneSetup>{};for(const auto& stone:next.stones)placement.push_back({stone.team,stone.position,stone.hp});
+                std::set<std::string> roles;
+                for(const auto& row:rows){
+                    const auto side=row.at("side").get<std::string>();const auto number=row.at("number").get<int>();
+                    const auto key=side+":"+std::to_string(number);
+                    if((side!="P"&&side!="E")||number<1||number>3||!roles.insert(key).second)throw std::runtime_error("SCENE_PLACEMENT_ROLE");
+                    placement[(side=="P"?0:3)+number-1].position={row.at("x").get<double>(),row.at("y").get<double>()};
+                }
+                BattleState configured{};if(!startFirstBattle(Team::Player,placement,configured,request.value("seed",defaultBattleSeed)))throw std::runtime_error("SCENE_PLACEMENT_REJECTED");next=std::move(configured);
+            }
+            const Json bindings=request.value("sceneBindings",Json{{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}});
+            if(!scene&&(!bindings.at("meshes").empty()||!bindings.at("stones").empty()||!bindings.at("field").is_null()))ensureScene();
+            if(scene)scene->setBindings(bindings);
+            beginBattle(std::move(next));
         }
         if (op == "restart-round") {
             if (!battleStarted || !restartBattleRound(battle)) {
@@ -267,11 +289,8 @@ struct State:std::enable_shared_from_this<State> {
             const auto mode=request.at("mode").get<std::string>();if(mode!="2d"&&mode!="3d")throw std::runtime_error("WEB_VIEW_MODE");
             const int width=request.at("width").get<int>(),height=request.at("height").get<int>();
             if(width<64||height<64||width>1920||height>1080)throw std::runtime_error("WEB_VIEW_SIZE");
-            if(!scene){
-                glWindow=std::make_unique<Window>(false);device=std::make_unique<RenderDevice>();
-                scene=std::make_unique<BaselineScene>(resources);
-            }
-            const auto frame=snapshot();const bool next=mode=="3d";scene->render(displayStones(battle),next,width,height);const auto rgba=scene->pixels();
+            ensureScene();
+            const auto frame=snapshot();const bool next=mode=="3d";auto stones=displayStones(battle);for(std::size_t i=0;i<stones.size();++i){stones[i].number=frame.at("units")[i].at("number");stones[i].boss=battle.stones[i].boss;}scene->render(stones,next,width,height,request.value("overlayOnly",false));const auto rgba=scene->pixels();
             threeD=next;++renderCalls;
             const auto camera=baselineCamera(next,width,height);const auto vp=camera.projection*camera.view,inverse=glm::inverse(vp);
             const auto matrix=[](const glm::mat4& m){return std::vector<float>(glm::value_ptr(m),glm::value_ptr(m)+16);};
@@ -319,8 +338,8 @@ HRESULT Dispatch::Invoke(DISPID id,REFIID,LCID,WORD flags,DISPPARAMS* args,VARIA
     if(!args||args->cArgs!=1||args->rgvarg[0].vt!=VT_BSTR||!result)return DISP_E_TYPEMISMATCH;
     Json reply;
     try{
-        const auto text=args->rgvarg[0].bstrVal;const auto length=SysStringLen(text);if(length>65536)throw std::runtime_error("WEB_REQUEST_LIMIT");
-        reply=state_->call(parseJson(utf8(std::wstring_view(text,length)),65536));
+        const auto text=args->rgvarg[0].bstrVal;const auto length=SysStringLen(text);if(length>packageLimit)throw std::runtime_error("WEB_REQUEST_LIMIT");
+        reply=state_->call(parseJson(utf8(std::wstring_view(text,length)),packageLimit));
     }catch(const std::exception& e){reply={{"ok",false},{"error",e.what()}};}
     const auto encoded=wide(reply.dump());VariantInit(result);result->vt=VT_BSTR;result->bstrVal=SysAllocStringLen(encoded.data(),UINT(encoded.size()));return result->bstrVal?S_OK:E_OUTOFMEMORY;
 }

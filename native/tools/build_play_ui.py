@@ -14,13 +14,15 @@ def build(source,output):
     engine=engine.replace('function canAim(){','function canAim(){if(game?.nativeBaseline&&!game.nativeConnected)return false;',1)
     engine=engine.replace('new Render3D.View(canvas3D,legacyResources())','new NativeBaselineView(canvas3D,legacyResources())')
     tick_start=engine.index('function tickAlkkagi(time,delta){');tick_end=engine.index('\n}',tick_start)+2
-    engine=engine[:tick_start]+"function tickAlkkagi(time,delta){if(game?.nativeBaseline&&activeTab===3&&!document.hidden&&!showSetup&&activeEditor==='none'&&game.pullNative()){boardDirty=true;renderGame();}return false;}"+engine[tick_end:]
+    engine=engine[:tick_start]+"function tickAlkkagi(time,delta){if(game?.nativeBaseline&&activeTab===3&&!document.hidden&&!showSetup&&activeEditor==='none'&&!window.SceneWorkspace?.enabled&&game.pullNative()){boardDirty=true;renderGame();}return false;}"+engine[tick_end:]
     engine=engine.replace('gaugeValues(game.s.clock-game.s.gaugeStarted)','(game.nativeGauge||gaugeValues(game.s.clock-game.s.gaugeStarted))')
     resume="if(battleResume)return false;const reason=battleResumeReason();if(reason){renderNotice('재개 보류 · '+reason,true);return false;}"
     if engine.count(resume)!=1:raise ValueError('BATTLE_RESUME_ANCHOR')
     engine=engine.replace(resume,resume+"if(game?.nativeBaseline)return game.resume();",1)
     engine=engine.replace("function setAimAngle(angle){if(!canAim()||!Number.isFinite(angle)||angle<0||angle>=360)return false;game.s.angle=angle;game.s.phase='aim';return true;}","function setAimAngle(angle){if(!canAim()||!Number.isFinite(angle)||angle<0||angle>=360)return false;if(game?.nativeBaseline)return game.queueNative('Aim',{angle});game.s.angle=angle;game.s.phase='aim';return true;}")
     engine=engine.replace("function cancelAim(){if(game?.s.phase==='aim')game.s.phase='prepare';}","function cancelAim(){if(game?.s.phase==='aim'){if(game.nativeBaseline)game.queueNative('CancelAim');else game.s.phase='prepare';}}")
+    engine=engine.replace("if(!game)return;const s=game.s;drawMagneticFields();", "if(!game)return;if(game.nativeScene?.field||game.nativeScene?.roles?.length)NativeSceneStart.overlay(game);const s=game.s;drawMagneticFields();",1)
+    engine=engine.replace("ctx.fillStyle=gradient;ctx.beginPath();ctx.arc(0,0,u.r,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;", "ctx.fillStyle=gradient;ctx.beginPath();ctx.arc(0,0,u.r,0,Math.PI*2);if(!game.nativeBaseline||!NativeSceneStart.linked(game,u))ctx.fill();ctx.shadowBlur=0;",1)
     view='''
 class NativeBaselineView extends Render3D.View {
  draw(game,visual){
@@ -58,7 +60,9 @@ class NativeBaselineView extends Render3D.View {
     registration=engine.index("projectEngine.registerRuntime('alkkagi'")
     engine=engine[:registration]+view+engine[registration:]
     text=text[:start]+engine+text[end:]
-    text=text.replace(tag,'<script src="native-host.js"></script>\n'+tag,1)
+    text=text.replace(tag,'<script src="native-scene-game.js"></script><script src="native-scene-start.js"></script><script src="native-host.js"></script>\n'+tag,1)
+    from patch_scene_bindings import patch
+    text=patch(text)
     text=text.replace('</head>','<script>document.documentElement.classList.add("native-starting");</script><link rel="stylesheet" href="native-play.css">\n</head>',1)
     text=text.replace('</body>','<script src="native-play.js"></script><script src="native-input.js"></script><script src="native-startup.js"></script>\n</body>',1)
     output.parent.mkdir(parents=True,exist_ok=True);encoded=text.encode('utf-8');output.write_bytes(encoded)

@@ -38,7 +38,7 @@ find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/resources/ui/native.html"
     COMMAND ${Python3_EXECUTABLE} -B "${PROJECT_SOURCE_DIR}/native/tools/build_play_ui.py"
         --source "${PROJECT_SOURCE_DIR}/reference/web/prototype.html" --output "${CMAKE_BINARY_DIR}/resources/ui/native.html"
-    DEPENDS "${PROJECT_SOURCE_DIR}/native/tools/build_play_ui.py" "${PROJECT_SOURCE_DIR}/reference/web/prototype.html"
+    DEPENDS "${PROJECT_SOURCE_DIR}/native/tools/build_play_ui.py" "${PROJECT_SOURCE_DIR}/native/tools/patch_scene_bindings.py" "${PROJECT_SOURCE_DIR}/reference/web/prototype.html"
     VERBATIM)
 add_custom_target(altang_web_resources
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_BINARY_DIR}/resources/ui" "$<TARGET_FILE_DIR:altang_player>/resources/ui"

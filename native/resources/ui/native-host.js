@@ -33,10 +33,11 @@ function nativeRewardState(frame){
   if(mapped.size!==keys.size)fail();
   return {available:true,stage:p.stage,rewardSide:p.rewardSide,choices:structuredClone(p.choices),rewardSelected:p.rewardSelected,rewardKey:p.rewardKey,nativeView:structuredClone(p.nativeView),teams:p.teams?structuredClone(p.teams):null};
 }
-function nativeBaselineGame(options={}){
+function nativeBaselineGame(input={}){
+  const start=NativeSceneStart.build(input),options=start.options;
   if(options.mode&&options.mode!=='normal'||options.localTwoPlayer||options.randomPlacement||options.customPriority||
      options.difficulty&&options.difficulty!=='medium')throw Error('현재는 보통 난이도의 1인 기본 전투를 지원합니다.');
-  const view=new AlkkagiCore.Game(options),initial=NativeHost.call({op:'begin-game',seed:options.seed});
+  const view=new AlkkagiCore.Game(options),initial=NativeHost.call({op:'begin-game',seed:options.seed,placements:start.placements,sceneBindings:start.sceneBindings});
   view.nativeBaseline=true;view.nativeUnits=new Map();view.nativeNumbers=new Map();view.nativeGeneration=0;view.nativeRevision=0;NativeInput.sequence=0;
   view.queueNative=(kind,payload={})=>NativeInput.submit(view,kind,payload);
   view.applyNativeFrame=frame=>{
@@ -60,6 +61,7 @@ function nativeBaselineGame(options={}){
     if(reward.teams)view.s.teams=reward.teams;
     if(replacement){view.nativeRewardError='';NativeInput.sequence=0;}
     view.nativeUnits=next;view.s.units=units;Object.assign(view.s,{actorId:frame.actorId,firstSide:frame.first,phase:frame.phase,paused:frame.paused,angle:frame.angle,power:frame.power,clock:frame.clock,ticks:frame.tick,round:frame.round,queue:frame.queue,cursor:frame.cursor});
+    view.nativeScene=frame.sceneBindings;
     view.nativeGauge=frame.gauge;view.nativeGeneration=frame.generation;view.nativeRevision=frame.revision;view.nativeConnected=frame.gameplayConnected;return true;
   };
   view.pullNative=()=>view.applyNativeFrame(NativeHost.call({op:'snapshot'}));
@@ -99,8 +101,8 @@ function nativeBaselineGame(options={}){
   view.pause=()=>view.s.paused?false:view.queueNative('Pause');view.resume=()=>view.s.paused?view.queueNative('Resume'):false;
   view.applyNativeFrame(initial);return view;
 }
-function nativeFrame(width,height,mode){
-  const frame=NativeHost.call({op:'view',mode,width,height}),binary=atob(frame.rgba),pixels=new Uint8Array(binary.length);
+function nativeFrame(width,height,mode,overlayOnly=false){
+  const frame=NativeHost.call({op:'view',mode,width,height,overlayOnly}),binary=atob(frame.rgba),pixels=new Uint8Array(binary.length);
   for(let i=0;i<binary.length;i++)pixels[i]=binary.charCodeAt(i);
   if(pixels.length!==width*height*4)throw Error('Native frame size differs');return {...frame,pixels};
 }

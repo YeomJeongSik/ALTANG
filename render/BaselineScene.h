@@ -3,7 +3,7 @@
 #include <memory>
 
 namespace altang {
-struct DisplayStone { double x{}, y{}, radius{20}; bool enemy{}; };
+struct DisplayStone { double x{}, y{}, radius{20}; bool enemy{}; std::size_t number{};bool boss{}; };
 glm::vec3 gameWorld(double x,double y,double height=0);
 ModelAsset stoneMesh(bool medium=false);
 ModelAsset boxMesh();
@@ -19,7 +19,9 @@ public:
     ~BaselineScene();
     BaselineScene(const BaselineScene&)=delete;
     BaselineScene& operator=(const BaselineScene&)=delete;
-    void render(std::span<const DisplayStone> stones,bool threeD,int width,int height);
+    void setBindings(const Json& definition);
+    Json bindingInfo() const;
+    void render(std::span<const DisplayStone> stones,bool threeD,int width,int height,bool overlayOnly=false);
     void present(int width,int height) const;
     std::vector<unsigned char> pixels() const;
 private:

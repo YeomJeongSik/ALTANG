@@ -41,13 +41,16 @@ Json BattlePresentation::update(const BattleState& battle,const BattleHud& hud,s
     std::set<std::size_t> live;
     for(const auto& stone:battle.stones)if(!stone.id||!live.insert(stone.id).second||!std::isfinite(stone.position.x)||!std::isfinite(stone.position.y)||!std::isfinite(stone.hp)||!std::isfinite(stone.radius)||stone.radius<=0)throw std::runtime_error("PRESENTATION_UNIT");
     const bool replacement=generation!=generation_;
+    auto numbers=replacement?std::map<std::size_t,std::size_t>{}:numbers_;
+    auto counts=replacement?std::array<std::size_t,2>{}:counts_;
     Json units=Json::array();std::size_t actor=hud.actor;
     for(const auto& stone:battle.stones){
+        if(!numbers.contains(stone.id))numbers[stone.id]=++counts[stone.team==Team::Player?0:1];
         const double maxHP=battleMaxHP(battle,stone);
         const auto material=static_cast<unsigned>(stone.material);
         if(!std::isfinite(maxHP)||maxHP<=0||material>=std::size(materials))throw std::runtime_error("PRESENTATION_GROWTH");
         if(!hud.connected&&!actor&&stone.team==battle.currentTurn)actor=stone.id;
-        units.push_back({{"id",stone.id},{"side",stone.team==Team::Player?"P":"E"},{"x",stone.position.x},{"y",stone.position.y},{"r",stone.radius},{"vx",stone.velocity.x},{"vy",stone.velocity.y},{"hp",stone.hp},{"maxHP",maxHP},{"baseHP",stone.baseHP},{"baseR",stone.baseResistance},{"baseK",stone.basePush},{"priority",stone.priority},{"mat",materials[material]},{"boss",stone.boss},{"bornRound",stone.bornRound},{"activeUsed",stone.activeUsed},{"buffs",{{"push",stone.pushBuff},{"resist",stone.resistBuff}}},{"growth",stone.rockGrowth}});
+        units.push_back({{"id",stone.id},{"number",numbers.at(stone.id)},{"side",stone.team==Team::Player?"P":"E"},{"x",stone.position.x},{"y",stone.position.y},{"r",stone.radius},{"vx",stone.velocity.x},{"vy",stone.velocity.y},{"hp",stone.hp},{"maxHP",maxHP},{"baseHP",stone.baseHP},{"baseR",stone.baseResistance},{"baseK",stone.basePush},{"priority",stone.priority},{"mat",materials[material]},{"boss",stone.boss},{"bornRound",stone.bornRound},{"activeUsed",stone.activeUsed},{"buffs",{{"push",stone.pushBuff},{"resist",stone.resistBuff}}},{"growth",stone.rockGrowth}});
     }
     if(actor&&!live.contains(actor))throw std::runtime_error("PRESENTATION_ACTOR");
     Json queue = Json::array();
@@ -57,7 +60,7 @@ Json BattlePresentation::update(const BattleState& battle,const BattleHud& hud,s
     Json data={{"generation",generation},{"first",battle.currentTurn==Team::Player?"P":"E"},{"actorId",actor},{"phase",hud.phase},{"paused",hud.paused},{"gameplayConnected",hud.connected},{"angle",hud.angle},{"power",hud.power},{"clock",hud.clock},{"tick",hud.tick},{"round",battle.round},{"queue",std::move(queue)},{"cursor",battle.actionIndex},{"gauge",{{"marker",hud.marker},{"center",hud.center},{"halfWidth",hud.halfWidth},{"power",hud.power}}},{"units",std::move(units)}};
     data["progression"]=rewardView(battle,hud);
     const bool changed=replacement||data!=previous_;
-    if(changed){if(!replacement&&revision_>=9007199254740991ull)throw std::runtime_error("PRESENTATION_REVISION_LIMIT");previous_=data;generation_=generation;revision_=replacement?1:revision_+1;}
+    if(changed){if(!replacement&&revision_>=9007199254740991ull)throw std::runtime_error("PRESENTATION_REVISION_LIMIT");previous_=data;numbers_=std::move(numbers);counts_=counts;generation_=generation;revision_=replacement?1:revision_+1;}
     data["revision"]=revision_;data["ok"]=true;return data;
 }
 }
