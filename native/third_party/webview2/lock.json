@@ -1,0 +1,28 @@
+{
+  "package": "Microsoft.Web.WebView2",
+  "version": "1.0.4314.35",
+  "url": "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4314.35/microsoft.web.webview2.1.0.4314.35.nupkg",
+  "archiveSHA256": "90778deb1b77e36292828b4b5833c9255c27533f40e0ddd55891ae718944edc4",
+  "files": [
+    {
+      "path": "WebView2.h",
+      "bytes": 2951155,
+      "sha256": "4e47763725f507235e8a12f35b9f41d7e348586153414c39fc1e9108875c181f"
+    },
+    {
+      "path": "WebView2EnvironmentOptions.h",
+      "bytes": 19500,
+      "sha256": "25a2de86c15fdc2fbb0e5d9cb01f17cadb8accc7ed4a5a41e875a5e7b866c991"
+    },
+    {
+      "path": "WebView2LoaderStatic.lib",
+      "bytes": 11470412,
+      "sha256": "6d03a1fcc7cd3d34f221d77e7630f436c64fdbdc6ce77ec714dce7bcdb37731f"
+    },
+    {
+      "path": "LICENSE.txt",
+      "bytes": 1487,
+      "sha256": "0af8f1b807512aae39c2ac1aa4d0cae65cabecb6fd554b8439a5162a0d6eca55"
+    }
+  ]
+}

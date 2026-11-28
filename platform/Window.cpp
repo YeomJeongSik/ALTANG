@@ -58,3 +58,5 @@ std::pair<int, int> Window::framebufferSize() const {
 }
 
 }
+
+namespace altang { bool Window::toggleViewPressed(){const bool down=glfwGetKey(handle_,GLFW_KEY_TAB)==GLFW_PRESS;const bool pressed=down&&!viewKeyDown_;viewKeyDown_=down;return pressed;} }

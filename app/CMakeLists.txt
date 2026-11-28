@@ -1,4 +1,4 @@
-add_executable(altang_player ../ALTANG_proj/main.cpp Application.cpp)
+add_executable(altang_player ../ALTANG_proj/main.cpp Application.cpp BaselineBattle.cpp WebPlayer.cpp)
 target_link_libraries(altang_player PRIVATE altang_platform altang_renderer)
 # A and B stay independent before the stage-13 merge. The same app uses A's
 # real module automatically in the combined checkout; no game source is copied here.
@@ -17,3 +17,37 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
     )
 endif()
+
+add_custom_target(altang_baseline_resources
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/native/resources" "$<TARGET_FILE_DIR:altang_player>/resources"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/native/resources" "${CMAKE_BINARY_DIR}/resources"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:altang_player>/resources/examples" "${CMAKE_BINARY_DIR}/resources/examples"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/reference/web/fixtures/enhanced/provided-static-7400.fbx" "$<TARGET_FILE_DIR:altang_player>/resources/examples/provided-static-7400.fbx"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/reference/web/fixtures/enhanced/provided-static-7400.fbx" "${CMAKE_BINARY_DIR}/resources/examples/provided-static-7400.fbx")
+add_dependencies(altang_player altang_baseline_resources)
+if(BUILD_TESTING)
+    add_test(NAME baseline_render COMMAND altang_player --baseline-test)
+    set_tests_properties(baseline_render PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
+endif()
+
+target_include_directories(altang_player PRIVATE "${PROJECT_SOURCE_DIR}/native/third_party/webview2")
+target_link_libraries(altang_player PRIVATE "${PROJECT_SOURCE_DIR}/native/third_party/webview2/WebView2LoaderStatic.lib" ole32 oleaut32 user32 gdi32 shlwapi version)
+set_target_properties(altang_player PROPERTIES WIN32_EXECUTABLE TRUE)
+target_link_options(altang_player PRIVATE /ENTRY:mainCRTStartup)
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/resources/ui/native.html"
+    COMMAND ${Python3_EXECUTABLE} -B "${PROJECT_SOURCE_DIR}/native/tools/build_play_ui.py"
+        --source "${PROJECT_SOURCE_DIR}/reference/web/prototype.html" --output "${CMAKE_BINARY_DIR}/resources/ui/native.html"
+    DEPENDS "${PROJECT_SOURCE_DIR}/native/tools/build_play_ui.py" "${PROJECT_SOURCE_DIR}/reference/web/prototype.html"
+    VERBATIM)
+add_custom_target(altang_web_resources
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_BINARY_DIR}/resources/ui" "$<TARGET_FILE_DIR:altang_player>/resources/ui"
+    DEPENDS "${CMAKE_BINARY_DIR}/resources/ui/native.html")
+add_dependencies(altang_web_resources altang_baseline_resources)
+add_dependencies(altang_player altang_web_resources)
+if(BUILD_TESTING)
+    add_test(NAME web_play_ui COMMAND altang_player --web-ui-test)
+    set_tests_properties(web_play_ui PROPERTIES TIMEOUT 75 RUN_SERIAL TRUE WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
+endif()
+
+target_compile_definitions(altang_player PRIVATE UNICODE _UNICODE)

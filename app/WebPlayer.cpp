@@ -1,0 +1,173 @@
+#include "app/WebPlayer.h"
+#include "app/BaselineBattle.h"
+#include "platform/Window.h"
+#include "render/RenderDevice.h"
+#include "Json.h"
+#include <windows.h>
+#include <wrl.h>
+#include <WebView2.h>
+#include <WebView2EnvironmentOptions.h>
+#include <chrono>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+
+namespace altang {
+namespace {
+using Microsoft::WRL::ComPtr;
+using Microsoft::WRL::Callback;
+void require(HRESULT result,const char* error){if(FAILED(result))throw std::runtime_error(error);}
+std::string utf8(std::wstring_view text){
+    if(text.empty())return {};const int count=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text.data(),int(text.size()),nullptr,0,nullptr,nullptr);
+    if(!count)throw std::runtime_error("WEB_UTF8");std::string result(count,'\0');WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text.data(),int(text.size()),result.data(),count,nullptr,nullptr);return result;
+}
+std::wstring wide(std::string_view text){
+    if(text.empty())return {};const int count=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text.data(),int(text.size()),nullptr,0);
+    if(!count)throw std::runtime_error("WEB_UTF16");std::wstring result(count,L'\0');MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text.data(),int(text.size()),result.data(),count);return result;
+}
+struct State;
+class Dispatch final:public IDispatch {
+public:
+    explicit Dispatch(State* state):state_(state){}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** result)override{if(!result)return E_POINTER;*result=nullptr;if(id==IID_IUnknown||id==IID_IDispatch){*result=static_cast<IDispatch*>(this);AddRef();return S_OK;}return E_NOINTERFACE;}
+    ULONG STDMETHODCALLTYPE AddRef()override{return ++refs_;}
+    ULONG STDMETHODCALLTYPE Release()override{const auto count=--refs_;if(!count)delete this;return count;}
+    HRESULT STDMETHODCALLTYPE GetTypeInfoCount(UINT* count)override{if(!count)return E_POINTER;*count=0;return S_OK;}
+    HRESULT STDMETHODCALLTYPE GetTypeInfo(UINT,LCID,ITypeInfo** info)override{if(info)*info=nullptr;return E_NOTIMPL;}
+    HRESULT STDMETHODCALLTYPE GetIDsOfNames(REFIID,LPOLESTR* names,UINT count,LCID,DISPID* ids)override{if(!names||!ids)return E_POINTER;if(count!=1||wcscmp(names[0],L"request"))return DISP_E_UNKNOWNNAME;ids[0]=1;return S_OK;}
+    HRESULT STDMETHODCALLTYPE Invoke(DISPID id,REFIID,LCID,WORD flags,DISPPARAMS* args,VARIANT* result,EXCEPINFO*,UINT*)override;
+private:
+    ULONG refs_{1};State* state_;
+};
+
+struct State:std::enable_shared_from_this<State> {
+    HWND window{};bool proof{},closing{},ready{},passed{};std::string error;
+    ComPtr<ICoreWebView2Environment> environment;
+    ComPtr<ICoreWebView2Controller> controller;
+    ComPtr<ICoreWebView2> view;
+    ComPtr<IDispatch> dispatch;
+    std::unique_ptr<Window> glWindow;
+    std::unique_ptr<RenderDevice> device;
+    std::unique_ptr<BaselineScene> scene;
+    BattleState battle=baselineBattle();
+    bool threeD{};unsigned initialCalls{},renderCalls{};
+    const std::filesystem::path resources=runtimeResources();
+    static constexpr const wchar_t* page=L"https://altang.local/native.html";
+
+    void fail(const std::exception& e){error=e.what();closing=true;}
+    void resize(){if(controller){RECT bounds{};GetClientRect(window,&bounds);require(controller->put_Bounds(bounds),"WEB_BOUNDS");}}
+    Json call(const Json& request){
+        if(!ready||closing)throw std::runtime_error("WEB_NOT_READY");
+        const auto op=request.at("op").get<std::string>();
+        if(op=="initial-state"){
+            ++initialCalls;Json units=Json::array();
+            const auto display=displayStones(battle);
+            for(std::size_t i=0;i<battle.stones.size();++i){const auto& stone=battle.stones[i];units.push_back({{"id",stone.id},{"side",stone.team==Team::Player?"P":"E"},{"x",stone.position.x},{"y",stone.position.y},{"hp",stone.hp},{"r",display[i].radius}});}
+            return {{"ok",true},{"first",battle.currentTurn==Team::Player?"P":"E"},{"units",std::move(units)}};
+        }
+        if(op=="view"){
+            const auto mode=request.at("mode").get<std::string>();if(mode!="2d"&&mode!="3d")throw std::runtime_error("WEB_VIEW_MODE");
+            const int width=request.at("width").get<int>(),height=request.at("height").get<int>();
+            if(width<64||height<64||width>1920||height>1080)throw std::runtime_error("WEB_VIEW_SIZE");
+            if(!scene){
+                glWindow=std::make_unique<Window>(false);device=std::make_unique<RenderDevice>();
+                scene=std::make_unique<BaselineScene>(resources);
+            }
+            const bool next=mode=="3d";scene->render(displayStones(battle),next,width,height);const auto rgba=scene->pixels();
+            threeD=next;++renderCalls;
+            return {{"ok",true},{"mode",mode},{"width",width},{"height",height},{"rgba",base64(std::string_view(reinterpret_cast<const char*>(rgba.data()),rgba.size()))}};
+        }
+        throw std::runtime_error("WEB_COMMAND_UNSUPPORTED");
+    }
+    void configure(){
+        resize();ComPtr<ICoreWebView2_3> mapping;require(view.As(&mapping),"WEB_HOST_MAPPING");
+        require(mapping->SetVirtualHostNameToFolderMapping(L"altang.local",(resources/"ui").c_str(),COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS),"WEB_HOST_FOLDER");
+        ComPtr<ICoreWebView2Settings> settings;require(view->get_Settings(&settings),"WEB_SETTINGS");
+        require(settings->put_AreDevToolsEnabled(FALSE),"WEB_DEVTOOLS");require(settings->put_AreDefaultContextMenusEnabled(FALSE),"WEB_CONTEXT_MENU");
+        require(settings->put_IsStatusBarEnabled(FALSE),"WEB_STATUSBAR");require(settings->put_AreHostObjectsAllowed(TRUE),"WEB_HOST_OBJECTS");
+        dispatch.Attach(new Dispatch(this));VARIANT object;VariantInit(&object);object.vt=VT_DISPATCH;object.pdispVal=dispatch.Get();
+        require(view->AddHostObjectToScript(L"altang",&object),"WEB_BRIDGE");
+        const std::weak_ptr<State> weak=shared_from_this();EventRegistrationToken token{};
+        require(view->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>([weak](ICoreWebView2*,ICoreWebView2NavigationStartingEventArgs* args){
+            const auto self=weak.lock();if(!self)return S_OK;LPWSTR uri{};
+            if(FAILED(args->get_Uri(&uri)))return E_FAIL;const bool allowed=std::wstring_view(uri)==page;CoTaskMemFree(uri);if(!allowed)args->put_Cancel(TRUE);return S_OK;
+        }).Get(),&token),"WEB_NAVIGATION");
+        require(view->add_NewWindowRequested(Callback<ICoreWebView2NewWindowRequestedEventHandler>([](ICoreWebView2*,ICoreWebView2NewWindowRequestedEventArgs* args){return args->put_Handled(TRUE);}).Get(),&token),"WEB_NEW_WINDOW");
+        require(view->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>([weak](ICoreWebView2*,ICoreWebView2WebMessageReceivedEventArgs* args){
+            const auto self=weak.lock();if(!self)return S_OK;
+            try{
+                LPWSTR origin{};require(args->get_Source(&origin),"WEB_MESSAGE_ORIGIN");const bool allowed=std::wstring_view(origin)==page;CoTaskMemFree(origin);if(!allowed)return S_OK;
+                LPWSTR raw{};require(args->get_WebMessageAsJson(&raw),"WEB_MESSAGE_JSON");const auto text=utf8(raw);CoTaskMemFree(raw);const auto message=parseJson(text,65536);
+                const auto kind=message.value("kind",std::string());
+                if(kind=="startup-ready"){
+                    self->ready=true;require(self->controller->put_IsVisible(TRUE),"WEB_VISIBLE");if(!self->proof)ShowWindow(self->window,SW_SHOW);
+                    else require(self->view->ExecuteScript(L"globalThis.runNativeProof().catch(e=>chrome.webview.postMessage({kind:'proof',ok:false,error:String(e.message||e)}))",nullptr),"WEB_PROOF_START");
+                }else if(kind=="proof-step"&&self->proof){std::cout<<"Proof step: "<<message.value("step",std::string())<<std::endl;}else if(kind=="startup-failed"){self->error=message.value("error",std::string("WEB_STARTUP"));self->closing=true;}
+                else if(kind=="proof"&&self->proof){
+                    self->passed=message.value("ok",false)&&self->initialCalls>0&&self->renderCalls>=2;
+                    if(!self->passed)self->error=message.value("error",std::string("WEB_PROOF"));self->closing=true;
+                }
+            }catch(const std::exception& e){self->fail(e);}return S_OK;
+        }).Get(),&token),"WEB_MESSAGES");
+        require(view->Navigate(page),"WEB_NAVIGATE");
+    }
+};
+
+HRESULT Dispatch::Invoke(DISPID id,REFIID,LCID,WORD flags,DISPPARAMS* args,VARIANT* result,EXCEPINFO*,UINT*){
+    if(id!=1||!(flags&DISPATCH_METHOD))return DISP_E_MEMBERNOTFOUND;
+    if(!args||args->cArgs!=1||args->rgvarg[0].vt!=VT_BSTR||!result)return DISP_E_TYPEMISMATCH;
+    Json reply;
+    try{
+        const auto text=args->rgvarg[0].bstrVal;const auto length=SysStringLen(text);if(length>65536)throw std::runtime_error("WEB_REQUEST_LIMIT");
+        reply=state_->call(parseJson(utf8(std::wstring_view(text,length)),65536));
+    }catch(const std::exception& e){reply={{"ok",false},{"error",e.what()}};}
+    const auto encoded=wide(reply.dump());VariantInit(result);result->vt=VT_BSTR;result->bstrVal=SysAllocStringLen(encoded.data(),UINT(encoded.size()));return result->bstrVal?S_OK:E_OUTOFMEMORY;
+}
+LRESULT CALLBACK procedure(HWND window,UINT message,WPARAM w,LPARAM l){
+    auto* state=reinterpret_cast<State*>(GetWindowLongPtrW(window,GWLP_USERDATA));
+    if(message==WM_NCCREATE){state=static_cast<State*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams);SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(state));}
+    if(state){
+        if(message==WM_CLOSE){state->closing=true;return 0;}
+        if(message==WM_SIZE){try{state->resize();}catch(const std::exception& e){state->fail(e);}return 0;}
+    }
+    return DefWindowProcW(window,message,w,l);
+}
+}
+
+int runWebPlayer(bool proof){
+    require(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED),"WEB_COM");struct ComScope{~ComScope(){CoUninitialize();}}com;
+    LPWSTR version{};const auto runtime=GetAvailableCoreWebView2BrowserVersionString(nullptr,&version);if(version)CoTaskMemFree(version);
+    if(FAILED(runtime))throw std::runtime_error("Microsoft Edge WebView2 Runtime is required.");
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    auto state=std::make_shared<State>();state->proof=proof;
+    WNDCLASSW type{};type.hInstance=GetModuleHandleW(nullptr);type.lpszClassName=L"ALTANGWebPlayer";type.lpfnWndProc=procedure;type.hCursor=LoadCursorW(nullptr,IDC_ARROW);
+    if(!RegisterClassW(&type)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)throw std::runtime_error("WEB_WINDOW_CLASS");
+    const auto dpi=GetDpiForSystem();RECT rect{0,0,MulDiv(1280,dpi,96),MulDiv(720,dpi,96)};
+    if(!AdjustWindowRectExForDpi(&rect,WS_OVERLAPPEDWINDOW,FALSE,0,dpi))throw std::runtime_error("WEB_WINDOW_SIZE");
+    state->window=CreateWindowExW(0,type.lpszClassName,L"ALTANG",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,rect.right-rect.left,rect.bottom-rect.top,nullptr,nullptr,type.hInstance,state.get());
+    if(!state->window)throw std::runtime_error("WEB_WINDOW");
+    struct WindowScope{std::shared_ptr<State> state;~WindowScope(){state->closing=true;if(state->controller)state->controller->Close();state->view.Reset();state->controller.Reset();state->dispatch.Reset();state->environment.Reset();state->scene.reset();state->device.reset();state->glWindow.reset();DestroyWindow(state->window);}}scope{state};
+    wchar_t local[32768];const DWORD count=GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768);if(!count||count>=32768)throw std::runtime_error("WEB_CACHE_PATH");
+    const auto cache=proof?std::filesystem::temp_directory_path()/L"ALTANG-stage16a-proof":std::filesystem::path(local)/L"ALTANG/WebPlayer";
+    const std::weak_ptr<State> weak=state;
+    require(CreateCoreWebView2EnvironmentWithOptions(nullptr,cache.c_str(),nullptr,Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([weak](HRESULT result,ICoreWebView2Environment* environment){
+        const auto self=weak.lock();if(!self||self->closing)return S_OK;
+        try{
+            require(result,"WEB_ENVIRONMENT");self->environment=environment;
+            require(environment->CreateCoreWebView2Controller(self->window,Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>([weak](HRESULT hr,ICoreWebView2Controller* controller){
+                const auto host=weak.lock();if(!host||host->closing)return S_OK;
+                try{require(hr,"WEB_CONTROLLER");host->controller=controller;require(controller->get_CoreWebView2(&host->view),"WEB_VIEW");host->configure();}catch(const std::exception& e){host->fail(e);}return S_OK;
+            }).Get()),"WEB_CONTROLLER_START");
+        }catch(const std::exception& e){self->fail(e);}return S_OK;
+    }).Get()),"WEB_ENVIRONMENT_START");
+    const auto start=std::chrono::steady_clock::now();
+    while(!state->closing){
+        MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){if(message.message==WM_QUIT){state->closing=true;break;}TranslateMessage(&message);DispatchMessageW(&message);}
+        if((!state->ready||proof)&&std::chrono::steady_clock::now()-start>std::chrono::seconds(60)){state->error="WEB_STARTUP_TIMEOUT";state->closing=true;}
+        if(!state->closing)MsgWaitForMultipleObjectsEx(0,nullptr,16,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+    }
+    if(!state->error.empty())throw std::runtime_error(state->error);
+    if(proof){if(!state->passed)throw std::runtime_error("WEB_PROOF");std::cout<<"Web UI passed: play scope, C++ initial state, 2D/3D command roundtrip.\n";}
+    return 0;
+}
+}

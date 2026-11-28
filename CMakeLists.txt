@@ -16,6 +16,7 @@ if(MSVC)
 endif()
 
 add_subdirectory(game)
+include(cmake/ModelImport.cmake)
 
 if(ALTANG_BUILD_GRAPHICS)
     if(NOT WIN32)
