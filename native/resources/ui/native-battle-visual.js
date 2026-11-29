@@ -28,7 +28,6 @@ const NativeBattleVisual={
     const materials=visual.materials||sceneMaterials(),key=[game.nativeGeneration,editorDB.generation,editorDB.revision,editorRuntime.revision,
       this.identity(materials),overlay,game.s.units.map(u=>[u.id,u.mat,u.boss,u.side,u.number].join(':')).join(';')].join('|');
     if(this.key===key)return this.current;
-    this.encoded=new WeakMap();
     const linked=this.linked(game,materials),plan=materials.visualPlan,meshes=new Map(),images=new Map(),descriptors=new Map();
     const encode=(descriptor,material,unit,medium=false)=>{
       const model=descriptor?Array.from(descriptor.mainModel):Render3D.identity();

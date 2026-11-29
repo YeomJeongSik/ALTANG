@@ -1,0 +1,27 @@
+'use strict';
+const sourceNativeBoardDraw=drawBoard2D;
+const NativeBoard={
+  image:null,canvas:null,
+  labels(game){
+    const rows=[],text=(value,x,y,size,color,bold=false,alpha=1)=>rows.push({text:String(value),x,y,size,color,bold,alpha});
+    for(const unit of game.s.units){text(game.label(unit),unit.x,unit.y+4,unit.boss?15:12,'#142319',true);if(unit.mat!=='none')text(NAMES[unit.mat]+' '+game.level(unit),unit.x,unit.y+unit.r+31,10,materialInk(unit.x,unit.y+unit.r+31));}
+    for(const e of game.s.effects){const t=clamp(Math.max(game.s.clock-e.at,outEffectAges.get(e)||0)/.6,0,1);if(e.kind==='number'&&t<1)text(e.text,e.x,e.y-e.r-24-t*30,17,e.text.startsWith('+')?'#277749':e.side==='P'?'#a681cf':'#ef526c',true,1-t);}
+    const actor=game.actor(),radius=actor?game.abilityRadius(actor):0;if(radius&&!bossDirector&&['prepare','aim','ai'].includes(game.s.phase))text('현재 위치 기준 종료 범위 '+radius,actor.x,actor.y-radius-10,11,actor.mat==='water'?'#176d92':actor.mat==='ice'?'#87dcee':'#a54426');
+    return rows;
+  },
+  draw(game){
+    const rect=canvas.getBoundingClientRect(),ratio=devicePixelRatio||1,w=Math.max(64,Math.round(rect.width*ratio)),h=Math.max(64,Math.round(rect.height*ratio)),scale=Math.min(1,1920/w,1080/h),width=Math.max(64,Math.floor(w*scale)),height=Math.max(64,Math.floor(h*scale));
+    if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+    const actor=game.actor(),viewport=visibleBoardViewport(width,height,ratio*scale);
+    const aim=actor&&!bossDirector&&['prepare','aim','ai'].includes(game.s.phase)?aimUncertainty(game,actor,game.s.power):null;
+    const frame=NativeHost.call({op:'view-2d',width,height,viewport,labels:this.labels(game),background:playBackground(),reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,presentation:{magneticFields:game.magneticFields(),aim,abilityRadius:actor?game.abilityRadius(actor):0}});
+    if(!this.image||this.image.width!==width||this.image.height!==height)this.image=new ImageData(width,height);NativePixels.read(frame,this.image.data);
+    this.canvas??=document.createElement('canvas');if(this.canvas.width!==width||this.canvas.height!==height){this.canvas.width=width;this.canvas.height=height;}this.canvas.getContext('2d').putImageData(this.image,0,0);
+    ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,w,h);ctx.drawImage(this.canvas,0,0,w,h);this.last=frame;
+  }
+};
+drawBoard2D=function(){
+  if(!game?.nativeBaseline||globalThis.NativeRecovery?.failed||game.nativeScene?.field||game.nativeScene?.roles?.length)return sourceNativeBoardDraw();
+  const materials=sceneMaterials();if(materials.visualPlan||materials.customEffects||!game.s.units.every(u=>materials.unit(u).masterId==='legacy')||materials.field.masterId!=='legacy')return sourceNativeBoardDraw();
+  try{return NativeBoard.draw(game);}catch(error){NativeBoard.error=error.message;return sourceNativeBoardDraw();}
+};

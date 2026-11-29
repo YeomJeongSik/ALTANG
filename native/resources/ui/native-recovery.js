@@ -16,7 +16,7 @@ const NativeRecovery=globalThis.NativeRecovery={
       controls[field.id]={value:field.value};if(['checkbox','radio'].includes(field.type))controls[field.id].checked=field.checked;
     }
     const scene={selected:SceneWorkspace.selected.slice(),visualRole:SceneWorkspace.recoveryVisualRole?.()||'defaultStone',stores:this.stores().map(name=>[...SceneWorkspace[name].records].filter(([,row])=>row.dirty).map(([id,row])=>({id,text:row.text,base:row.base})))};
-    const drafts={version:1,controls,scene,editor:{masterId:editorMasterId,sourceTarget:codeEditor.target,sourceDirty:!!codeEditor.dirty,commentMaster:$('node-comments').dataset.masterId||'',commentDirty:$('node-comments').dataset.dirty==='true'},
+    const drafts={version:1,controls,scene,gameCode:GameCodeEditor.captureRecovery?.()||null,editor:{masterId:editorMasterId,sourceTarget:codeEditor.target,sourceDirty:!!codeEditor.dirty,commentMaster:$('node-comments').dataset.masterId||'',commentDirty:$('node-comments').dataset.dirty==='true'},
       bindings:{pending:EditorContractCore.clone(NativeSceneGameBindings.pending),batch:!!NativeSceneGameBindings.batch,stale:!!NativeSceneGameBindings.pending.length&&NativeSceneGameBindings.pendingSource!==editorDB.snapshot}};
     this.validate(drafts,editorDB.snapshot);return drafts;
   },
@@ -24,6 +24,7 @@ const NativeRecovery=globalThis.NativeRecovery={
     if(drafts==null)return;
     const object=value=>value&&typeof value==='object'&&!Array.isArray(value),fail=()=>{throw Error('UI_RECOVERY_DRAFTS');};
     if(!object(drafts)||drafts.version!==1||!object(drafts.controls)||!object(drafts.editor)||!object(drafts.scene)||!Array.isArray(drafts.scene.stores)||drafts.scene.stores.length!==this.stores().length||!object(drafts.bindings)||![...VisualDescriptor.ROLES,'field'].includes(drafts.scene.visualRole))fail();
+    GameCodeEditor.validateRecovery?.(drafts.gameCode,project);
     const editor=drafts.editor;
     if(!project.masterMaterials.some(m=>m.id===editor.masterId)||![null,'webgl2-es300','opengl33-glsl330'].includes(editor.sourceTarget)||typeof editor.sourceDirty!=='boolean'||typeof editor.commentDirty!=='boolean'||typeof editor.commentMaster!=='string'||editor.commentDirty&&!project.masterMaterials.some(m=>m.id===editor.commentMaster))fail();
     let bytes=0,sceneBytes=0;const text=value=>{if(typeof value!=='string')fail();const length=new TextEncoder().encode(value).length;if(length>1048576)fail();bytes+=length;};
@@ -53,6 +54,7 @@ const NativeRecovery=globalThis.NativeRecovery={
     }
     SceneWorkspace.selected=drafts.scene.selected.slice();SceneWorkspace.recoveryVisualRole?.(drafts.scene.visualRole);NativeSceneGameBindings.uiProject=project.projectId;NativeSceneGameBindings.uiLevel=project.extensions?.alkkagiEditor?.finder?.activeLevelId;
     NativeSceneGameBindings.pending=EditorContractCore.clone(drafts.bindings.pending);NativeSceneGameBindings.batch=drafts.bindings.batch;NativeSceneGameBindings.pendingSource=drafts.bindings.stale?null:project;
+    GameCodeEditor.restoreRecovery?.(drafts.gameCode);
     this.recoveredControls=EditorContractCore.clone(drafts.controls);this.applyControls();
     codeEditor.id=editorMasterId;codeEditor.target=drafts.editor.sourceTarget;codeEditor.dirty=drafts.editor.sourceDirty;codeEditor.due=0;
     $('node-comments').dataset.masterId=drafts.editor.commentMaster;if(drafts.editor.commentDirty)$('node-comments').dataset.dirty='true';else delete $('node-comments').dataset.dirty;

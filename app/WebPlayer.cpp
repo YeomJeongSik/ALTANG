@@ -9,6 +9,7 @@
 #include "app/AssetJobs.h"
 #include "app/DocumentFiles.h"
 #include "app/DocumentPause.h"
+#include "app/TransferCache.h"
 #include <glm/gtc/type_ptr.hpp>
 #include "platform/InputRouter.h"
 #include <algorithm>
@@ -132,7 +133,7 @@ struct State:std::enable_shared_from_this<State> {
     BattleEffects effects;
     AssetJobs assets;
     DocumentFiles files;
-    DocumentPause ioPause;
+    DocumentPause ioPause;TransferCache transfer;
     bool battleStarted{};
     struct ParkedBattle{BattleState battle;std::uint64_t generation,ticks;double remainder;std::string reward;Json bindings;std::shared_ptr<const EnvironmentData> environment;BattlePresentation presentation;};
     std::optional<ParkedBattle> parked;std::string activeMode="normal";
@@ -259,11 +260,12 @@ struct State:std::enable_shared_from_this<State> {
     Json call(Json request){
         if(!ready||closing)throw std::runtime_error("WEB_NOT_READY");
         const auto op=request.at("op").get<std::string>();
+        transfer.expand(request);
         if(ioPause.active()&&(op=="begin-game"||op=="restart-round"||op=="progress-command"))throw std::runtime_error("INPUT_BLOCKED_IO");
         if(op=="file-begin"){
             if(ioPause.active())throw std::runtime_error("PROJECT_IO_BUSY");
             const bool runtimeActive=request.value("runtimeActive",false)&&request.value("generation",0ull)==commands.generation();
-            auto reply=files.begin(std::move(request));const auto id=reply.at("id").get<std::string>();
+            const auto projectToken=transfer.remember(request.at("project"));auto reply=files.begin(std::move(request));reply["projectToken"]=projectToken;const auto id=reply.at("id").get<std::string>();
             // A queued editor pause must survive the IO command drain.
             for(const auto& command:commands.take())if(command.action==HostAction::Pause&&battleStarted)applyBattleCommand(battle,BattleCommand::Pause);
             ioPause.begin(id,commands.generation(),runtimeActive&&battleStarted&&!battle.paused);
@@ -291,13 +293,14 @@ struct State:std::enable_shared_from_this<State> {
         if(op=="asset-begin")return assets.begin(request);
         if(op=="asset-poll")return assets.poll(request);
         if(op=="asset-cancel"){assets.cancel(request.at("id").get<std::string>());return {{"ok",true}};}
-        if(op=="asset-reset"){assets.reset();if(scene)scene->resetPreview();return {{"ok",true}};}
+        if(op=="asset-reset"){transfer.reset();assets.reset();if(scene)scene->resetPreview();return {{"ok",true}};}
         if(op=="pixel-init")return initPixels();
         if(op=="graphics-pause"||op=="graphics-recover"){
             if(ioPause.active())throw std::runtime_error("NATIVE_RECOVERY_BUSY");
             commands.take();if(battleStarted)applyBattleCommand(battle,BattleCommand::Pause);
             if(op=="graphics-recover"){ensureScene();scene->recover();}return snapshot();
         }
+        if(op=="view-2d"){ensureScene();const auto output=pixelDestination(request);return finishPixels(scene->board2D(snapshot(),request,output),output);}
         if(op=="rig-preview"){auto model=assets.model(request.at("id").get<std::string>());if(request.contains("sourceSHA256")&&request.at("sourceSHA256")!=model->sourceSHA256)throw std::runtime_error("RIG_SOURCE_MISMATCH");ensureScene();const auto output=pixelDestination(request);return finishPixels(scene->rigPreview(std::move(model),request,output),output);}
         if(op=="battle-visual"){
             if(request.at("generation")!=commands.generation()||!battleStarted)throw std::runtime_error("BATTLE_VISUAL_STALE");
@@ -395,7 +398,8 @@ struct State:std::enable_shared_from_this<State> {
                 throw std::runtime_error("BATTLE_RESTART");
             }
             confirmedRewardKey.clear();
-            commands.begin();
+            presentation.restoreScope(commands.begin());
+            effects.restore(commands.generation(),battle,double(battleTicks)*motionStepSeconds);
             return snapshot();
         }
         if (op == "proof-ticks" && proof) {

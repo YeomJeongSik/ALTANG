@@ -1,6 +1,9 @@
 #include "BaselineScene.h"
 #include "SurfaceMaterial.h"
 #include "Effects.h"
+#include "Game2D.h"
+#include "NativeText2D.h"
+#include <chrono>
 #include "BattleGraphics.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -14,6 +17,7 @@ struct BaselineScene::Impl {
     Renderer renderer;
     std::filesystem::path resources;
     std::unique_ptr<RenderTarget> preview;
+    Json battleImageRows=Json::array();std::map<std::string,std::shared_ptr<Texture>> battleImages;
     Json previewImageRows=Json::array();std::map<std::string,std::shared_ptr<Texture>> previewImages;
     std::shared_ptr<Mesh> previewSphere,previewPlane,previewStone;
     std::shared_ptr<Program> validatedProgram;
@@ -51,6 +55,7 @@ struct BaselineScene::Impl {
         for(const auto& [id,uniform]:compiled.parameters){(void)uniform;require(id=="MM_Unlit_color","NATIVE_BASELINE_PARAMETER_UNSUPPORTED");}
         auto program=std::make_shared<Program>(compiled.vertex,compiled.fragment);validatedProgram=program;validatedSignature=signature;return program;
     }
+    std::unique_ptr<RenderTarget> boardTarget;std::unique_ptr<NativeText2D> boardText;std::string boardAtlas;std::vector<EffectVertex> boardGeometry;
     std::unique_ptr<RenderTarget> target;
     std::shared_ptr<Mesh> stone,stoneMedium,field,proceduralField;
     glm::mat4 fieldFit{1};
@@ -104,7 +109,7 @@ void BaselineScene::setBindings(const Json& definition,std::shared_ptr<const Env
     }
     std::map<std::string,std::shared_ptr<Texture>> images;
     const auto& imageRows=definition.value("images",Json::array());require(imageRows.is_array()&&imageRows.size()<=128,"SCENE_IMAGES");
-    for(const auto& row:imageRows){const auto id=row.at("id").get<std::string>();require(!images.contains(id),"SCENE_DUPLICATE_IMAGE");images.emplace(id,std::make_shared<Texture>(row.at("view"),row.at("sampler"),unbase64(row.at("pixelsBase64").get_ref<const std::string&>())));}
+    for(const auto& row:imageRows){const auto id=row.at("id").get<std::string>();require(!images.contains(id),"SCENE_DUPLICATE_IMAGE");const auto old=std::find_if(impl_->battleImageRows.begin(),impl_->battleImageRows.end(),[&](const Json& value){return value.at("id")==id;});if(old!=impl_->battleImageRows.end()&&*old==row)images.emplace(id,impl_->battleImages.at(id));else images.emplace(id,std::make_shared<Texture>(row.at("view"),row.at("sampler"),unbase64(row.at("pixelsBase64").get_ref<const std::string&>())));}
     const auto surface=[&](const Json& value){
         Impl::Bound result;
         if(value.contains("mesh")){const auto found=meshes.find(value.at("mesh").get<std::string>());require(found!=meshes.end(),"SCENE_MESH_REFERENCE");result.mesh=found->second;}
@@ -137,7 +142,7 @@ void BaselineScene::setBindings(const Json& definition,std::shared_ptr<const Env
         else{const auto side=row.at("side").get<std::string>();const auto number=row.at("number").get<int>();require((side=="P"||side=="E")&&number>=1&&number<=10,"SCENE_STONE_ROLE");key=side+":"+std::to_string(number);}
         require(!stones.contains(key),"SCENE_DUPLICATE_ROLE");auto bound=surface(row);if(visual&&row.contains("medium")){bound.medium=std::make_shared<Impl::Bound>(surface(row.at("medium")));require(bound.medium->surfaces.size()==bound.surfaces.size()&&bound.medium->sceneModel==bound.sceneModel,"SCENE_LOD_LAYOUT");for(int c=0;c<4;c++)for(int r=0;r<4;r++)require(std::abs(bound.model[c][r]-bound.medium->model[c][r])<1e-6f,"SCENE_LOD_MODEL");}stones.emplace(key,std::move(bound));roles.push_back(key);
     }
-    if(visual){auto source=definition;impl_->visualField.swap(field);impl_->visualStones.swap(stones);impl_->visualMeshes.swap(meshes);impl_->sourceVisual.swap(source);return;}
+    if(visual){impl_->battleImageRows=imageRows;impl_->battleImages=images;auto source=definition;impl_->visualField.swap(field);impl_->visualStones.swap(stones);impl_->visualMeshes.swap(meshes);impl_->sourceVisual.swap(source);return;}
     SceneView lighting;
     if(definition.contains("lights")){
         const auto& l=definition.at("lights");auto vector=[](const Json& a){require(a.is_array()&&a.size()==3,"SCENE_LIGHT");glm::vec3 v;for(int c=0;c<3;++c){v[c]=a[c].get<float>();require(std::isfinite(v[c])&&std::abs(v[c])<=1000000,"SCENE_LIGHT");}return v;};
@@ -151,7 +156,7 @@ void BaselineScene::setBindings(const Json& definition,std::shared_ptr<const Env
         require(std::isfinite(environmentView.rotation)&&std::abs(environmentView.rotation)<=360000&&std::isfinite(environmentView.exposure)&&std::abs(environmentView.exposure)<=16,"ENVIRONMENT_DISPLAY_RANGE");
     }
     Json info={{"environment",bool(environment)},{"field",bool(field)},{"roles",roles},{"meshes",meshes.size()},{"images",images.size()},{"backend","OpenGL PBR"},{"digest",sha256(canonical(definition))}};
-    auto source=definition;impl_->boundField.swap(field);impl_->boundStones.swap(stones);impl_->bindings.swap(info);impl_->lighting=lighting;impl_->environment.swap(environment);impl_->environmentView=environmentView;impl_->sourceBindings.swap(source);impl_->sourceEnvironment=std::move(decoded);impl_->sourceVisual=nullptr;
+    impl_->battleImageRows=imageRows;impl_->battleImages=images;auto source=definition;impl_->boundField.swap(field);impl_->boundStones.swap(stones);impl_->bindings.swap(info);impl_->lighting=lighting;impl_->environment.swap(environment);impl_->environmentView=environmentView;impl_->sourceBindings.swap(source);impl_->sourceEnvironment=std::move(decoded);impl_->sourceVisual=nullptr;
     impl_->visualField.reset();impl_->visualStones.clear();impl_->visualMeshes.clear();impl_->geometryLods.clear();
 }
 Json BaselineScene::bindingInfo()const{return impl_->bindings;}
@@ -283,5 +288,23 @@ Json BaselineScene::rigPreview(std::shared_ptr<const ModelAsset> model,const Jso
     const bool imagesReused=textures==p.previewImageRows;Json result={{"ok",true},{"backend","Native OpenGL GPU Rig"},{"width",width},{"height",height},{"bones",model->rig->bones.size()},{"poseSHA256",signature},{"poseReused",poseReused},{"targetReused",reused},{"imagesReused",imagesReused}};
     p.readPreview(*target,result,output);p.rigModel=std::move(model);p.rigMesh=std::move(mesh);p.rigPoseKey=signature;if(candidatePose)p.rigPose=std::move(candidatePose);if(candidate)p.preview=std::move(candidate);p.previewOwner=owner;
     if(!imagesReused)p.previewImageRows=std::move(textures);p.previewImages=std::move(images);return result;
+}
+}
+
+namespace altang {
+Json BaselineScene::board2D(Json state,const Json& request,std::span<std::uint8_t> output){
+    using Clock=std::chrono::steady_clock;const auto start=Clock::now();auto& p=*impl_;
+    const int width=request.at("width"),height=request.at("height");require(width>=64&&height>=64&&width<=1920&&height<=1080,"NATIVE_2D_SIZE");
+    const auto& v=request.at("viewport");const double scale=v.at("scale"),x=v.at("x"),y=v.at("y");
+    auto view=game2DView(width,height,scale,x,y,linearColor(request.at("background").get<std::string>()));
+    const auto& presentation=request.at("presentation");require(presentation.dump().size()<65536,"NATIVE_2D_PRESENTATION");state["nativeView"]=presentation;
+    std::vector<EffectSample> events;for(const auto& e:state.at("effects"))events.push_back({&e,state.at("effectAges").value(std::to_string(e.value("nativeSequence",0ull)),0.)});
+    p.boardGeometry=game2DGeometry(state,events,request.value("reduced",false),state.at("presentation").value("active",false),std::move(p.boardGeometry),scale);
+    if(!p.boardTarget||p.boardTarget->width()!=width||p.boardTarget->height()!=height)p.boardTarget=p.renderer.prepareTarget(width,height);
+    const auto geometry=Clock::now();const std::array<EffectBatch,1> batches{{{p.boardGeometry,false,false,false}}};p.renderer.render(*p.boardTarget,{},view,batches);
+    if(!p.boardText)p.boardText=std::make_unique<NativeText2D>(p.resources/"fonts/Pretendard-Regular.otf");
+    auto text=p.boardText->prepare(request.at("labels"),p.boardAtlas);p.renderer.composeUI(*p.boardTarget,view,text.vertices,text.key,text.height,text.pixels,text.patch.baseKey.empty()?nullptr:&text.patch);p.boardAtlas=text.key;
+    const auto drawn=Clock::now();Json reply={{"ok",true},{"width",width},{"height",height},{"backend","OpenGL 2D / DirectWrite"},{"atlasPatch",!text.patch.baseKey.empty()},{"vertices",p.boardGeometry.size()}};p.readPreview(*p.boardTarget,reply,output);
+    const auto end=Clock::now();auto ms=[](auto duration){return std::chrono::duration<double,std::milli>(duration).count();};reply["timings"]={{"geometry",ms(geometry-start)},{"drawAndText",ms(drawn-geometry)},{"readback",ms(end-drawn)}};return reply;
 }
 }

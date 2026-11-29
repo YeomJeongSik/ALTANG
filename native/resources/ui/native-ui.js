@@ -1,6 +1,6 @@
 'use strict';
 const NativeUI={
-  game:null,key:'',
+  game:null,key:'',critical:'',updated:0,
   signature(game){
     const s=game.s;
     return JSON.stringify([game.nativeGeneration,game.nativeConnected,editorDB.generation,editorDB.revision,editorRuntime.revision,
@@ -11,8 +11,9 @@ const NativeUI={
       s.units.map(unit=>{const {x,y,vx,vy,...shown}=unit;return [shown,stoneStatuses(unit)];})]);
   },
   refresh(game){
-    const key=this.signature(game);
-    if(this.game!==game||this.key!==key){renderGame();this.game=game;this.key=key;return true;}
+    const key=this.signature(game),s=game.s,now=performance.now();
+    const critical=JSON.stringify([game.nativeGeneration,s.phase,s.paused,s.actorId,s.stage,s.round,s.cursor,s.rewardSelected,s.rewardKey,game.nativeRewardError,rendererMode,debugEnabled,inspectionId,pendingCardKey,pendingTarget,rewardTargetReady,editorDB.generation,editorDB.revision,editorRuntime.revision,s.units.map(u=>u.id)]);
+    if(this.game!==game||this.critical!==critical||this.key!==key&&now-this.updated>=100){renderGame();this.game=game;this.key=key;this.critical=critical;this.updated=now;return true;}
     renderGauge();
     const speed=document.getElementById('native-actor-speed'),actor=game.actor();
     if(speed&&actor){const value=Math.hypot(actor.vx,actor.vy).toFixed(1);if(speed.textContent!==value)speed.textContent=value;}

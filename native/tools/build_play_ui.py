@@ -94,11 +94,13 @@ class NativeBaselineView extends Render3D.View {
     if scene.count(scene_return)!=1:raise ValueError('SCENE_RECOVERY_ANCHOR')
     scene=scene.replace(scene_return,"return Object.assign(state,{recoveryVisualRole(value){if(value!==undefined)visualDraft={role:value};return visualDraft?.role||'defaultStone';},applyAgentTicket,",1)
     text=text[:scene_start]+scene+text[scene_end:]
-    text=text.replace(tag,'<script src="native-scene-game.js"></script><script src="native-scene-start.js"></script><script src="native-pixels.js"></script><script src="native-capabilities.js"></script><script src="native-host.js"></script><script src="native-battle-visual.js"></script><script src="native-ui.js"></script>\n'+tag,1)
+    text=text.replace(tag,'<script src="native-scene-game.js"></script><script src="native-scene-start.js"></script><script src="native-pixels.js"></script><script src="native-capabilities.js"></script><script src="native-transfer.js"></script><script src="native-host.js"></script><script src="native-battle-visual.js"></script><script src="native-ui.js"></script>\n'+tag,1)
     from patch_scene_bindings import patch
     text=patch(text)
+    from patch_runtime import patch as patch_runtime
+    text=patch_runtime(text)
     text=text.replace('</head>','<script>document.documentElement.classList.add("native-starting");</script><link rel="stylesheet" href="native-play.css">\n</head>',1)
-    text=text.replace('</body>','<script src="native-play.js"></script><script src="native-input.js"></script><script src="native-preview.js"></script><script src="native-assets.js"></script><script src="native-project.js"></script><script src="native-recovery.js"></script><script src="native-audio.js"></script><script src="native-startup.js"></script>\n</body>',1)
+    text=text.replace('</body>','<script src="native-play.js"></script><script src="native-input.js"></script><script src="native-preview.js"></script><script src="native-assets.js"></script><script src="native-project.js"></script><script src="native-recovery.js"></script><script src="native-audio.js"></script><script src="native-board.js"></script><script src="native-startup.js"></script>\n</body>',1)
     output.parent.mkdir(parents=True,exist_ok=True);encoded=text.encode('utf-8');output.write_bytes(encoded)
     (output.parent/'native-ui-manifest.json').write_text(json.dumps({'sourceSHA256':SOURCE_SHA,'nativeUISHA256':hashlib.sha256(encoded).hexdigest(),'scope':'Play/settings/HUD/Scene/material/node UI','backend':'WebView2 UI; native battle rules and OpenGL view','runtimeRequiresPrototypeSource':False},indent=2)+'\n',encoding='utf-8')
 if __name__=='__main__':

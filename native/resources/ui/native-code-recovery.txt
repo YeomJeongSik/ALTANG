@@ -1,0 +1,23 @@
+function captureRecovery(){
+ session();if(!stash())throw Error('코드 입력 조합을 완료하세요.');
+ return C.clone({version:1,selected:id,files:[...drafts].filter(([,d])=>fileDirty(d)),levels:[...levelDrafts].filter(([,d])=>Object.keys(d.fields).length)});
+}
+function validateRecovery(value,project){
+ if(value==null)return;
+ const fail=()=>{throw Error('UI_RECOVERY_CODE');},object=v=>v&&typeof v==='object'&&!Array.isArray(v),library=G.library(project).files;
+ if(!object(value)||value.version!==1||!Array.isArray(value.files)||!Array.isArray(value.levels)||value.files.length>512||value.levels.length>512||value.selected!==null&&!library.some(f=>f.id===value.selected))fail();
+ const seen=new Set();
+ for(const row of value.files){
+  if(!Array.isArray(row)||row.length!==2)fail();const [key,d]=row;if(seen.has(key)||!library.some(f=>f.id===key)||!object(d)||!object(d.base))fail();seen.add(key);
+  if(!['source','json','name','nameBase'].every(k=>typeof d[k]==='string')||!['sourceDirty','formDirty','nameDirty'].every(k=>typeof d[k]==='boolean')||!Array.isArray(d.variables)||!Array.isArray(d.dependencies)||!object(d.value)||!Number.isInteger(d.base.revision)||typeof d.base.hash!=='string'||!/^[a-f0-9]{64}$/.test(d.base.hash)||![null,'form','json','mixed'].includes(d.mode))fail();
+  if(d.variables.some(v=>!object(v)||!['id','label','type','default','min','max','step'].every(k=>typeof v[k]==='string'))||d.dependencies.some(v=>!object(v)||typeof v.alias!=='string'||v.codeId!==null&&typeof v.codeId!=='string')||!declarationKeys.every(k=>Array.isArray(d.value[k])))fail();
+ }
+ const levels=new Set([FinderProject.current(project),...(project.extensions?.alkkagiEditor?.finder?.levels||[]).map(l=>l.id)]);seen.clear();
+ for(const row of value.levels){if(!Array.isArray(row)||row.length!==2||seen.has(row[0])||!levels.has(row[0])||!object(row[1])||!object(row[1].base)||!object(row[1].fields))fail();seen.add(row[0]);for(const [key,raw]of Object.entries(row[1].fields))if(!/^(bind|param|object|resource|input):/.test(key)||!['string','boolean'].includes(typeof raw))fail();}
+ if(new TextEncoder().encode(C.canonical(value)).length>8388608)fail();
+}
+function restoreRecovery(value){
+ if(value==null)return;validateRecovery(value,editorDB.snapshot);reset();
+ for(const [key,raw]of value.files){const d=C.clone(raw),f=files().find(f=>f.id===key);d.base.generation=f.sourceRevision===d.base.revision&&G.sourceHash(f)===d.base.hash?editorDB.generation:-1;drafts.set(key,d);}
+ for(const [key,d]of value.levels)levelDrafts.set(key,C.clone(d));id=value.selected;current=drafts.get(id)||null;draftSerial++;if(active)loadFile();
+}

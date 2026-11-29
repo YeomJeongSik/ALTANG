@@ -2,7 +2,13 @@
 globalThis.__nativeErrors=[];
 addEventListener('error',e=>__nativeErrors.push(String(e.message)));
 addEventListener('unhandledrejection',e=>__nativeErrors.push(String(e.reason?.message||e.reason)));
-const NativeHost={call(request){if(['view','preview-material','rig-preview'].includes(request.op)&&NativePixels.buffer)request={...request,pixelBuffer:NativePixels.id};const reply=JSON.parse(chrome.webview.hostObjects.sync.altang.request(JSON.stringify(request)));if(!reply.ok)throw Error(reply.error||'Native request failed');if(Number.isSafeInteger(reply.generation))this.generation=reply.generation;return reply;}};
+const NativeHost={call(request){
+  if(['view','view-2d','preview-material','rig-preview'].includes(request.op)&&NativePixels.buffer)request={...request,pixelBuffer:NativePixels.id};
+  const invoke=value=>JSON.parse(chrome.webview.hostObjects.sync.altang.request(JSON.stringify(value)));
+  const start=performance.now();let reply;
+  try{reply=invoke(NativeTransfer.prepare(request));if(!reply.ok&&reply.error==='NATIVE_REFERENCE_STALE'){NativeTransfer.reset();reply=invoke(request);}if(!reply.ok)throw Error(reply.error||'Native request failed');NativeTransfer.accepted(request,reply);if(Number.isSafeInteger(reply.generation))this.generation=reply.generation;return reply;}
+  finally{this.timings??={};this.timings[request.op]=performance.now()-start;}
+}};
 NativeHost.call({op:'pixel-init'});
 // Presentation fields follow Project-ALTANG's NativeGame reward snapshot.
 function nativeRewardState(frame){
@@ -61,6 +67,7 @@ function nativeBaselineGame(input={}){
       const unit=old||{...templates[record.side][number-1],number,vx:0,vy:0,mat:'none',buffs:{push:0,resist:0},corrosion:null,shock:null};
       Object.assign(unit,record,{number,nativeMaxHP:record.maxHP,baseHP:record.baseHP??record.maxHP});next.set(record.id,unit);return unit;
     });
+    view.s.log=frame.log||[];
     view.nativeProgressionAvailable=reward.available;
     Object.assign(view.s,{stage:reward.stage,rewardSide:reward.rewardSide,choices:reward.choices,rewardSelected:reward.rewardSelected,rewardKey:reward.rewardKey,nativeView:reward.nativeView});
     if(reward.teams)view.s.teams=reward.teams;
@@ -80,6 +87,8 @@ function nativeBaselineGame(input={}){
   };
   view.pullNative=()=>view.applyNativeFrame(NativeHost.call({op:'snapshot'}));
   view.maxHP=unit=>unit.nativeMaxHP;
+  view.resistance=unit=>unit.nativeResistance;view.mass=unit=>unit.nativeMass;
+  view.s.nativeStatsUnavailable=true;view.s.log=[];
   view.restart=()=>{
     const frame=NativeHost.call({op:'restart-round'});
     NativeInput.sequence=0;
