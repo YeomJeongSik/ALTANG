@@ -8,6 +8,7 @@
 #include "app/BattleEffects.h"
 #include "app/AssetJobs.h"
 #include "app/DocumentFiles.h"
+#include "app/DocumentPause.h"
 #include <glm/gtc/type_ptr.hpp>
 #include "platform/InputRouter.h"
 #include <algorithm>
@@ -129,7 +130,7 @@ struct State:std::enable_shared_from_this<State> {
     BattleEffects effects;
     AssetJobs assets;
     DocumentFiles files;
-    bool ioActive{};
+    DocumentPause ioPause;
     bool battleStarted{};
     std::string confirmedRewardKey;
     std::uint64_t battleTicks{};
@@ -230,19 +231,31 @@ struct State:std::enable_shared_from_this<State> {
     Json call(Json request){
         if(!ready||closing)throw std::runtime_error("WEB_NOT_READY");
         const auto op=request.at("op").get<std::string>();
-        if(ioActive&&(op=="begin-game"||op=="restart-round"||op=="progress-command"))throw std::runtime_error("INPUT_BLOCKED_IO");
+        if(ioPause.active()&&(op=="begin-game"||op=="restart-round"||op=="progress-command"))throw std::runtime_error("INPUT_BLOCKED_IO");
         if(op=="file-begin"){
-            auto reply=files.begin(std::move(request));ioActive=true;(void)commands.take();
-            if(battleStarted)applyBattleCommand(battle,BattleCommand::Pause);if(!PostMessageW(window,DocumentFiles::message,0,0))throw std::runtime_error("PROJECT_IO_DISPATCH");return reply;
+            if(ioPause.active())throw std::runtime_error("PROJECT_IO_BUSY");
+            const bool runtimeActive=request.value("runtimeActive",false)&&request.value("generation",0ull)==commands.generation();
+            auto reply=files.begin(std::move(request));const auto id=reply.at("id").get<std::string>();
+            // A queued editor pause must survive the IO command drain.
+            for(const auto& command:commands.take())if(command.action==HostAction::Pause&&battleStarted)applyBattleCommand(battle,BattleCommand::Pause);
+            ioPause.begin(id,commands.generation(),runtimeActive&&battleStarted&&!battle.paused);
+            if(battleStarted)applyBattleCommand(battle,BattleCommand::Pause);
+            if(!PostMessageW(window,DocumentFiles::message,0,0)){
+                files.finish(id);if(ioPause.finish(id,commands.generation(),runtimeActive)&&battleStarted)applyBattleCommand(battle,BattleCommand::Resume);
+                throw std::runtime_error("PROJECT_IO_DISPATCH");
+            }
+            return reply;
         }
         if(op=="file-ui-ready"){
-            ioActive=false;if(request.value("resume",false)&&request.at("generation")==commands.generation()&&battleStarted)applyBattleCommand(battle,BattleCommand::Resume);return snapshot();
+            const auto id=request.at("id").get<std::string>();ioPause.check(id);if(!files.finish(id))return {{"ok",true},{"pending",true}};
+            const bool active=request.value("runtimeActive",false)&&request.value("generation",0ull)==commands.generation();
+            if(ioPause.finish(id,commands.generation(),active)&&battleStarted)applyBattleCommand(battle,BattleCommand::Resume);return snapshot();
         }
         if(op=="file-poll")return files.poll(request.at("id").get<std::string>());
         if(op=="file-cancel"){files.cancel(request.at("id").get<std::string>());return {{"ok",true}};}
         if(op=="file-accept"){
             const bool accepted=request.at("accepted").get<bool>();files.accept(request.at("id").get<std::string>(),accepted,request.at("generation").get<std::string>());
-            if(accepted&&request.value("loaded",false)){battleStarted=false;commands.begin();effects.begin(commands.generation());confirmedRewardKey.clear();if(scene)scene->setBindings(Json{{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}});}
+            if(accepted&&request.value("loaded",false)){ioPause.replaced();battleStarted=false;commands.begin();effects.begin(commands.generation());confirmedRewardKey.clear();if(scene)scene->setBindings(Json{{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}});}
             return {{"ok",true}};
         }
         if(op=="window-close"){closing=true;return {{"ok",true}};}
@@ -250,7 +263,8 @@ struct State:std::enable_shared_from_this<State> {
         if(op=="asset-begin")return assets.begin(request);
         if(op=="asset-poll")return assets.poll(request);
         if(op=="asset-cancel"){assets.cancel(request.at("id").get<std::string>());return {{"ok",true}};}
-        if(op=="rig-preview"){ensureScene();return scene->rigPreview(assets.model(request.at("id").get<std::string>()),request);}
+        if(op=="asset-reset"){assets.reset();if(scene)scene->resetPreview();return {{"ok",true}};}
+        if(op=="rig-preview"){auto model=assets.model(request.at("id").get<std::string>());if(request.contains("sourceSHA256")&&request.at("sourceSHA256")!=model->sourceSHA256)throw std::runtime_error("RIG_SOURCE_MISMATCH");ensureScene();return scene->rigPreview(std::move(model),request);}
         if(op=="validate-material"||op=="preview-material"||op=="preview-close"){ensureScene();return scene->materialCall(request);}
         if(op=="input-focus"){input.focus(request.at("active").get<bool>());return {{"ok",true}};}
         if(op=="input-key"){
@@ -270,7 +284,7 @@ struct State:std::enable_shared_from_this<State> {
             else throw std::runtime_error("INPUT_MODE");return {{"ok",true},{"point",point?Json(*point):Json(nullptr)}};
         }
         if(op=="input-command"){
-            if(ioActive)throw std::runtime_error("INPUT_BLOCKED_IO");
+            if(ioPause.active())throw std::runtime_error("INPUT_BLOCKED_IO");
             static constexpr const char* names[]={"Aim","Fire","CancelAim","Pause","Resume"};const auto kind=request.at("kind").get<std::string>();std::size_t action=0;while(action<std::size(names)&&kind!=names[action])++action;if(action==std::size(names))throw std::runtime_error("INPUT_COMMAND");
             HostCommand command{request.at("generation").get<std::uint64_t>(),request.at("id").get<std::uint64_t>(),request.value("actor",std::uint64_t{}),static_cast<HostAction>(action),request.value("angle",0.)};
             const auto result=commands.submit(command);if(result!=InputResult::Queued&&result!=InputResult::Duplicate)throw std::runtime_error("INPUT_REJECTED_"+std::to_string(static_cast<unsigned>(result)));

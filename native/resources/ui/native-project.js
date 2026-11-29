@@ -14,16 +14,17 @@ const NativeIO={
     try{return editorDB.snapshot!==this.savedSnapshot||EditorContractCore.canonical(acceptedSettings())!==EditorContractCore.canonical(editorDB.initialSettings);}
     catch{return true;}
   },
+  runtimeActive(effects=effectsSuspended){return activeTab===3&&!document.hidden&&!showSetup&&activeEditor==='none'&&!SceneWorkspace.enabled&&!effects&&!editorPauseHeld;},
   async begin(action,options={}){
     if(this.pending||editorIO.busy)return {busy:true};let pending;
     try{
       if(SceneWorkspace.importBusy)throw Error('가져오기 완료 또는 취소 후 진행하세요.');
       const captured=action==='open'?{snapshot:editorDB.snapshot}:this.capture();
       if(action==='open'&&!options.proofCase&&this.dirty()&&!window.confirm('현재 편집을 바꾸고 다른 프로젝트를 열까요?'))return {cancelled:true};
-      pending={...captured,scope:NativeAssets.scope(),oldGame:game,paused:game?.s.paused,effects:effectsSuspended};this.pending=pending;
+      pending={...captured,scope:NativeAssets.scope(),oldGame:game,nativeGeneration:game?.nativeGeneration,effects:effectsSuspended,runtimeActive:this.runtimeActive()};this.pending=pending;
       effectsSuspended=true;editorIO.busy=true;projectStatus(action==='open'?'Native 프로젝트 읽는 중':'Native 프로젝트 저장 중');
       NativeBattleAudio.sync(game);
-      const started=NativeHost.call({op:'file-begin',action,project:pending.snapshot,scope:pending.scope,...options});pending.id=started.id;
+      const started=NativeHost.call({...options,op:'file-begin',action,project:pending.snapshot,scope:pending.scope,generation:pending.nativeGeneration||0,runtimeActive:pending.runtimeActive});pending.id=started.id;
       const result=await new Promise((resolve,reject)=>{
         const poll=()=>{if(this.pending!==pending)return reject(Error('PROJECT_IO_STALE'));try{const result=NativeHost.call({op:'file-poll',id:pending.id});if(result.pending){pending.timer=setTimeout(poll,20);return;}resolve(result);}catch(error){reject(error);}};pending.timer=setTimeout(poll,0);
       });
@@ -33,7 +34,7 @@ const NativeIO={
         editorIO.busy=false;pending.loading=true;const accepted=await loadProjectCandidate(result.project,{preserveBackground:false});
         NativeHost.call({op:'file-accept',id:pending.id,accepted,loaded:true,generation:String(editorDB.generation)});
         if(!accepted)throw Error('프로젝트 준비 실패 · 기존 문서 유지');
-        NativeAssets.models.clear();NativeSceneGameBindings.reset();this.savedSnapshot=editorDB.snapshot;projectStatus('Native 프로젝트 복원 완료 · 전투와 Undo 제외');return {loaded:true};
+        NativeAssets.reset();NativeSceneGameBindings.reset();this.savedSnapshot=editorDB.snapshot;projectStatus('Native 프로젝트 복원 완료 · 전투와 Undo 제외');return {loaded:true};
       }
       const current=NativeAssets.scope(),sameDocument=current.generation===pending.scope.generation;
       NativeHost.call({op:'file-accept',id:pending.id,accepted:sameDocument,loaded:false,generation:current.generation});
@@ -52,11 +53,19 @@ const NativeIO={
     }catch(error){projectStatus('프로젝트 작업 실패 · '+error.message);return {error:error.message};}
     finally{
       if(pending?.timer)clearTimeout(pending.timer);
-      if(pending?.settings)cancelAcceptedSettings(pending.settings);
-      if(this.pending===pending)this.pending=null;editorIO.busy=false;effectsSuspended=pending?.effects??effectsSuspended;
-      if(pending?.id){const same=pending.oldGame===game&&game?.nativeBaseline;const frame=NativeHost.call({op:'file-ui-ready',generation:same?game.nativeGeneration:0,resume:!!same&&!pending.paused});if(same)game.applyNativeFrame(frame);}
-      NativeBattleAudio.sync(game);
-      lastFrame=null;projectStatus(editorIO.status);
+      try{
+        if(pending?.settings)cancelAcceptedSettings(pending.settings);
+        const same=pending&&pending.oldGame===game&&game?.nativeBaseline&&pending.nativeGeneration===game.nativeGeneration;
+        const sameDocument=pending?.scope.generation===NativeAssets.scope().generation;
+        if(pending?.id){let frame;
+          do{frame=NativeHost.call({op:'file-ui-ready',id:pending.id,generation:same?game.nativeGeneration:0,runtimeActive:!!same&&sameDocument&&pending.runtimeActive&&this.runtimeActive(pending.effects)});
+            if(frame.pending)await new Promise(resolve=>setTimeout(resolve,20));
+          }while(frame.pending);
+          if(same)game.applyNativeFrame(frame,{force:true});
+        }
+        if(sameDocument)effectsSuspended=pending.effects;
+      }catch(error){projectStatus('프로젝트 정리 실패 · '+error.message);}
+      finally{if(this.pending===pending)this.pending=null;editorIO.busy=false;NativeBattleAudio.sync(game);lastFrame=null;projectStatus(editorIO.status);}
     }
   },
   cancel(){const pending=this.pending;if(!pending)return false;if(pending.loading)cancelProjectLoad();NativeHost.call({op:'file-cancel',id:pending.id});return true;},

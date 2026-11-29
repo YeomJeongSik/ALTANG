@@ -10,6 +10,7 @@ class AssetJobs {
     std::unique_ptr<Work> work_;std::uint64_t serial_{};std::string modelId_;std::shared_ptr<ModelAsset> model_;std::shared_ptr<EnvironmentData> environment_;
 public:
     ~AssetJobs(){if(work_)work_->thread.request_stop();}
+    void reset(){if(work_)work_->thread.request_stop();model_.reset();modelId_.clear();environment_.reset();}
     void reap(){if(!work_)return;std::unique_lock lock(work_->mutex);if(work_->done&&work_->thread.get_stop_token().stop_requested()){lock.unlock();work_.reset();}}
     Json begin(const Json& request){
         reap();if(work_)throw std::runtime_error("ASSET_IMPORT_BUSY");const auto kind=request.at("kind").get<std::string>();if(kind!="model"&&kind!="environment")throw std::runtime_error("ASSET_IMPORT_KIND");

@@ -44,9 +44,9 @@ function nativeBaselineGame(input={}){
   NativeBattleAudio.attach(view,input);
   view.nativeBaseline=true;view.nativeUnits=new Map();view.nativeNumbers=new Map();view.nativeGeneration=0;view.nativeRevision=0;NativeInput.sequence=0;
   view.queueNative=(kind,payload={})=>NativeInput.submit(view,kind,payload);
-  view.applyNativeFrame=frame=>{
+  view.applyNativeFrame=(frame,{force=false}={})=>{
     if(!Number.isSafeInteger(frame.generation)||!Number.isSafeInteger(frame.revision)||frame.generation<1||frame.revision<1||!Array.isArray(frame.units)||frame.units.length>20)throw Error('Native frame scope');
-    if(frame.generation<view.nativeGeneration||frame.generation===view.nativeGeneration&&frame.revision<=view.nativeRevision)return false;
+    if(frame.generation<view.nativeGeneration||frame.generation===view.nativeGeneration&&(frame.revision<view.nativeRevision||frame.revision===view.nativeRevision&&!force))return false;
     const ids=new Set();
     for(const u of frame.units){if(!Number.isSafeInteger(u.id)||u.id<1||ids.has(u.id)||!['P','E'].includes(u.side)||![u.x,u.y,u.r,u.hp,u.maxHP,u.vx,u.vy].every(Number.isFinite)||u.r<=0||u.maxHP<=0)throw Error('Native frame unit');ids.add(u.id);}
     if(frame.actorId&&!ids.has(frame.actorId)||![frame.angle,frame.power,frame.clock].every(Number.isFinite))throw Error('Native frame HUD');

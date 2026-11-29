@@ -175,9 +175,10 @@ std::optional<std::array<double,2>> BaselineScene::logicalPoint(double x,double 
 }
 
 namespace altang {
+void BaselineScene::resetPreview(){impl_->preview.reset();impl_->rigMesh.reset();impl_->rigModel.reset();impl_->rigPoseKey.clear();impl_->previewOwner=0;}
 Json BaselineScene::materialCall(const Json& request){
     auto& p=*impl_;const auto op=request.at("op").get<std::string>();
-    if(op=="preview-close"){if(request.value("owner",0ull)==p.previewOwner)p.preview.reset();return {{"ok",true}};}
+    if(op=="preview-close"){if(request.value("owner",0ull)==p.previewOwner)resetPreview();return {{"ok",true}};}
     const auto master=request.at("masterId").get<std::string>();const auto program=p.graphProgram(request.at("graph"),master);
     if(op=="validate-material")return {{"ok",true},{"backend","OpenGL GLSL330"},{"programId",program?program->id():p.renderer.pbr().id()},{"reflection",program?program->reflection():p.renderer.pbr().reflection()}};
     require(op=="preview-material","NATIVE_PREVIEW_OPERATION");
@@ -205,11 +206,29 @@ Json BaselineScene::rigPreview(std::shared_ptr<const ModelAsset> model,const Jso
     auto mesh=p.rigModel==model?p.rigMesh:std::make_shared<Mesh>(*model,ResourceDomain::Editor,&pose);
     if(p.rigModel==model&&signature!=p.rigPoseKey)mesh->updatePose(pose);
     const int width=request.at("width").get<int>(),height=request.at("height").get<int>();require(width>0&&height>0&&width<=1024&&height<=1024,"RIG_PREVIEW_SIZE");
-    const auto center=(pose.bounds[0]+pose.bounds[1])*.5f;const float radius=std::max(.05f,glm::length(pose.bounds[1]-pose.bounds[0])*.5f),yaw=request.value("yaw",.65f),pitch=request.value("pitch",.35f),distance=request.value("distance",radius*3.2f);
-    require(std::isfinite(yaw)&&std::isfinite(pitch)&&std::isfinite(distance)&&distance>0,"RIG_PREVIEW_CAMERA");SceneView view;view.orthographic=false;view.shadow=false;view.target=center;view.eye=center+glm::vec3(std::sin(yaw)*std::cos(pitch),std::sin(pitch),std::cos(yaw)*std::cos(pitch))*distance;view.farPlane=std::max(100.f,distance*10);
-    Surface surface;surface.color={.55,.72,.68,1};auto target=p.renderer.prepareTarget(width,height,ResourceDomain::Editor);p.renderer.render(*target,{{mesh.get(),glm::mat4(1),surface}},view);
+    glm::mat4 transform(1);if(request.contains("modelMatrix")){const auto& m=request.at("modelMatrix");require(m.is_array()&&m.size()==16,"RIG_PREVIEW_MATRIX");for(int i=0;i<16;i++)glm::value_ptr(transform)[i]=m[i].get<float>();validatedNormalMatrix(transform);}
+    require(transform[0][3]==0&&transform[1][3]==0&&transform[2][3]==0&&transform[3][3]==1,"RIG_PREVIEW_MATRIX");
+    auto center=glm::vec3(transform*glm::vec4((pose.bounds[0]+pose.bounds[1])*.5f,1));
+    if(request.contains("target")){const auto& target=request.at("target");require(target.is_array()&&target.size()==3,"RIG_PREVIEW_CAMERA");for(int i=0;i<3;i++){center[i]=target[i].get<float>();require(std::isfinite(center[i])&&std::abs(center[i])<=1e8f,"RIG_PREVIEW_CAMERA");}}
+    const float radius=std::max(.05f,glm::length(pose.bounds[1]-pose.bounds[0])*.5f),yaw=request.value("yaw",.65f),pitch=request.value("pitch",.35f),distance=request.value("distance",radius*3.2f);
+    require(std::isfinite(yaw)&&std::isfinite(pitch)&&std::isfinite(distance)&&distance>0&&distance<=1e8f,"RIG_PREVIEW_CAMERA");
+    SceneView view;view.orthographic=false;view.shadow=false;view.target=center;view.eye=center+glm::vec3(std::sin(yaw)*std::cos(pitch),std::sin(pitch),std::cos(yaw)*std::cos(pitch))*distance;
+    view.nearPlane=request.value("near",.00001f);view.farPlane=request.value("far",std::max(100.f,distance*10));view.fov=request.value("fov",45.f);view.background=linearColor(request.value("background",std::string("#c8c8c8")));
+    require(std::isfinite(view.nearPlane)&&std::isfinite(view.farPlane)&&view.nearPlane>0&&view.farPlane>view.nearPlane&&std::isfinite(view.fov)&&view.fov>0&&view.fov<179,"RIG_PREVIEW_CAMERA");
+    std::vector<RenderItem> items;std::vector<std::shared_ptr<Program>> programs;std::map<std::string,std::shared_ptr<Texture>> images;
+    if(request.contains("materials")){
+        const auto& rows=request.at("materials");require(rows.is_array()&&rows.size()==model->materials.size()&&rows.size()<=64,"RIG_PREVIEW_MATERIALS");
+        const auto& textures=request.at("images");require(textures.is_array()&&textures.size()<=rows.size()*7,"RIG_PREVIEW_IMAGES");
+        for(const auto& row:textures){const auto id=row.at("id").get<std::string>();require(!images.contains(id),"RIG_PREVIEW_IMAGE_DUPLICATE");images.emplace(id,std::make_shared<Texture>(row.at("view"),row.at("sampler"),unbase64(row.at("pixelsBase64").get_ref<const std::string&>())));}
+        for(std::size_t i=0;i<rows.size();++i){const auto& row=rows[i];const auto master=row.at("masterId").get<std::string>();auto program=p.graphProgram(row.at("graph"),master);
+            auto surface=master=="MM_StandardPBR"?pbrSurface(row.at("values"),row.at("settings"),images):readSurface(row.at("values").at("MM_Unlit_color"));
+            if(master=="MM_Unlit"){require(row.at("settings").at("mode")=="Opaque","RIG_PREVIEW_UNLIT_MODE");surface.doubleSided=row.at("settings").at("doubleSided").get<bool>();}
+            programs.push_back(program);items.push_back({mesh.get(),transform,std::move(surface),program.get(),static_cast<std::uint32_t>(i)});
+        }
+    }else{Surface surface;surface.color={.55,.72,.68,1};items.push_back({mesh.get(),transform,surface});}
+    auto target=p.renderer.prepareTarget(width,height,ResourceDomain::Editor);p.renderer.render(*target,items,view);
     std::string pixels(std::size_t(width)*height*4,'\0');target->pixels(std::span(reinterpret_cast<std::uint8_t*>(pixels.data()),pixels.size()),true);
     Json result={{"ok",true},{"backend","Native OpenGL GPU Rig"},{"width",width},{"height",height},{"rgba",base64(pixels)},{"bones",model->rig->bones.size()},{"poseSHA256",signature}};
-    p.rigModel=std::move(model);p.rigMesh=std::move(mesh);p.rigPoseKey=signature;p.preview=std::move(target);return result;
+    p.rigModel=std::move(model);p.rigMesh=std::move(mesh);p.rigPoseKey=signature;p.preview=std::move(target);p.previewOwner=request.value("owner",0ull);return result;
 }
 }

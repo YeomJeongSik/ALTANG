@@ -1,7 +1,7 @@
 'use strict';
 const NativePreview={
-  owner:0,
-  supported:material=>['MM_Unlit','MM_StandardPBR'].includes(material?.masterId)&&material.bundle.sourceKind==='Graph',
+  owner:0,unsupported:new WeakSet(),
+  supported:material=>['MM_Unlit','MM_StandardPBR'].includes(material?.masterId)&&material.bundle.sourceKind==='Graph'&&!NativePreview.unsupported.has(material),
   request(material,options={},validate=false){
     const encoded=NativeSceneStart.material(material),reply=NativeHost.call({op:validate?'validate-material':'preview-material',...encoded.row,images:encoded.images,...options});
     if(reply.rgba){const binary=atob(reply.rgba),pixels=new Uint8ClampedArray(binary.length);for(let i=0;i<binary.length;i++)pixels[i]=binary.charCodeAt(i);reply.pixels=pixels;}
@@ -45,6 +45,8 @@ FinderPreview.createGPU=function(main,description){
 
 const originalNativeMaterialPrepare=Render3D.View.prototype.prepareMaterials;
 Render3D.View.prototype.prepareMaterials=function(materials,options){
-  for(const material of materials)if(NativePreview.supported(material))NativePreview.request(material,{},true);
+  for(const material of materials)if(NativePreview.supported(material)){
+    try{NativePreview.request(material,{},true);}catch{NativePreview.unsupported.add(material);}
+  }
   return originalNativeMaterialPrepare.call(this,materials,options);
 };

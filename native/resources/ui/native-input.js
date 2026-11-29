@@ -18,7 +18,7 @@ const NativeInput={
   },
   focus(active){this.keys.clear();NativeHost.call({op:'input-focus',active});},
   submit(game,kind,payload={}){
-    if(typeof NativeIO!=='undefined'&&NativeIO.pending)return false;
+    if(typeof NativeIO!=='undefined'&&NativeIO.pending){if(kind==='Pause')NativeIO.pending.runtimeActive=false;return false;}
     if(!game?.nativeBaseline||game.nativeConnected===false)return false;
     if((kind==='Aim'||kind==='Fire')&&(!game.s.actorId||!canAim()))return false;
     const reply=NativeHost.call({op:'input-command',generation:game.nativeGeneration,id:++this.sequence,actor:game.s.actorId||0,kind,...payload});

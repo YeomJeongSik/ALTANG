@@ -21,6 +21,7 @@ public:
     void setBindings(const Json& definition,std::shared_ptr<const EnvironmentData> environment={});
     Json bindingInfo() const;
     Json materialCall(const Json& request);
+    void resetPreview();
     Json rigPreview(std::shared_ptr<const ModelAsset> model,const Json& request);
     void render(std::span<const DisplayStone> stones,bool threeD,int width,int height,bool overlayOnly=false,const Json* state=nullptr);
     BaselineCamera camera(bool threeD,int width,int height)const;
