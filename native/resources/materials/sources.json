@@ -1,0 +1,72 @@
+[
+  {
+    "path": "MM_Unlit.Surface.vert",
+    "sha256": "9c3e5f89bfb3baef4884daea74d61f1142b708eafbd4e7dc23b629b273733796",
+    "source": "reference/web/fixtures/editor/e4-default-masters.json",
+    "sourceSHA256": "e81942e7e23e9a8e1cf667bafde5b0b0ab87bd91fef94b19bfdf9763bab1482e",
+    "artifactContentHash": "26719c49824eb97c276a8bf19c9fdb8b527290d13c599a3e8140118941da8e10"
+  },
+  {
+    "path": "MM_Unlit.Surface.frag",
+    "sha256": "205aff77866771a7118bb71f5cb756b4e825fb5f70244d837a95c9447105dd9f",
+    "source": "reference/web/fixtures/editor/e4-default-masters.json",
+    "sourceSHA256": "e81942e7e23e9a8e1cf667bafde5b0b0ab87bd91fef94b19bfdf9763bab1482e",
+    "artifactContentHash": "26719c49824eb97c276a8bf19c9fdb8b527290d13c599a3e8140118941da8e10"
+  },
+  {
+    "path": "MM_Unlit.WE-SHADOW1.vert",
+    "sha256": "7a506702fc51bfefa3160cfff1cad5294812bbc68b79b765874a08bb8a4bf92e",
+    "source": "reference/web/fixtures/editor/e4-default-masters.json",
+    "sourceSHA256": "e81942e7e23e9a8e1cf667bafde5b0b0ab87bd91fef94b19bfdf9763bab1482e",
+    "artifactContentHash": "67ae1926bd4248eff8ad8b41b794a5f996b83bce910492dfd82d3e66bb0b6d2d"
+  },
+  {
+    "path": "MM_Unlit.WE-SHADOW1.frag",
+    "sha256": "fcc9fafe1494c9831ccfec03cd6418f2af6bc1475728558b943e7e5fd9389cef",
+    "source": "reference/web/fixtures/editor/e4-default-masters.json",
+    "sourceSHA256": "e81942e7e23e9a8e1cf667bafde5b0b0ab87bd91fef94b19bfdf9763bab1482e",
+    "artifactContentHash": "67ae1926bd4248eff8ad8b41b794a5f996b83bce910492dfd82d3e66bb0b6d2d"
+  },
+  {
+    "path": "MM_StandardPBR.Surface.vert",
+    "sha256": "9c3e5f89bfb3baef4884daea74d61f1142b708eafbd4e7dc23b629b273733796",
+    "source": "reference/web/fixtures/editor/e5-pbr-master.json",
+    "sourceSHA256": "8a0f312e2b47b6b00513977b86be8ae5aa412360f5c52599b33ffda5b118cb58",
+    "artifactContentHash": "2979e6cc02b8d3cd54dcb27dc806291a474b54c14e16f7418f78861aa5237a36"
+  },
+  {
+    "path": "MM_StandardPBR.Surface.frag",
+    "sha256": "d217f6ff4c960bfd9817daa925db9646edaf6404fbfff73ed6827f902e2f4673",
+    "source": "reference/web/fixtures/editor/e5-pbr-master.json",
+    "sourceSHA256": "8a0f312e2b47b6b00513977b86be8ae5aa412360f5c52599b33ffda5b118cb58",
+    "artifactContentHash": "2979e6cc02b8d3cd54dcb27dc806291a474b54c14e16f7418f78861aa5237a36"
+  },
+  {
+    "path": "MM_StandardPBR.WE-SHADOW1.vert",
+    "sha256": "7a506702fc51bfefa3160cfff1cad5294812bbc68b79b765874a08bb8a4bf92e",
+    "source": "reference/web/fixtures/editor/e5-pbr-master.json",
+    "sourceSHA256": "8a0f312e2b47b6b00513977b86be8ae5aa412360f5c52599b33ffda5b118cb58",
+    "artifactContentHash": "2e0dde37cc3791b31f66972ff169842b8cf488d8a6a72abec0878dce9a77273b"
+  },
+  {
+    "path": "MM_StandardPBR.WE-SHADOW1.frag",
+    "sha256": "efab6f233ce112781f83558105ecca922af13000206d012cc7bf7f40ad93c0a8",
+    "source": "reference/web/fixtures/editor/e5-pbr-master.json",
+    "sourceSHA256": "8a0f312e2b47b6b00513977b86be8ae5aa412360f5c52599b33ffda5b118cb58",
+    "artifactContentHash": "2e0dde37cc3791b31f66972ff169842b8cf488d8a6a72abec0878dce9a77273b"
+  },
+  {
+    "path": "MM_Transparent.Surface.vert",
+    "sha256": "9c3e5f89bfb3baef4884daea74d61f1142b708eafbd4e7dc23b629b273733796",
+    "source": "reference/web/fixtures/editor/e4-default-masters.json",
+    "sourceSHA256": "e81942e7e23e9a8e1cf667bafde5b0b0ab87bd91fef94b19bfdf9763bab1482e",
+    "artifactContentHash": "f2ca9b423040f553b7bab16a233f7ef27b060fffc4a5f37a73f8c0e0365f667a"
+  },
+  {
+    "path": "MM_Transparent.Surface.frag",
+    "sha256": "c9a365ac296e74910370e66847d9e70dfb516c16fd10163fcef82aa3e7a7cc83",
+    "source": "reference/web/fixtures/editor/e4-default-masters.json",
+    "sourceSHA256": "e81942e7e23e9a8e1cf667bafde5b0b0ab87bd91fef94b19bfdf9763bab1482e",
+    "artifactContentHash": "f2ca9b423040f553b7bab16a233f7ef27b060fffc4a5f37a73f8c0e0365f667a"
+  }
+]

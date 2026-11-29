@@ -11,15 +11,32 @@ namespace altang {
 namespace {void require(bool value,const char* message){if(!value)throw std::runtime_error(message);}}
 struct BaselineScene::Impl {
     Renderer renderer;
+    std::filesystem::path resources;
+    std::unique_ptr<RenderTarget> preview;
+    std::shared_ptr<Mesh> previewSphere,previewPlane,previewStone;
+    std::shared_ptr<Program> validatedProgram;
+    std::string validatedSignature,pbrSignature;
+    std::uint64_t previewOwner{};
+    std::shared_ptr<Program> graphProgram(const Json& graph,const std::string& master){
+        auto clean=graph;clean.erase("layout");const auto signature=sha256(canonical(clean));
+        if(master=="MM_StandardPBR"){
+            if(pbrSignature.empty()){auto reference=parseJson(readFile(resources/"materials/MM_StandardPBR.json")).at("committedBundle").at("graph");reference.erase("layout");pbrSignature=sha256(canonical(reference));}
+            require(signature==pbrSignature,"NATIVE_PBR_GRAPH_NOT_CONNECTED");return {};
+        }
+        require(master=="MM_Unlit","NATIVE_GRAPH_PROFILE");if(validatedProgram&&validatedSignature==signature)return validatedProgram;
+        const auto compiled=compileUnlitGraph(clean,readFile(resources/"materials/MM_Unlit.Surface.vert"),readFile(resources/"materials/MM_Unlit.Surface.frag"));
+        for(const auto& [id,uniform]:compiled.parameters){(void)uniform;require(id=="MM_Unlit_color","NATIVE_BASELINE_PARAMETER_UNSUPPORTED");}
+        auto program=std::make_shared<Program>(compiled.vertex,compiled.fragment);validatedProgram=program;validatedSignature=signature;return program;
+    }
     std::unique_ptr<RenderTarget> target;
     std::shared_ptr<Mesh> stone,field;
     glm::mat4 fieldFit{1};
-    struct Bound {std::shared_ptr<Mesh> mesh;glm::mat4 model{1};std::vector<Surface> surfaces;};
+    struct Bound {std::shared_ptr<Mesh> mesh;glm::mat4 model{1};std::vector<Surface> surfaces;std::vector<std::shared_ptr<Program>> programs;};
     std::optional<Bound> boundField;
     std::map<std::string,Bound> boundStones;
     SceneView lighting,lastView;GameCamera camera;EffectLods lods;std::uint64_t cameraGeneration{};double cameraClock{};
     Json bindings={{"field",false},{"roles",Json::array()},{"meshes",0}};
-    explicit Impl(const std::filesystem::path& resources):renderer(resources){
+    explicit Impl(const std::filesystem::path& resources):renderer(resources),resources(resources){
         stone=std::make_shared<Mesh>(stoneMesh());
         const auto bytes=readFile(resources/"examples/provided-static-7400.fbx");
         const auto model=importModel(std::as_bytes(std::span(bytes.data(),bytes.size())),"provided-static-7400.fbx");
@@ -69,11 +86,13 @@ void BaselineScene::setBindings(const Json& definition){
         for(std::size_t i=0;i<colors.size();++i){
             const auto& color=colors[i];require(color.is_array()&&color.size()==3,"SCENE_SLOT_COLOR");
             Surface material;material.pbr=false;for(int c=0;c<3;++c){const double n=color[c].get<double>();require(std::isfinite(n)&&n>=0&&n<=1,"SCENE_SLOT_COLOR");material.color[c]=float(n);}
+            std::shared_ptr<Program> program;
             if(!materials.empty()){
                 const auto& row=materials[i];const auto master=row.at("masterId").get<std::string>();require(master=="MM_Unlit"||master=="MM_StandardPBR","SCENE_MATERIAL_PROFILE");
+                if(row.contains("graph"))program=impl_->graphProgram(row.at("graph"),master);
                 material=master=="MM_StandardPBR"?pbrSurface(row.at("values"),row.at("settings"),images):readSurface(row.at("values").at("MM_Unlit_color"));
             }
-            result.surfaces.push_back(std::move(material));
+            result.surfaces.push_back(std::move(material));result.programs.push_back(std::move(program));
         }
         return result;
     };
@@ -107,7 +126,7 @@ void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int 
     }
     p.lastView=view;
     std::vector<RenderItem> items;
-    const auto append=[&](const Impl::Bound& bound,const glm::mat4& model){for(std::size_t slot=0;slot<bound.surfaces.size();++slot)items.push_back({bound.mesh.get(),model,bound.surfaces[slot],nullptr,static_cast<std::uint32_t>(slot)});};
+    const auto append=[&](const Impl::Bound& bound,const glm::mat4& model){for(std::size_t slot=0;slot<bound.surfaces.size();++slot)items.push_back({bound.mesh.get(),model,bound.surfaces[slot],bound.programs[slot].get(),static_cast<std::uint32_t>(slot)});};
     if(p.boundField)append(*p.boundField,p.boundField->model);
     else if(!overlayOnly){Surface ground;ground.color={.42,.28,.15,1};ground.roughness=.8f;items.push_back({p.field.get(),p.fieldFit,ground});}
     for(const auto& stone:stones){
@@ -141,5 +160,29 @@ std::optional<std::array<double,2>> BaselineScene::logicalPoint(double x,double 
  auto a=inverse*glm::vec4(float(2*x/width-1),float(1-2*y/height),-1,1),b=inverse*glm::vec4(float(2*x/width-1),float(1-2*y/height),1,1);a/=a.w;b/=b.w;
  const auto direction=glm::vec3(b-a);if(std::abs(direction.y)<1e-7f)return {};const float t=-a.y/direction.y;if(t<0||t>1)return {};const auto p=glm::vec3(a)+direction*t;
  const double lx=480+p.x*100,ly=300+p.z*100;if(lx<0||ly<0||lx>960||ly>600)return {};return std::array{lx,ly};
+}
+}
+
+namespace altang {
+Json BaselineScene::materialCall(const Json& request){
+    auto& p=*impl_;const auto op=request.at("op").get<std::string>();
+    if(op=="preview-close"){if(request.value("owner",0ull)==p.previewOwner)p.preview.reset();return {{"ok",true}};}
+    const auto master=request.at("masterId").get<std::string>();const auto program=p.graphProgram(request.at("graph"),master);
+    if(op=="validate-material")return {{"ok",true},{"backend","OpenGL GLSL330"},{"programId",program?program->id():p.renderer.pbr().id()},{"reflection",program?program->reflection():p.renderer.pbr().reflection()}};
+    require(op=="preview-material","NATIVE_PREVIEW_OPERATION");
+    const int width=request.at("width").get<int>(),height=request.at("height").get<int>();require(width>0&&height>0&&width<=4096&&height<=4096&&std::uint64_t(width)*height<=8294400,"NATIVE_PREVIEW_SIZE");
+    std::map<std::string,std::shared_ptr<Texture>> images;const auto& rows=request.at("images");require(rows.is_array()&&rows.size()<=7,"NATIVE_PREVIEW_IMAGES");
+    for(const auto& row:rows){const auto id=row.at("id").get<std::string>();if(!images.contains(id))images.emplace(id,std::make_shared<Texture>(row.at("view"),row.at("sampler"),unbase64(row.at("pixelsBase64").get_ref<const std::string&>())));}
+    const auto surface=master=="MM_StandardPBR"?pbrSurface(request.at("values"),request.at("settings"),images):readSurface(request.at("values").at("MM_Unlit_color"));
+    const auto shape=request.value("shape",std::string("sphere"));require(shape=="sphere"||shape=="plane"||shape=="stone"||shape=="field","NATIVE_PREVIEW_SHAPE");
+    std::shared_ptr<Mesh>* mesh=shape=="sphere"?&p.previewSphere:shape=="stone"?&p.previewStone:&p.previewPlane;
+    if(!*mesh)*mesh=std::make_shared<Mesh>(shape=="sphere"?sphereMesh(24,16):shape=="stone"?stoneMesh():planeMesh(),ResourceDomain::Editor);
+    const double yaw=request.value("yaw",.6),elevation=request.value("elevation",.35),distance=request.value("distance",3.4);require(std::isfinite(yaw)&&std::isfinite(elevation)&&std::isfinite(distance)&&distance>0,"NATIVE_PREVIEW_CAMERA");
+    SceneView view;view.orthographic=false;view.shadow=false;view.eye={float(std::sin(yaw)*distance*std::cos(elevation)),float(std::sin(elevation)*distance),float(std::cos(yaw)*distance*std::cos(elevation))};view.background=linearColor(request.value("background",std::string("#26382c")));
+    glm::mat4 model(1);if(request.contains("modelMatrix")&&!request.at("modelMatrix").is_null()){const auto& m=request.at("modelMatrix");require(m.is_array()&&m.size()==16,"NATIVE_PREVIEW_MATRIX");for(int i=0;i<16;i++)glm::value_ptr(model)[i]=m[i].get<float>();validatedNormalMatrix(model);}
+    auto target=p.renderer.prepareTarget(width,height,ResourceDomain::Editor);p.renderer.render(*target,{{mesh->get(),model,surface,program.get()}},view);
+    std::string pixels(std::size_t(width)*height*4,'\0');target->pixels(std::span(reinterpret_cast<std::uint8_t*>(pixels.data()),pixels.size()),true);
+    Json reply={{"ok",true},{"backend","Native OpenGL Graph Preview"},{"width",width},{"height",height},{"rgba",base64(pixels)},{"programId",program?program->id():p.renderer.pbr().id()},{"vertices",(*mesh)->triangles()*3},{"polygons",(*mesh)->triangles()},{"drawCalls",1}};
+    p.preview=std::move(target);p.previewOwner=request.value("owner",0ull);return reply;
 }
 }

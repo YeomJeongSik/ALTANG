@@ -19,6 +19,7 @@ public:
     BaselineScene& operator=(const BaselineScene&)=delete;
     void setBindings(const Json& definition);
     Json bindingInfo() const;
+    Json materialCall(const Json& request);
     void render(std::span<const DisplayStone> stones,bool threeD,int width,int height,bool overlayOnly=false,const Json* state=nullptr);
     BaselineCamera camera(bool threeD,int width,int height)const;
     std::optional<std::array<double,2>> logicalPoint(double x,double y,int width,int height)const;

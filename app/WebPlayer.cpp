@@ -224,6 +224,7 @@ struct State:std::enable_shared_from_this<State> {
     Json call(const Json& request){
         if(!ready||closing)throw std::runtime_error("WEB_NOT_READY");
         const auto op=request.at("op").get<std::string>();
+        if(op=="validate-material"||op=="preview-material"||op=="preview-close"){ensureScene();return scene->materialCall(request);}
         if(op=="input-focus"){input.focus(request.at("active").get<bool>());return {{"ok",true}};}
         if(op=="input-key"){
             static constexpr const char* keys[]={"Fire","Cancel","Pause","ToggleView","Left","Right","Save","SaveAs","Open","Undo","Redo","FocusRuntime"};

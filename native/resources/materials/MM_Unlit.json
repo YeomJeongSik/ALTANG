@@ -1,0 +1,1497 @@
+{
+  "id": "MM_Unlit",
+  "name": "MM_Unlit",
+  "committedBundle": {
+    "sourceKind": "Graph",
+    "graph": {
+      "graphSchemaVersion": 1,
+      "nodes": [
+        {
+          "id": "color",
+          "type": "ColorParameter",
+          "version": 1,
+          "data": {
+            "parameterId": "MM_Unlit_color"
+          }
+        },
+        {
+          "id": "rgb",
+          "type": "ComponentMask",
+          "version": 1,
+          "data": {
+            "components": [
+              "x",
+              "y",
+              "z"
+            ]
+          }
+        },
+        {
+          "id": "output",
+          "type": "UnlitOutput",
+          "version": 1,
+          "data": {}
+        }
+      ],
+      "edges": [
+        {
+          "from": {
+            "node": "color",
+            "pin": "value"
+          },
+          "to": {
+            "node": "rgb",
+            "pin": "value"
+          }
+        },
+        {
+          "from": {
+            "node": "rgb",
+            "pin": "result"
+          },
+          "to": {
+            "node": "output",
+            "pin": "color"
+          }
+        }
+      ],
+      "layout": {
+        "positions": {
+          "color": [
+            30,
+            70
+          ],
+          "rgb": [
+            280,
+            70
+          ],
+          "output": [
+            530,
+            70
+          ]
+        },
+        "comments": [],
+        "pan": [
+          0,
+          0
+        ],
+        "zoom": 1
+      }
+    },
+    "schemaRevision": "s1",
+    "semanticRevision": 1,
+    "staticSwitchValues": {},
+    "renderSettings": {
+      "mode": "Opaque",
+      "alphaCutoff": 0.5,
+      "doubleSided": true
+    },
+    "portabilityMode": "portable",
+    "extensions": {
+      "alkkagiEditor": {
+        "appearance": "NodeMaterial",
+        "pass": "Surface",
+        "shadow": {
+          "version": 1,
+          "castShadow": true,
+          "mode": "generated",
+          "generator": "surface-v1",
+          "depthSources": {},
+          "boundsExpansion": [
+            0,
+            0,
+            0
+          ],
+          "dependencies": {
+            "parameterIds": [
+              "MM_Unlit_color"
+            ],
+            "imageAssetIds": [],
+            "time": false,
+            "model": true
+          }
+        }
+      }
+    },
+    "abiVersion": "surface-1",
+    "compilerVersion": "editor-e4-1",
+    "catalogVersion": "0.5.0",
+    "nonExecutableExtensions": {},
+    "generatedArtifacts": [
+      {
+        "id": "graph_3dbf480d25a4de4427fc8257b2122eea",
+        "masterId": "MM_Unlit",
+        "schemaRevision": "s1",
+        "schemaHash": "2e5103e72b1787cfe1fd84d7827d82661dece235220f556b40cee392403b389d",
+        "semanticRevision": 1,
+        "target": "webgl2-es300",
+        "variantKey": "8a29fc2dc798ababd96f21c5922ccd7029351060929c3a9b659560be83ce7f49",
+        "switchValues": {},
+        "pass": "Surface",
+        "abiVersion": "surface-1",
+        "compilerVersion": "editor-e4-1",
+        "catalogVersion": "0.5.0",
+        "sources": {
+          "vertex": "#version 300 es\nprecision highp float;\nprecision highp int;\nlayout(location=0) in vec3 a_Position;\nlayout(location=1) in vec3 a_Normal;\nlayout(location=2) in vec2 a_UV0;\nlayout(location=3) in vec4 a_Tangent;\nuniform mat4 u_Model,u_View,u_Projection,u_LightViewProjection;\nuniform mat3 u_NormalMatrix;\nuniform float u_ModelParity;\nout vec3 v_World,v_Normal,v_Tangent;\nout float v_Hand;\nout vec2 v_UV;\nvoid main(){vec4 world=u_Model*vec4(a_Position,1.0);v_World=world.xyz;v_Normal=u_NormalMatrix*a_Normal;v_Tangent=mat3(u_Model)*a_Tangent.xyz;v_Hand=a_Tangent.w*u_ModelParity;v_UV=a_UV0;gl_Position=u_Projection*u_View*world;}",
+          "fragment": "#version 300 es\nprecision highp float;\nprecision highp int;\nin vec3 v_World,v_Normal,v_Tangent;\nin float v_Hand;\nin vec2 v_UV;\nuniform vec3 u_CameraPosition;\nuniform float u_Time;\nuniform vec2 u_Resolution;\nuniform bool u_HasUV0,u_HasTangentFrame;\nuniform vec4 m_4D4D5F556E6C69745F636F6C6F72;\nvec3 safeNormal(vec3 v,vec3 fallback){float n=length(v);return n<0.000001?fallback:v/n;}\nmat3 tangentFrame(){vec3 n=safeNormal(v_Normal,vec3(0,1,0));vec3 t=safeNormal(v_Tangent-n*dot(n,v_Tangent),vec3(1,0,0));return mat3(t,cross(n,t)*v_Hand,n);}\nvec3 tangentWorld(vec3 n){return u_HasTangentFrame?safeNormal(tangentFrame()*n,safeNormal(v_Normal,vec3(0,1,0))):safeNormal(v_Normal,vec3(0,1,0));}\nvec3 worldTangent(vec3 n){return u_HasTangentFrame?safeNormal(transpose(tangentFrame())*n,vec3(0,0,1)):vec3(0,0,1);}\nfloat safeDivide(float a,float b){return a/(abs(b)<0.000001?(b<0.0?-0.000001:0.000001):b);}\nfloat safePower(float a,float b){return a<0.0||(abs(a)<0.000001&&b<0.0)?0.0:pow(a,b);}\nfloat safeNormalize(float a){return abs(a)<0.000001?0.0:sign(a);}\nvec3 shadePBR(vec3 base,float metallic,float rough,vec3 normal,float ao,vec3 emission){\n vec3 n=tangentWorld(normal),v=safeNormal(u_CameraPosition-v_World,n),l=normalize(vec3(4,9,6)),h=safeNormal(v+l,n);\n float nv=max(dot(n,v),0.000001),nl=max(dot(n,l),0.0),nh=max(dot(n,h),0.0),hv=max(dot(h,v),0.0),r=clamp(rough,0.04,1.0),a=r*r,a2=a*a,d=a2/(3.14159265359*pow(nh*nh*(a2-1.0)+1.0,2.0));\n float k=(r+1.0)*(r+1.0)/8.0,g=(nv/(nv*(1.0-k)+k))*(nl/(nl*(1.0-k)+k));vec3 f0=mix(vec3(0.04),base,metallic),f=f0+(1.0-f0)*pow(1.0-hv,5.0);\n return base*0.18*ao+((1.0-f)*(1.0-metallic)*base/3.14159265359+d*g*f/(4.0*nv*max(nl,0.000001)))*nl*vec3(1.0,0.94,0.83)*2.0+emission;\n}\nvec2 safeDivide(vec2 a,vec2 b){return vec2(safeDivide(a.x,b.x),safeDivide(a.y,b.y));}\nvec2 safePower(vec2 a,vec2 b){return vec2(safePower(a.x,b.x),safePower(a.y,b.y));}\nvec2 safeNormalize(vec2 a){float n=length(a);return n<0.000001?vec2(0):a/n;}\nvec3 safeDivide(vec3 a,vec3 b){return vec3(safeDivide(a.x,b.x),safeDivide(a.y,b.y),safeDivide(a.z,b.z));}\nvec3 safePower(vec3 a,vec3 b){return vec3(safePower(a.x,b.x),safePower(a.y,b.y),safePower(a.z,b.z));}\nvec3 safeNormalize(vec3 a){float n=length(a);return n<0.000001?vec3(0):a/n;}\nvec4 safeDivide(vec4 a,vec4 b){return vec4(safeDivide(a.x,b.x),safeDivide(a.y,b.y),safeDivide(a.z,b.z),safeDivide(a.w,b.w));}\nvec4 safePower(vec4 a,vec4 b){return vec4(safePower(a.x,b.x),safePower(a.y,b.y),safePower(a.z,b.z),safePower(a.w,b.w));}\nvec4 safeNormalize(vec4 a){float n=length(a);return n<0.000001?vec4(0):a/n;}\nlayout(location=0) out vec4 o_Color;\nvoid main(){\nvec4 v0=m_4D4D5F556E6C69745F636F6C6F72;\nvec3 v1=v0.xyz;\nfloat graphAlpha=clamp(1.0,0.0,1.0);\no_Color=vec4(clamp(v1,0.0,1.0),1.0);\n}"
+        },
+        "sourceHashes": {
+          "vertex": "124845bf0b93c6d62df6abdfc00072780a3f56c365f4b8889fcca14915657795",
+          "fragment": "98c2669a8681f2d95720ac82a5a64f080136ff8af2e1d0719594547e1036a238"
+        },
+        "manifest": {
+          "abiVersion": "surface-1",
+          "pass": "Surface",
+          "attributes": [
+            {
+              "name": "a_Position",
+              "location": 0,
+              "type": "vec3",
+              "usage": "required"
+            },
+            {
+              "name": "a_Normal",
+              "location": 1,
+              "type": "vec3",
+              "usage": "optional"
+            },
+            {
+              "name": "a_UV0",
+              "location": 2,
+              "type": "vec2",
+              "usage": "optional"
+            },
+            {
+              "name": "a_Tangent",
+              "location": 3,
+              "type": "vec4",
+              "usage": "optional"
+            }
+          ],
+          "uniforms": [
+            {
+              "name": "u_Model",
+              "type": "mat4",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_NormalMatrix",
+              "type": "mat3",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_View",
+              "type": "mat4",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_Projection",
+              "type": "mat4",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_CameraPosition",
+              "type": "vec3",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_Time",
+              "type": "float",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_Resolution",
+              "type": "vec2",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_HasUV0",
+              "type": "bool",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_HasTangentFrame",
+              "type": "bool",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_ModelParity",
+              "type": "float",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_LightViewProjection",
+              "type": "mat4",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "m_4D4D5F556E6C69745F636F6C6F72",
+              "type": "vec4",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": "MM_Unlit_color",
+              "samplerUnit": null
+            }
+          ],
+          "outputs": [
+            {
+              "name": "o_Color",
+              "type": "vec4",
+              "location": 0,
+              "rgb": "linear-LDR",
+              "alpha": "straight"
+            }
+          ],
+          "samplerLimit": 16
+        },
+        "sourceMap": {
+          "id": "map_graph_3dbf480d25a4de4427fc8257b2122eea",
+          "masterId": "MM_Unlit",
+          "target": "webgl2-es300",
+          "variantKey": "8a29fc2dc798ababd96f21c5922ccd7029351060929c3a9b659560be83ce7f49",
+          "semanticRevision": 1,
+          "mappings": [
+            {
+              "stage": "vertex",
+              "generatedStart": 1,
+              "generatedEnd": 3,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "vertex",
+              "generatedStart": 4,
+              "generatedEnd": 14,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 1,
+              "generatedEnd": 3,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 4,
+              "generatedEnd": 10,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 11,
+              "generatedEnd": 11,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 12,
+              "generatedEnd": 33,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 34,
+              "generatedEnd": 34,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 35,
+              "generatedEnd": 35,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 36,
+              "generatedEnd": 36,
+              "origin": "node",
+              "sourceStart": null,
+              "nodeId": "color",
+              "pinKey": "value",
+              "customLine": null,
+              "libraryId": null
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 37,
+              "generatedEnd": 37,
+              "origin": "node",
+              "sourceStart": null,
+              "nodeId": "rgb",
+              "pinKey": "result",
+              "customLine": null,
+              "libraryId": null
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 38,
+              "generatedEnd": 38,
+              "origin": "node",
+              "sourceStart": null,
+              "nodeId": "output",
+              "pinKey": "opacity",
+              "customLine": null,
+              "libraryId": null
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 39,
+              "generatedEnd": 39,
+              "origin": "node",
+              "sourceStart": null,
+              "nodeId": "output",
+              "pinKey": "color",
+              "customLine": null,
+              "libraryId": null
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 40,
+              "generatedEnd": 40,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            }
+          ]
+        },
+        "validation": {
+          "evidenceKind": "CPU reference",
+          "generated": "Pass",
+          "staticValidation": "Pass",
+          "compileLink": "Not Run",
+          "reflection": "Not Run",
+          "comparison": "Not Run",
+          "reason": "Generated only; current Context compile/link/reflection required"
+        },
+        "contentHash": "f588a8b8fa753bc7ada4e41286e6e7f85dd0efe2923ed6c574b6e5f04bf79d6a"
+      },
+      {
+        "id": "graph_21144f58c23031bfbdbdd2d5878f9d15",
+        "masterId": "MM_Unlit",
+        "schemaRevision": "s1",
+        "schemaHash": "2e5103e72b1787cfe1fd84d7827d82661dece235220f556b40cee392403b389d",
+        "semanticRevision": 1,
+        "target": "webgl2-es300",
+        "variantKey": "8a29fc2dc798ababd96f21c5922ccd7029351060929c3a9b659560be83ce7f49",
+        "switchValues": {},
+        "pass": "WE-SHADOW1",
+        "abiVersion": "surface-1",
+        "compilerVersion": "editor-e4-1",
+        "catalogVersion": "0.5.0",
+        "sources": {
+          "vertex": "#version 300 es\nprecision highp float;\nprecision highp int;\nlayout(location=0) in vec3 a_Position;\nlayout(location=1) in vec3 a_Normal;\nlayout(location=2) in vec2 a_UV0;\nlayout(location=3) in vec4 a_Tangent;\nuniform mat4 u_Model,u_View,u_Projection,u_LightViewProjection;\nuniform mat3 u_NormalMatrix;\nuniform float u_ModelParity;\nout vec3 v_World,v_Normal,v_Tangent;\nout float v_Hand;\nout vec2 v_UV;\nvoid main(){vec4 world=u_Model*vec4(a_Position,1.0);v_World=world.xyz;v_Normal=u_NormalMatrix*a_Normal;v_Tangent=mat3(u_Model)*a_Tangent.xyz;v_Hand=a_Tangent.w*u_ModelParity;v_UV=a_UV0;gl_Position=u_LightViewProjection*world;}",
+          "fragment": "#version 300 es\nprecision highp float;\nprecision highp int;\nin vec3 v_World,v_Normal,v_Tangent;\nin float v_Hand;\nin vec2 v_UV;\nuniform vec3 u_CameraPosition;\nuniform float u_Time;\nuniform vec2 u_Resolution;\nuniform bool u_HasUV0,u_HasTangentFrame;\nuniform vec4 m_4D4D5F556E6C69745F636F6C6F72;\nvec3 safeNormal(vec3 v,vec3 fallback){float n=length(v);return n<0.000001?fallback:v/n;}\nmat3 tangentFrame(){vec3 n=safeNormal(v_Normal,vec3(0,1,0));vec3 t=safeNormal(v_Tangent-n*dot(n,v_Tangent),vec3(1,0,0));return mat3(t,cross(n,t)*v_Hand,n);}\nvec3 tangentWorld(vec3 n){return u_HasTangentFrame?safeNormal(tangentFrame()*n,safeNormal(v_Normal,vec3(0,1,0))):safeNormal(v_Normal,vec3(0,1,0));}\nvec3 worldTangent(vec3 n){return u_HasTangentFrame?safeNormal(transpose(tangentFrame())*n,vec3(0,0,1)):vec3(0,0,1);}\nfloat safeDivide(float a,float b){return a/(abs(b)<0.000001?(b<0.0?-0.000001:0.000001):b);}\nfloat safePower(float a,float b){return a<0.0||(abs(a)<0.000001&&b<0.0)?0.0:pow(a,b);}\nfloat safeNormalize(float a){return abs(a)<0.000001?0.0:sign(a);}\nvec3 shadePBR(vec3 base,float metallic,float rough,vec3 normal,float ao,vec3 emission){\n vec3 n=tangentWorld(normal),v=safeNormal(u_CameraPosition-v_World,n),l=normalize(vec3(4,9,6)),h=safeNormal(v+l,n);\n float nv=max(dot(n,v),0.000001),nl=max(dot(n,l),0.0),nh=max(dot(n,h),0.0),hv=max(dot(h,v),0.0),r=clamp(rough,0.04,1.0),a=r*r,a2=a*a,d=a2/(3.14159265359*pow(nh*nh*(a2-1.0)+1.0,2.0));\n float k=(r+1.0)*(r+1.0)/8.0,g=(nv/(nv*(1.0-k)+k))*(nl/(nl*(1.0-k)+k));vec3 f0=mix(vec3(0.04),base,metallic),f=f0+(1.0-f0)*pow(1.0-hv,5.0);\n return base*0.18*ao+((1.0-f)*(1.0-metallic)*base/3.14159265359+d*g*f/(4.0*nv*max(nl,0.000001)))*nl*vec3(1.0,0.94,0.83)*2.0+emission;\n}\nvec2 safeDivide(vec2 a,vec2 b){return vec2(safeDivide(a.x,b.x),safeDivide(a.y,b.y));}\nvec2 safePower(vec2 a,vec2 b){return vec2(safePower(a.x,b.x),safePower(a.y,b.y));}\nvec2 safeNormalize(vec2 a){float n=length(a);return n<0.000001?vec2(0):a/n;}\nvec3 safeDivide(vec3 a,vec3 b){return vec3(safeDivide(a.x,b.x),safeDivide(a.y,b.y),safeDivide(a.z,b.z));}\nvec3 safePower(vec3 a,vec3 b){return vec3(safePower(a.x,b.x),safePower(a.y,b.y),safePower(a.z,b.z));}\nvec3 safeNormalize(vec3 a){float n=length(a);return n<0.000001?vec3(0):a/n;}\nvec4 safeDivide(vec4 a,vec4 b){return vec4(safeDivide(a.x,b.x),safeDivide(a.y,b.y),safeDivide(a.z,b.z),safeDivide(a.w,b.w));}\nvec4 safePower(vec4 a,vec4 b){return vec4(safePower(a.x,b.x),safePower(a.y,b.y),safePower(a.z,b.z),safePower(a.w,b.w));}\nvec4 safeNormalize(vec4 a){float n=length(a);return n<0.000001?vec4(0):a/n;}\nvoid main(){\nvec4 v0=m_4D4D5F556E6C69745F636F6C6F72;\nvec3 v1=v0.xyz;\nfloat graphAlpha=clamp(1.0,0.0,1.0);\n}"
+        },
+        "sourceHashes": {
+          "vertex": "0b2cec9e2a327a6c9f499a4a1ead2044ae72138acbeaf2174ef0fd135cdb3fbe",
+          "fragment": "3772f472376a0d2801abec063b18ca4b991d6fcd22f1df3e564d2f0e1ee5c653"
+        },
+        "manifest": {
+          "abiVersion": "surface-1",
+          "pass": "WE-SHADOW1",
+          "attributes": [
+            {
+              "name": "a_Position",
+              "location": 0,
+              "type": "vec3",
+              "usage": "required"
+            },
+            {
+              "name": "a_Normal",
+              "location": 1,
+              "type": "vec3",
+              "usage": "optional"
+            },
+            {
+              "name": "a_UV0",
+              "location": 2,
+              "type": "vec2",
+              "usage": "optional"
+            },
+            {
+              "name": "a_Tangent",
+              "location": 3,
+              "type": "vec4",
+              "usage": "optional"
+            }
+          ],
+          "uniforms": [
+            {
+              "name": "u_Model",
+              "type": "mat4",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_NormalMatrix",
+              "type": "mat3",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_View",
+              "type": "mat4",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_Projection",
+              "type": "mat4",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_CameraPosition",
+              "type": "vec3",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_Time",
+              "type": "float",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_Resolution",
+              "type": "vec2",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_HasUV0",
+              "type": "bool",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_HasTangentFrame",
+              "type": "bool",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_ModelParity",
+              "type": "float",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_LightViewProjection",
+              "type": "mat4",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "m_4D4D5F556E6C69745F636F6C6F72",
+              "type": "vec4",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": "MM_Unlit_color",
+              "samplerUnit": null
+            }
+          ],
+          "outputs": [],
+          "samplerLimit": 16
+        },
+        "sourceMap": {
+          "id": "map_graph_21144f58c23031bfbdbdd2d5878f9d15",
+          "masterId": "MM_Unlit",
+          "target": "webgl2-es300",
+          "variantKey": "8a29fc2dc798ababd96f21c5922ccd7029351060929c3a9b659560be83ce7f49",
+          "semanticRevision": 1,
+          "mappings": [
+            {
+              "stage": "vertex",
+              "generatedStart": 1,
+              "generatedEnd": 3,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "vertex",
+              "generatedStart": 4,
+              "generatedEnd": 14,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 1,
+              "generatedEnd": 3,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 4,
+              "generatedEnd": 10,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 11,
+              "generatedEnd": 11,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 12,
+              "generatedEnd": 33,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 34,
+              "generatedEnd": 34,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 35,
+              "generatedEnd": 35,
+              "origin": "node",
+              "sourceStart": null,
+              "nodeId": "color",
+              "pinKey": "value",
+              "customLine": null,
+              "libraryId": null
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 36,
+              "generatedEnd": 36,
+              "origin": "node",
+              "sourceStart": null,
+              "nodeId": "rgb",
+              "pinKey": "result",
+              "customLine": null,
+              "libraryId": null
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 37,
+              "generatedEnd": 37,
+              "origin": "node",
+              "sourceStart": null,
+              "nodeId": "output",
+              "pinKey": "opacity",
+              "customLine": null,
+              "libraryId": null
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 38,
+              "generatedEnd": 38,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            }
+          ]
+        },
+        "validation": {
+          "evidenceKind": "CPU reference",
+          "generated": "Pass",
+          "staticValidation": "Pass",
+          "compileLink": "Not Run",
+          "reflection": "Not Run",
+          "comparison": "Not Run",
+          "reason": "Generated only; current Context compile/link/reflection required"
+        },
+        "contentHash": "47b59f1915ad6fd22e2ab7b2e34658fbf8a58925c00879840463bbe7ec7c9369"
+      },
+      {
+        "id": "graph_180a082a9dd0fa5f470a0664a43a7f8e",
+        "masterId": "MM_Unlit",
+        "schemaRevision": "s1",
+        "schemaHash": "2e5103e72b1787cfe1fd84d7827d82661dece235220f556b40cee392403b389d",
+        "semanticRevision": 1,
+        "target": "opengl33-glsl330",
+        "variantKey": "8a29fc2dc798ababd96f21c5922ccd7029351060929c3a9b659560be83ce7f49",
+        "switchValues": {},
+        "pass": "Surface",
+        "abiVersion": "surface-1",
+        "compilerVersion": "editor-e4-1",
+        "catalogVersion": "0.5.0",
+        "sources": {
+          "vertex": "#version 330 core\nlayout(location=0) in vec3 a_Position;\nlayout(location=1) in vec3 a_Normal;\nlayout(location=2) in vec2 a_UV0;\nlayout(location=3) in vec4 a_Tangent;\nuniform mat4 u_Model,u_View,u_Projection,u_LightViewProjection;\nuniform mat3 u_NormalMatrix;\nuniform float u_ModelParity;\nout vec3 v_World,v_Normal,v_Tangent;\nout float v_Hand;\nout vec2 v_UV;\nvoid main(){vec4 world=u_Model*vec4(a_Position,1.0);v_World=world.xyz;v_Normal=u_NormalMatrix*a_Normal;v_Tangent=mat3(u_Model)*a_Tangent.xyz;v_Hand=a_Tangent.w*u_ModelParity;v_UV=a_UV0;gl_Position=u_Projection*u_View*world;}",
+          "fragment": "#version 330 core\nin vec3 v_World,v_Normal,v_Tangent;\nin float v_Hand;\nin vec2 v_UV;\nuniform vec3 u_CameraPosition;\nuniform float u_Time;\nuniform vec2 u_Resolution;\nuniform bool u_HasUV0,u_HasTangentFrame;\nuniform vec4 m_4D4D5F556E6C69745F636F6C6F72;\nvec3 safeNormal(vec3 v,vec3 fallback){float n=length(v);return n<0.000001?fallback:v/n;}\nmat3 tangentFrame(){vec3 n=safeNormal(v_Normal,vec3(0,1,0));vec3 t=safeNormal(v_Tangent-n*dot(n,v_Tangent),vec3(1,0,0));return mat3(t,cross(n,t)*v_Hand,n);}\nvec3 tangentWorld(vec3 n){return u_HasTangentFrame?safeNormal(tangentFrame()*n,safeNormal(v_Normal,vec3(0,1,0))):safeNormal(v_Normal,vec3(0,1,0));}\nvec3 worldTangent(vec3 n){return u_HasTangentFrame?safeNormal(transpose(tangentFrame())*n,vec3(0,0,1)):vec3(0,0,1);}\nfloat safeDivide(float a,float b){return a/(abs(b)<0.000001?(b<0.0?-0.000001:0.000001):b);}\nfloat safePower(float a,float b){return a<0.0||(abs(a)<0.000001&&b<0.0)?0.0:pow(a,b);}\nfloat safeNormalize(float a){return abs(a)<0.000001?0.0:sign(a);}\nvec3 shadePBR(vec3 base,float metallic,float rough,vec3 normal,float ao,vec3 emission){\n vec3 n=tangentWorld(normal),v=safeNormal(u_CameraPosition-v_World,n),l=normalize(vec3(4,9,6)),h=safeNormal(v+l,n);\n float nv=max(dot(n,v),0.000001),nl=max(dot(n,l),0.0),nh=max(dot(n,h),0.0),hv=max(dot(h,v),0.0),r=clamp(rough,0.04,1.0),a=r*r,a2=a*a,d=a2/(3.14159265359*pow(nh*nh*(a2-1.0)+1.0,2.0));\n float k=(r+1.0)*(r+1.0)/8.0,g=(nv/(nv*(1.0-k)+k))*(nl/(nl*(1.0-k)+k));vec3 f0=mix(vec3(0.04),base,metallic),f=f0+(1.0-f0)*pow(1.0-hv,5.0);\n return base*0.18*ao+((1.0-f)*(1.0-metallic)*base/3.14159265359+d*g*f/(4.0*nv*max(nl,0.000001)))*nl*vec3(1.0,0.94,0.83)*2.0+emission;\n}\nvec2 safeDivide(vec2 a,vec2 b){return vec2(safeDivide(a.x,b.x),safeDivide(a.y,b.y));}\nvec2 safePower(vec2 a,vec2 b){return vec2(safePower(a.x,b.x),safePower(a.y,b.y));}\nvec2 safeNormalize(vec2 a){float n=length(a);return n<0.000001?vec2(0):a/n;}\nvec3 safeDivide(vec3 a,vec3 b){return vec3(safeDivide(a.x,b.x),safeDivide(a.y,b.y),safeDivide(a.z,b.z));}\nvec3 safePower(vec3 a,vec3 b){return vec3(safePower(a.x,b.x),safePower(a.y,b.y),safePower(a.z,b.z));}\nvec3 safeNormalize(vec3 a){float n=length(a);return n<0.000001?vec3(0):a/n;}\nvec4 safeDivide(vec4 a,vec4 b){return vec4(safeDivide(a.x,b.x),safeDivide(a.y,b.y),safeDivide(a.z,b.z),safeDivide(a.w,b.w));}\nvec4 safePower(vec4 a,vec4 b){return vec4(safePower(a.x,b.x),safePower(a.y,b.y),safePower(a.z,b.z),safePower(a.w,b.w));}\nvec4 safeNormalize(vec4 a){float n=length(a);return n<0.000001?vec4(0):a/n;}\nlayout(location=0) out vec4 o_Color;\nvoid main(){\nvec4 v0=m_4D4D5F556E6C69745F636F6C6F72;\nvec3 v1=v0.xyz;\nfloat graphAlpha=clamp(1.0,0.0,1.0);\no_Color=vec4(clamp(v1,0.0,1.0),1.0);\n}"
+        },
+        "sourceHashes": {
+          "vertex": "a7c32b117e1f994c6666a6fef9d4ba505945ac0c9f738b4fbeb2ef3b8fc2d649",
+          "fragment": "1583a07bdc605157ff14004476dd4db4f3d03997871cd5652ba2e866d9305444"
+        },
+        "manifest": {
+          "abiVersion": "surface-1",
+          "pass": "Surface",
+          "attributes": [
+            {
+              "name": "a_Position",
+              "location": 0,
+              "type": "vec3",
+              "usage": "required"
+            },
+            {
+              "name": "a_Normal",
+              "location": 1,
+              "type": "vec3",
+              "usage": "optional"
+            },
+            {
+              "name": "a_UV0",
+              "location": 2,
+              "type": "vec2",
+              "usage": "optional"
+            },
+            {
+              "name": "a_Tangent",
+              "location": 3,
+              "type": "vec4",
+              "usage": "optional"
+            }
+          ],
+          "uniforms": [
+            {
+              "name": "u_Model",
+              "type": "mat4",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_NormalMatrix",
+              "type": "mat3",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_View",
+              "type": "mat4",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_Projection",
+              "type": "mat4",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_CameraPosition",
+              "type": "vec3",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_Time",
+              "type": "float",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_Resolution",
+              "type": "vec2",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_HasUV0",
+              "type": "bool",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_HasTangentFrame",
+              "type": "bool",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_ModelParity",
+              "type": "float",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_LightViewProjection",
+              "type": "mat4",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "m_4D4D5F556E6C69745F636F6C6F72",
+              "type": "vec4",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": "MM_Unlit_color",
+              "samplerUnit": null
+            }
+          ],
+          "outputs": [
+            {
+              "name": "o_Color",
+              "type": "vec4",
+              "location": 0,
+              "rgb": "linear-LDR",
+              "alpha": "straight"
+            }
+          ],
+          "samplerLimit": 16
+        },
+        "sourceMap": {
+          "id": "map_graph_180a082a9dd0fa5f470a0664a43a7f8e",
+          "masterId": "MM_Unlit",
+          "target": "opengl33-glsl330",
+          "variantKey": "8a29fc2dc798ababd96f21c5922ccd7029351060929c3a9b659560be83ce7f49",
+          "semanticRevision": 1,
+          "mappings": [
+            {
+              "stage": "vertex",
+              "generatedStart": 1,
+              "generatedEnd": 1,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "vertex",
+              "generatedStart": 2,
+              "generatedEnd": 12,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 1,
+              "generatedEnd": 1,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 2,
+              "generatedEnd": 8,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 9,
+              "generatedEnd": 9,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 10,
+              "generatedEnd": 31,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 32,
+              "generatedEnd": 32,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 33,
+              "generatedEnd": 33,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 34,
+              "generatedEnd": 34,
+              "origin": "node",
+              "sourceStart": null,
+              "nodeId": "color",
+              "pinKey": "value",
+              "customLine": null,
+              "libraryId": null
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 35,
+              "generatedEnd": 35,
+              "origin": "node",
+              "sourceStart": null,
+              "nodeId": "rgb",
+              "pinKey": "result",
+              "customLine": null,
+              "libraryId": null
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 36,
+              "generatedEnd": 36,
+              "origin": "node",
+              "sourceStart": null,
+              "nodeId": "output",
+              "pinKey": "opacity",
+              "customLine": null,
+              "libraryId": null
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 37,
+              "generatedEnd": 37,
+              "origin": "node",
+              "sourceStart": null,
+              "nodeId": "output",
+              "pinKey": "color",
+              "customLine": null,
+              "libraryId": null
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 38,
+              "generatedEnd": 38,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            }
+          ]
+        },
+        "validation": {
+          "evidenceKind": "CPU reference",
+          "generated": "Pass",
+          "staticValidation": "Pass",
+          "compileLink": "Not Run",
+          "reflection": "Not Run",
+          "comparison": "Not Run",
+          "reason": "Generated only; current Context compile/link/reflection required"
+        },
+        "contentHash": "26719c49824eb97c276a8bf19c9fdb8b527290d13c599a3e8140118941da8e10"
+      },
+      {
+        "id": "graph_e6ed1933e6b56060c9bd268b38e005f3",
+        "masterId": "MM_Unlit",
+        "schemaRevision": "s1",
+        "schemaHash": "2e5103e72b1787cfe1fd84d7827d82661dece235220f556b40cee392403b389d",
+        "semanticRevision": 1,
+        "target": "opengl33-glsl330",
+        "variantKey": "8a29fc2dc798ababd96f21c5922ccd7029351060929c3a9b659560be83ce7f49",
+        "switchValues": {},
+        "pass": "WE-SHADOW1",
+        "abiVersion": "surface-1",
+        "compilerVersion": "editor-e4-1",
+        "catalogVersion": "0.5.0",
+        "sources": {
+          "vertex": "#version 330 core\nlayout(location=0) in vec3 a_Position;\nlayout(location=1) in vec3 a_Normal;\nlayout(location=2) in vec2 a_UV0;\nlayout(location=3) in vec4 a_Tangent;\nuniform mat4 u_Model,u_View,u_Projection,u_LightViewProjection;\nuniform mat3 u_NormalMatrix;\nuniform float u_ModelParity;\nout vec3 v_World,v_Normal,v_Tangent;\nout float v_Hand;\nout vec2 v_UV;\nvoid main(){vec4 world=u_Model*vec4(a_Position,1.0);v_World=world.xyz;v_Normal=u_NormalMatrix*a_Normal;v_Tangent=mat3(u_Model)*a_Tangent.xyz;v_Hand=a_Tangent.w*u_ModelParity;v_UV=a_UV0;gl_Position=u_LightViewProjection*world;}",
+          "fragment": "#version 330 core\nin vec3 v_World,v_Normal,v_Tangent;\nin float v_Hand;\nin vec2 v_UV;\nuniform vec3 u_CameraPosition;\nuniform float u_Time;\nuniform vec2 u_Resolution;\nuniform bool u_HasUV0,u_HasTangentFrame;\nuniform vec4 m_4D4D5F556E6C69745F636F6C6F72;\nvec3 safeNormal(vec3 v,vec3 fallback){float n=length(v);return n<0.000001?fallback:v/n;}\nmat3 tangentFrame(){vec3 n=safeNormal(v_Normal,vec3(0,1,0));vec3 t=safeNormal(v_Tangent-n*dot(n,v_Tangent),vec3(1,0,0));return mat3(t,cross(n,t)*v_Hand,n);}\nvec3 tangentWorld(vec3 n){return u_HasTangentFrame?safeNormal(tangentFrame()*n,safeNormal(v_Normal,vec3(0,1,0))):safeNormal(v_Normal,vec3(0,1,0));}\nvec3 worldTangent(vec3 n){return u_HasTangentFrame?safeNormal(transpose(tangentFrame())*n,vec3(0,0,1)):vec3(0,0,1);}\nfloat safeDivide(float a,float b){return a/(abs(b)<0.000001?(b<0.0?-0.000001:0.000001):b);}\nfloat safePower(float a,float b){return a<0.0||(abs(a)<0.000001&&b<0.0)?0.0:pow(a,b);}\nfloat safeNormalize(float a){return abs(a)<0.000001?0.0:sign(a);}\nvec3 shadePBR(vec3 base,float metallic,float rough,vec3 normal,float ao,vec3 emission){\n vec3 n=tangentWorld(normal),v=safeNormal(u_CameraPosition-v_World,n),l=normalize(vec3(4,9,6)),h=safeNormal(v+l,n);\n float nv=max(dot(n,v),0.000001),nl=max(dot(n,l),0.0),nh=max(dot(n,h),0.0),hv=max(dot(h,v),0.0),r=clamp(rough,0.04,1.0),a=r*r,a2=a*a,d=a2/(3.14159265359*pow(nh*nh*(a2-1.0)+1.0,2.0));\n float k=(r+1.0)*(r+1.0)/8.0,g=(nv/(nv*(1.0-k)+k))*(nl/(nl*(1.0-k)+k));vec3 f0=mix(vec3(0.04),base,metallic),f=f0+(1.0-f0)*pow(1.0-hv,5.0);\n return base*0.18*ao+((1.0-f)*(1.0-metallic)*base/3.14159265359+d*g*f/(4.0*nv*max(nl,0.000001)))*nl*vec3(1.0,0.94,0.83)*2.0+emission;\n}\nvec2 safeDivide(vec2 a,vec2 b){return vec2(safeDivide(a.x,b.x),safeDivide(a.y,b.y));}\nvec2 safePower(vec2 a,vec2 b){return vec2(safePower(a.x,b.x),safePower(a.y,b.y));}\nvec2 safeNormalize(vec2 a){float n=length(a);return n<0.000001?vec2(0):a/n;}\nvec3 safeDivide(vec3 a,vec3 b){return vec3(safeDivide(a.x,b.x),safeDivide(a.y,b.y),safeDivide(a.z,b.z));}\nvec3 safePower(vec3 a,vec3 b){return vec3(safePower(a.x,b.x),safePower(a.y,b.y),safePower(a.z,b.z));}\nvec3 safeNormalize(vec3 a){float n=length(a);return n<0.000001?vec3(0):a/n;}\nvec4 safeDivide(vec4 a,vec4 b){return vec4(safeDivide(a.x,b.x),safeDivide(a.y,b.y),safeDivide(a.z,b.z),safeDivide(a.w,b.w));}\nvec4 safePower(vec4 a,vec4 b){return vec4(safePower(a.x,b.x),safePower(a.y,b.y),safePower(a.z,b.z),safePower(a.w,b.w));}\nvec4 safeNormalize(vec4 a){float n=length(a);return n<0.000001?vec4(0):a/n;}\nvoid main(){\nvec4 v0=m_4D4D5F556E6C69745F636F6C6F72;\nvec3 v1=v0.xyz;\nfloat graphAlpha=clamp(1.0,0.0,1.0);\n}"
+        },
+        "sourceHashes": {
+          "vertex": "283dba826cf625e87e0421aed38060022f9cab717be598664de54d68578d2f83",
+          "fragment": "05017aa83ccb63aa9d7423f9e8b79e78b36e5dc3eefa20fb572c6d2e7d3a1540"
+        },
+        "manifest": {
+          "abiVersion": "surface-1",
+          "pass": "WE-SHADOW1",
+          "attributes": [
+            {
+              "name": "a_Position",
+              "location": 0,
+              "type": "vec3",
+              "usage": "required"
+            },
+            {
+              "name": "a_Normal",
+              "location": 1,
+              "type": "vec3",
+              "usage": "optional"
+            },
+            {
+              "name": "a_UV0",
+              "location": 2,
+              "type": "vec2",
+              "usage": "optional"
+            },
+            {
+              "name": "a_Tangent",
+              "location": 3,
+              "type": "vec4",
+              "usage": "optional"
+            }
+          ],
+          "uniforms": [
+            {
+              "name": "u_Model",
+              "type": "mat4",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_NormalMatrix",
+              "type": "mat3",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_View",
+              "type": "mat4",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_Projection",
+              "type": "mat4",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_CameraPosition",
+              "type": "vec3",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_Time",
+              "type": "float",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_Resolution",
+              "type": "vec2",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_HasUV0",
+              "type": "bool",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_HasTangentFrame",
+              "type": "bool",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_ModelParity",
+              "type": "float",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "u_LightViewProjection",
+              "type": "mat4",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": null,
+              "samplerUnit": null
+            },
+            {
+              "name": "m_4D4D5F556E6C69745F636F6C6F72",
+              "type": "vec4",
+              "arrayLength": 1,
+              "usage": "optional",
+              "parameterId": "MM_Unlit_color",
+              "samplerUnit": null
+            }
+          ],
+          "outputs": [],
+          "samplerLimit": 16
+        },
+        "sourceMap": {
+          "id": "map_graph_e6ed1933e6b56060c9bd268b38e005f3",
+          "masterId": "MM_Unlit",
+          "target": "opengl33-glsl330",
+          "variantKey": "8a29fc2dc798ababd96f21c5922ccd7029351060929c3a9b659560be83ce7f49",
+          "semanticRevision": 1,
+          "mappings": [
+            {
+              "stage": "vertex",
+              "generatedStart": 1,
+              "generatedEnd": 1,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "vertex",
+              "generatedStart": 2,
+              "generatedEnd": 12,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 1,
+              "generatedEnd": 1,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 2,
+              "generatedEnd": 8,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 9,
+              "generatedEnd": 9,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 10,
+              "generatedEnd": 31,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 32,
+              "generatedEnd": 32,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 33,
+              "generatedEnd": 33,
+              "origin": "node",
+              "sourceStart": null,
+              "nodeId": "color",
+              "pinKey": "value",
+              "customLine": null,
+              "libraryId": null
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 34,
+              "generatedEnd": 34,
+              "origin": "node",
+              "sourceStart": null,
+              "nodeId": "rgb",
+              "pinKey": "result",
+              "customLine": null,
+              "libraryId": null
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 35,
+              "generatedEnd": 35,
+              "origin": "node",
+              "sourceStart": null,
+              "nodeId": "output",
+              "pinKey": "opacity",
+              "customLine": null,
+              "libraryId": null
+            },
+            {
+              "stage": "fragment",
+              "generatedStart": 36,
+              "generatedEnd": 36,
+              "origin": "library",
+              "sourceStart": null,
+              "nodeId": null,
+              "pinKey": null,
+              "customLine": null,
+              "libraryId": "graph-library-1"
+            }
+          ]
+        },
+        "validation": {
+          "evidenceKind": "CPU reference",
+          "generated": "Pass",
+          "staticValidation": "Pass",
+          "compileLink": "Not Run",
+          "reflection": "Not Run",
+          "comparison": "Not Run",
+          "reason": "Generated only; current Context compile/link/reflection required"
+        },
+        "contentHash": "67ae1926bd4248eff8ad8b41b794a5f996b83bce910492dfd82d3e66bb0b6d2d"
+      }
+    ]
+  },
+  "draftBundle": {
+    "sourceKind": "Graph",
+    "graph": {
+      "graphSchemaVersion": 1,
+      "nodes": [
+        {
+          "id": "color",
+          "type": "ColorParameter",
+          "version": 1,
+          "data": {
+            "parameterId": "MM_Unlit_color"
+          }
+        },
+        {
+          "id": "rgb",
+          "type": "ComponentMask",
+          "version": 1,
+          "data": {
+            "components": [
+              "x",
+              "y",
+              "z"
+            ]
+          }
+        },
+        {
+          "id": "output",
+          "type": "UnlitOutput",
+          "version": 1,
+          "data": {}
+        }
+      ],
+      "edges": [
+        {
+          "from": {
+            "node": "color",
+            "pin": "value"
+          },
+          "to": {
+            "node": "rgb",
+            "pin": "value"
+          }
+        },
+        {
+          "from": {
+            "node": "rgb",
+            "pin": "result"
+          },
+          "to": {
+            "node": "output",
+            "pin": "color"
+          }
+        }
+      ],
+      "layout": {
+        "positions": {
+          "color": [
+            30,
+            70
+          ],
+          "rgb": [
+            280,
+            70
+          ],
+          "output": [
+            530,
+            70
+          ]
+        },
+        "comments": [],
+        "pan": [
+          0,
+          0
+        ],
+        "zoom": 1
+      }
+    },
+    "schemaRevision": "s1",
+    "semanticRevision": 1,
+    "staticSwitchValues": {},
+    "renderSettings": {
+      "mode": "Opaque",
+      "alphaCutoff": 0.5,
+      "doubleSided": true
+    },
+    "portabilityMode": "portable",
+    "extensions": {
+      "alkkagiEditor": {
+        "appearance": "NodeMaterial",
+        "pass": "Surface",
+        "shadow": {
+          "version": 1,
+          "castShadow": true,
+          "mode": "generated",
+          "generator": "surface-v1",
+          "depthSources": {},
+          "boundsExpansion": [
+            0,
+            0,
+            0
+          ],
+          "dependencies": {
+            "parameterIds": [
+              "MM_Unlit_color"
+            ],
+            "imageAssetIds": [],
+            "time": false,
+            "model": true
+          }
+        }
+      }
+    },
+    "abiVersion": "surface-1",
+    "compilerVersion": "editor-e4-1",
+    "catalogVersion": "0.5.0",
+    "nonExecutableExtensions": {},
+    "generatedArtifacts": []
+  },
+  "registries": {
+    "s1": [
+      {
+        "id": "MM_Unlit_color",
+        "name": "색상",
+        "type": "Color",
+        "exposedToInstance": true,
+        "uniform": "m_4D4D5F556E6C69745F636F6C6F72",
+        "codeDefine": null,
+        "description": "Linear RGBA",
+        "unit": "",
+        "range": null,
+        "group": "표면",
+        "order": 0
+      }
+    ]
+  },
+  "parameterValues": {
+    "s1": {
+      "MM_Unlit_color": [
+        0.35,
+        0.65,
+        0.85,
+        1
+      ]
+    }
+  },
+  "lastDraftAttempt": null
+}

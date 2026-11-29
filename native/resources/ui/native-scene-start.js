@@ -1,5 +1,14 @@
 'use strict';
 const NativeSceneStart={
+  material(material,assets=editorDB.snapshot.assets){
+    const values=structuredClone(material.values),images=[];
+    if(material.masterId==='MM_StandardPBR')for(const name of ['base_map','metallic_map','roughness_map','ao_map','emissive_map','normal_map','height_map']){
+      const key='MM_StandardPBR_'+name,b=values[key];if(!b)continue;
+      const d=EditorImages.descriptor(material.assets||assets,b),id=EditorContractCore.sha256(EditorContractCore.canonical([d.view.canonical,d.view.policy,b.sampler]));
+      images.push({id,view:d.view,sampler:b.sampler,pixelsBase64:EditorImages.base64(d.decoded.pixels)});values[key]=id;
+    }
+    return {row:{masterId:material.masterId,values,settings:material.bundle.renderSettings,graph:{...material.bundle.graph,layout:undefined}},images};
+  },
   build(input){
     if(!Array.isArray(input?.sceneObjects))return {options:input,placements:[],sceneBindings:{meshes:[],stones:[],field:null}};
     const options=AlkkagiProject.options(input),definition=AlkkagiProject.definition(input),world=SceneProject.world(input);
@@ -23,13 +32,7 @@ const NativeSceneStart={
         return color.slice(0,3);
       });
       const materials=value.bindings.map(binding=>{
-        const material=binding.material,values=structuredClone(material.values);
-        if(material.masterId==='MM_StandardPBR')for(const name of ['base_map','metallic_map','roughness_map','ao_map','emissive_map','normal_map','height_map']){
-          const key='MM_StandardPBR_'+name,b=values[key];if(!b)continue;
-          const d=EditorImages.descriptor(material.assets||input.assets,b),id=EditorContractCore.sha256(EditorContractCore.canonical([d.view.canonical,d.view.policy,b.sampler]));
-          images.set(id,{id,view:d.view,sampler:b.sampler,pixelsBase64:EditorImages.base64(d.decoded.pixels)});values[key]=id;
-        }
-        return {masterId:material.masterId,values,settings:material.bundle.renderSettings};
+        const encoded=NativeSceneStart.material(binding.material,input.assets);for(const image of encoded.images)images.set(image.id,image);return encoded.row;
       });
       return {mesh:hash,model:value.mainModel,colors,materials};
     };

@@ -151,6 +151,16 @@ globalThis.runNativeProof=async()=>{
   const handFrame=nativeFrame(320,200,'3d');if(!handFrame.pixels.some((v,i)=>i%4<3&&v>0))throw Error('Boss effect render empty');
   report('scene-links-model-material-and-play');
   await runNativeSceneProof();
+  report('native-graph-and-independent-preview');
+  const material=EditorMaterials.material(editorDB.snapshot,{kind:'Master',id:'MM_Unlit'}),scopeBefore=NativeHost.call({op:'snapshot'});
+  const finder=FinderPreview.createGPU(renderer3D,{kind:'material',material,shape:'sphere'});
+  if(!finder.native||!finder.draw(96,96,{camera:{yaw:.6,pitch:.35,distance:3.4}}))throw Error('Native Finder Preview unavailable');
+  const image=finder.poll();if(image.pixels.length!==96*96*4||!finder.view.nativePreviewBackend.includes('OpenGL'))throw Error('Native Finder Preview pixels missing');finder.dispose();
+  renderer3D.beginPreview();renderer3D.resize(128,128,1);try{if(!renderer3D.drawPreview({material,shape:'sphere',proof:true})||!renderer3D.nativePreviewBackend.includes('OpenGL'))throw Error('Native independent Preview unavailable');}finally{renderer3D.endPreview();}
+  const pbr=EditorMaterials.material(editorDB.snapshot,{kind:'Master',id:'MM_StandardPBR'});
+  if(NativePreview.request(pbr,{width:64,height:64,shape:'sphere'}).pixels.length!==16384)throw Error('Native PBR graph Preview failed');
+  let invalidGraph=false;try{NativeHost.call({op:'validate-material',masterId:'MM_Unlit',graph:{nodes:[],edges:[]}});}catch{invalidGraph=true;}
+  const scopeAfter=NativeHost.call({op:'snapshot'});if(!invalidGraph||scopeBefore.generation!==scopeAfter.generation||scopeBefore.units.length!==scopeAfter.units.length)throw Error('Preview failure changed game');
   if(__nativeErrors.length)throw Error(__nativeErrors.join(' | '));
   chrome.webview.postMessage({kind:'proof',ok:true});
 };
