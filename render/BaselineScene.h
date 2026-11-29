@@ -21,14 +21,15 @@ public:
     void setBindings(const Json& definition,std::shared_ptr<const EnvironmentData> environment={},bool visual=false);
     Json displayInfo()const;
     Json bindingInfo() const;
-    Json materialCall(const Json& request);
+    Json materialCall(const Json& request,std::span<std::uint8_t> output={});
     void resetPreview();
-    Json rigPreview(std::shared_ptr<const ModelAsset> model,const Json& request);
+    Json rigPreview(std::shared_ptr<const ModelAsset> model,const Json& request,std::span<std::uint8_t> output={});
     void render(std::span<const DisplayStone> stones,bool threeD,int width,int height,bool overlayOnly=false,const Json* state=nullptr,const Json& options=Json::object());
     BaselineCamera camera(bool threeD,int width,int height)const;
     std::optional<std::array<double,2>> logicalPoint(double x,double y,int width,int height)const;
     void present(int width,int height) const;
     std::vector<unsigned char> pixels() const;
+    void pixels(std::span<std::uint8_t> output)const;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

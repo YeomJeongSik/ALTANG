@@ -13,7 +13,7 @@ const NativeAssets={
       }catch(error){finish();fail(error);}};timer=setTimeout(poll,0);
     });handle={promise,cancel:()=>{if(done)return;try{NativeHost.call({op:'asset-cancel',id:job.id});}catch{}finally{finish();fail(Error('ASSET_IMPORT_CANCELLED'));}}};this.jobs.add(handle);return handle;
   },
-  pixels(frame){const binary=atob(frame.rgba),pixels=new Uint8ClampedArray(binary.length);for(let i=0;i<binary.length;i++)pixels[i]=binary.charCodeAt(i);return pixels;}
+  pixels(frame){return NativePixels.read(frame);}
 };
 const sourceNativeEnvironmentImport=EditorHDRI.importAsync;
 EditorHDRI.importAsync=async(bytes,name,check=()=>{})=>{

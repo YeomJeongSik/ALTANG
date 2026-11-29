@@ -166,9 +166,9 @@ globalThis.runNativeProof=async()=>{
   const rigBytes=assetBytes('rig-two-bone.fbx');
   const imported=await NativeAssets.start('model',rigBytes,'rig-two-bone.fbx').promise;
   if(!imported.model.rig||imported.model.rig.bones.length<2)throw Error('Native Rig import missing');
-  const rest=NativeHost.call({op:'rig-preview',id:imported.id,width:96,height:96,deltas:{}}),bone=imported.model.rig.bones.at(-1).id;
+  const rest=NativeAssets.pixels(NativeHost.call({op:'rig-preview',id:imported.id,width:96,height:96,deltas:{}})),bone=imported.model.rig.bones.at(-1).id;
   const posed=NativeHost.call({op:'rig-preview',id:imported.id,width:96,height:96,deltas:{[bone]:{translation:[0,0,0],rotation:[0,0,45],scale:[1,1,1]}}});
-  if(rest.rgba===posed.rgba||!posed.backend.includes('GPU Rig'))throw Error('Native Rig pose did not change pixels');
+  const posedPixels=NativeAssets.pixels(posed);if(rest.every((value,i)=>value===posedPixels[i])||!posed.backend.includes('GPU Rig'))throw Error('Native Rig pose did not change pixels');
   const exrBytes=assetBytes('environment-piz.exr');
   const environment=await EditorHDRI.importAsync(exrBytes,'environment-piz.exr');
   if(environment.kind!=='Environment'||environment.metadata.width!==64||environment.metadata.height!==32)throw Error('Native EXR import differs');
@@ -242,7 +242,7 @@ globalThis.runNativeProof=async()=>{
     const material=EditorMaterials.material(editorDB.snapshot,previewRef);
     const frame=NativePreview.request(material,{width:96,height:96,shape:'sphere',yaw:.6,elevation:.35,distance:3.4});
     if(!frame.backend.includes('OpenGL')||frame.pixels?.length!==96*96*4)throw Error('Saved material preview did not render');
-    return frame.rgba;
+    return EditorImages.base64(frame.pixels);
   };
   editPreviewColor([.18,.52,.31,1]);
   const beforePreview=savedMaterialPreview();

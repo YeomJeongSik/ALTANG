@@ -17,7 +17,10 @@ def build(source,output):
     engine=engine.replace('function canAim(){','function canAim(){if(game?.nativeBaseline&&!game.nativeConnected)return false;',1)
     engine=engine.replace('new Render3D.View(canvas3D,legacyResources())','new NativeBaselineView(canvas3D,legacyResources())')
     tick_start=engine.index('function tickAlkkagi(time,delta){');tick_end=engine.index('\n}',tick_start)+2
-    engine=engine[:tick_start]+"function tickAlkkagi(time,delta){if(game?.nativeBaseline&&activeTab===3&&!document.hidden&&!showSetup&&activeEditor==='none'&&!window.SceneWorkspace?.enabled&&game.pullNative()){boardDirty=true;updateSounds();renderGame();}NativeBattleAudio.sync(game);return false;}"+engine[tick_end:]
+    engine=engine[:tick_start]+"function tickAlkkagi(time,delta){if(game?.nativeBaseline&&activeTab===3&&!document.hidden&&!showSetup&&activeEditor==='none'&&!window.SceneWorkspace?.enabled&&game.pullNative()){boardDirty=true;updateSounds();NativeUI.refresh(game);}NativeBattleAudio.sync(game);return false;}"+engine[tick_end:]
+    speed='<div>속력<strong>'
+    if engine.count(speed)!=1:raise ValueError('ACTOR_SPEED_ANCHOR')
+    engine=engine.replace(speed,'<div>속력<strong id="native-actor-speed">',1)
     engine=engine.replace('gaugeValues(game.s.clock-game.s.gaugeStarted)','(game.nativeGauge||gaugeValues(game.s.clock-game.s.gaugeStarted))')
     resume="if(battleResume)return false;const reason=battleResumeReason();if(reason){renderNotice('재개 보류 · '+reason,true);return false;}"
     if engine.count(resume)!=1:raise ValueError('BATTLE_RESUME_ANCHOR')
@@ -49,16 +52,17 @@ class NativeBaselineView extends Render3D.View {
   gl.activeTexture(gl.TEXTURE0);const texture=gl.getParameter(gl.TEXTURE_BINDING_2D),pbo=gl.getParameter(gl.PIXEL_UNPACK_BUFFER_BINDING);
   const unpack=[gl.UNPACK_ALIGNMENT,gl.UNPACK_ROW_LENGTH,gl.UNPACK_SKIP_PIXELS,gl.UNPACK_SKIP_ROWS,gl.UNPACK_FLIP_Y_WEBGL,gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,gl.UNPACK_COLORSPACE_CONVERSION_WEBGL].map(key=>[key,gl.getParameter(key)]);
   try{
+   if(this.nativeContext!==this.contextGeneration){this.nativeTexture=this.nativeBuffer=null;this.nativeSize='';this.nativeUploadedFrame=null;this.nativeContext=this.contextGeneration;}
    this.nativeTexture??=gl.createTexture();this.nativeBuffer??=gl.createFramebuffer();
    gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER,null);gl.bindTexture(gl.TEXTURE_2D,this.nativeTexture);gl.pixelStorei(gl.UNPACK_ALIGNMENT,4);
    for(const key of [gl.UNPACK_ROW_LENGTH,gl.UNPACK_SKIP_PIXELS,gl.UNPACK_SKIP_ROWS,gl.UNPACK_FLIP_Y_WEBGL,gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL])gl.pixelStorei(key,0);gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL,gl.NONE);
    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
-   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,width,height,0,gl.RGBA,gl.UNSIGNED_BYTE,frame.pixels);
+   if(this.nativeUploadedFrame!==frame){const size=width+'x'+height;if(this.nativeSize===size)gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,frame.pixels);else gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,width,height,0,gl.RGBA,gl.UNSIGNED_BYTE,frame.pixels);}
    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,this.nativeBuffer);gl.framebufferTexture2D(gl.READ_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.nativeTexture,0);
    if(gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Native presentation target');
    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,null);gl.disable(gl.SCISSOR_TEST);
    gl.blitFramebuffer(0,height,width,0,0,0,this.canvas.width,this.canvas.height,gl.COLOR_BUFFER_BIT,gl.LINEAR);
-   if(gl.getError()!==gl.NO_ERROR)throw Error('Native presentation failed');
+   if(gl.getError()!==gl.NO_ERROR)throw Error('Native presentation failed');this.nativeSize=width+'x'+height;this.nativeUploadedFrame=frame;
    this.view=new Float32Array(frame.view);this.projection=new Float32Array(frame.projection);this.vp=new Float32Array(frame.vp);this.invVP=new Float32Array(frame.invVP);this.eye=frame.eye;this.right=frame.right;this.up=frame.up;this.frustum=this.clipPlanes();
    this.debugMode=visual?.debugMode||null;this.wireColor=[.9,.95,.9];
    if(!NativeBattleVisual.install(this,game,frame,data)){game.pullNative();renderGame();return false;}
@@ -70,7 +74,7 @@ class NativeBaselineView extends Render3D.View {
    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,read);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,draw);gl.bindTexture(gl.TEXTURE_2D,texture);gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER,pbo);for(const [key,value]of unpack)gl.pixelStorei(key,value);gl.activeTexture(active);if(scissor)gl.enable(gl.SCISSOR_TEST);
   }
  }
- dispose(){if(this.nativeTexture)this.gl.deleteTexture(this.nativeTexture);if(this.nativeBuffer)this.gl.deleteFramebuffer(this.nativeBuffer);this.nativeTexture=this.nativeBuffer=null;super.dispose();}
+ dispose(){if(this.nativeTexture)this.gl.deleteTexture(this.nativeTexture);if(this.nativeBuffer)this.gl.deleteFramebuffer(this.nativeBuffer);this.nativeTexture=this.nativeBuffer=this.nativeFrame=this.nativeUploadedFrame=null;this.nativeSize='';super.dispose();}
 }
 '''
     registration=engine.index("projectEngine.registerRuntime('alkkagi'")
@@ -82,7 +86,7 @@ class NativeBaselineView extends Render3D.View {
     if renderer.count(bounds)!=1:raise ValueError('BRIDGE_FIELD_BOUNDS_ANCHOR')
     renderer=renderer.replace(bounds,"const bounds=this.visualField.nativeLinked?[this.visualField.mainBounds]:['High','Medium','Low'].map(t=>this.sceneMaterials.visualPlan.meshes.get('field')[t].bounds)",1)
     text=text[:renderer_start]+renderer+text[renderer_end:]
-    text=text.replace(tag,'<script src="native-scene-game.js"></script><script src="native-scene-start.js"></script><script src="native-host.js"></script><script src="native-battle-visual.js"></script>\n'+tag,1)
+    text=text.replace(tag,'<script src="native-scene-game.js"></script><script src="native-scene-start.js"></script><script src="native-pixels.js"></script><script src="native-host.js"></script><script src="native-battle-visual.js"></script><script src="native-ui.js"></script>\n'+tag,1)
     from patch_scene_bindings import patch
     text=patch(text)
     text=text.replace('</head>','<script>document.documentElement.classList.add("native-starting");</script><link rel="stylesheet" href="native-play.css">\n</head>',1)

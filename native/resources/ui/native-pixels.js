@@ -1,0 +1,22 @@
+'use strict';
+const NativePixels={
+  id:0,buffer:null,
+  read(frame){
+    const bytes=frame.width*frame.height*4;if(!Number.isSafeInteger(frame.width)||!Number.isSafeInteger(frame.height)||frame.width<=0||frame.height<=0||bytes>33177600)throw Error('NATIVE_PIXEL_SIZE');
+    const shared=frame.pixelBuffer;
+    if(shared){
+      if(!this.buffer||shared.id!==this.id||shared.bytes!==bytes||this.buffer.byteLength<bytes)throw Error('NATIVE_PIXEL_BUFFER');
+      // Cached battle frames and pending Preview results must survive the next Native request.
+      return new Uint8ClampedArray(this.buffer,0,bytes).slice();
+    }
+    if(typeof frame.rgba!=='string')throw Error('NATIVE_PIXEL_MISSING');
+    const binary=atob(frame.rgba);if(binary.length!==bytes)throw Error('NATIVE_PIXEL_SIZE');
+    const pixels=new Uint8ClampedArray(bytes);for(let i=0;i<bytes;i++)pixels[i]=binary.charCodeAt(i);delete frame.rgba;return pixels;
+  }
+};
+chrome.webview.addEventListener('sharedbufferreceived',event=>{
+  const data=event.additionalData;if(data?.kind!=='altang-rgba-v1')return;
+  const buffer=event.getBuffer();
+  if(!Number.isSafeInteger(data.id)||data.id<1||buffer.byteLength!==data.bytes||data.bytes!==33177600){chrome.webview.releaseBuffer(buffer);return;}
+  if(NativePixels.buffer)chrome.webview.releaseBuffer(NativePixels.buffer);NativePixels.buffer=buffer;NativePixels.id=data.id;
+});

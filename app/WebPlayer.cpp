@@ -120,6 +120,8 @@ struct State:std::enable_shared_from_this<State> {
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> view;
     ComPtr<IDispatch> dispatch;
+    ComPtr<ICoreWebView2SharedBuffer> pixelBuffer;BYTE* pixelData{};
+    static constexpr std::size_t pixelCapacity=33177600;
     std::unique_ptr<Window> glWindow;
     std::unique_ptr<RenderDevice> device;
     std::unique_ptr<BaselineScene> scene;
@@ -138,6 +140,29 @@ struct State:std::enable_shared_from_this<State> {
     bool threeD{};unsigned initialCalls{},renderCalls{};
     const std::filesystem::path resources=runtimeResources();
     static constexpr const wchar_t* page=L"https://altang.local/native.html";
+    ~State(){if(pixelBuffer)pixelBuffer->Close();}
+    Json initPixels(){
+        if(pixelBuffer)return {{"ok",true},{"available",true}};
+        ComPtr<ICoreWebView2Environment12> sharedEnvironment;ComPtr<ICoreWebView2_17> sharedView;
+        if(FAILED(environment.As(&sharedEnvironment))||FAILED(view.As(&sharedView)))return {{"ok",true},{"available",false}};
+        ComPtr<ICoreWebView2SharedBuffer> candidate;BYTE* data{};
+        if(FAILED(sharedEnvironment->CreateSharedBuffer(pixelCapacity,&candidate)))return {{"ok",true},{"available",false}};
+        const auto metadata=wide(Json{{"kind","altang-rgba-v1"},{"id",1},{"bytes",pixelCapacity}}.dump());
+        if(FAILED(candidate->get_Buffer(&data))||FAILED(sharedView->PostSharedBufferToScript(candidate.Get(),COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY,metadata.c_str()))){candidate->Close();return {{"ok",true},{"available",false}};}
+        pixelBuffer=std::move(candidate);pixelData=data;return {{"ok",true},{"available",true}};
+    }
+    std::span<std::uint8_t> pixelDestination(const Json& request){
+        if(!request.contains("pixelBuffer"))return {};
+        if(!pixelBuffer||request.at("pixelBuffer")!=1)throw std::runtime_error("NATIVE_PIXEL_BUFFER");
+        const auto width=sceneInteger(request.at("width"),1,4096),height=sceneInteger(request.at("height"),1,4096);const auto bytes=std::size_t(width)*height*4;
+        if(bytes>pixelCapacity)throw std::runtime_error("NATIVE_PIXEL_SIZE");return {pixelData,bytes};
+    }
+    Json finishPixels(Json reply,std::span<std::uint8_t> output){
+        if(!output.empty()){
+            if(reply.at("pixelBytes")!=output.size())throw std::runtime_error("NATIVE_PIXEL_SIZE");
+            reply.erase("pixelBytes");reply["pixelBuffer"]={{"id",1},{"bytes",output.size()}};
+        }return reply;
+    }
 
     void fail(const std::exception& e){error=e.what();closing=true;}
     void resize(){if(controller){RECT bounds{};GetClientRect(window,&bounds);require(controller->put_Bounds(bounds),"WEB_BOUNDS");}}
@@ -264,12 +289,13 @@ struct State:std::enable_shared_from_this<State> {
         if(op=="asset-poll")return assets.poll(request);
         if(op=="asset-cancel"){assets.cancel(request.at("id").get<std::string>());return {{"ok",true}};}
         if(op=="asset-reset"){assets.reset();if(scene)scene->resetPreview();return {{"ok",true}};}
-        if(op=="rig-preview"){auto model=assets.model(request.at("id").get<std::string>());if(request.contains("sourceSHA256")&&request.at("sourceSHA256")!=model->sourceSHA256)throw std::runtime_error("RIG_SOURCE_MISMATCH");ensureScene();return scene->rigPreview(std::move(model),request);}
+        if(op=="pixel-init")return initPixels();
+        if(op=="rig-preview"){auto model=assets.model(request.at("id").get<std::string>());if(request.contains("sourceSHA256")&&request.at("sourceSHA256")!=model->sourceSHA256)throw std::runtime_error("RIG_SOURCE_MISMATCH");ensureScene();const auto output=pixelDestination(request);return finishPixels(scene->rigPreview(std::move(model),request,output),output);}
         if(op=="battle-visual"){
             if(request.at("generation")!=commands.generation()||!battleStarted)throw std::runtime_error("BATTLE_VISUAL_STALE");
             ensureScene();scene->setBindings(request.at("definition"),{},true);return {{"ok",true}};
         }
-        if(op=="validate-material"||op=="preview-material"||op=="preview-close"){ensureScene();return scene->materialCall(request);}
+        if(op=="validate-material"||op=="preview-material"||op=="preview-close"){ensureScene();const auto output=op=="preview-material"?pixelDestination(request):std::span<std::uint8_t>{};return finishPixels(scene->materialCall(request,output),output);}
         if(op=="input-focus"){input.focus(request.at("active").get<bool>());return {{"ok",true}};}
         if(op=="input-key"){
             static constexpr const char* keys[]={"Fire","Cancel","Pause","ToggleView","Left","Right","Save","SaveAs","Open","Undo","Redo","FocusRuntime"};
@@ -403,12 +429,14 @@ struct State:std::enable_shared_from_this<State> {
             const int width=request.at("width").get<int>(),height=request.at("height").get<int>();
             if(width<64||height<64||width>1920||height>1080)throw std::runtime_error("WEB_VIEW_SIZE");
             ensureScene();
-            const auto frame=snapshot();const bool next=mode=="3d";auto stones=displayStones(battle);for(std::size_t i=0;i<stones.size();++i){stones[i].number=frame.at("units")[i].at("number");stones[i].boss=battle.stones[i].boss;}scene->render(stones,next,width,height,request.value("overlayOnly",false),&frame,request);const auto rgba=scene->pixels();
+            const auto frame=snapshot();const bool next=mode=="3d";auto stones=displayStones(battle);for(std::size_t i=0;i<stones.size();++i){stones[i].number=frame.at("units")[i].at("number");stones[i].boss=battle.stones[i].boss;}scene->render(stones,next,width,height,request.value("overlayOnly",false),&frame,request);const auto output=pixelDestination(request);
             threeD=next;++renderCalls;
             const auto camera=scene->camera(next,width,height);const auto vp=camera.projection*camera.view,inverse=glm::inverse(vp);
             const auto matrix=[](const glm::mat4& m){return std::vector<float>(glm::value_ptr(m),glm::value_ptr(m)+16);};
             const auto vector=[](const glm::vec3& v){return std::array{v.x,v.y,v.z};};
-            Json result={{"ok",true},{"mode",mode},{"width",width},{"height",height},{"generation",frame["generation"]},{"revision",frame["revision"]},{"view",matrix(camera.view)},{"projection",matrix(camera.projection)},{"vp",matrix(vp)},{"invVP",matrix(inverse)},{"eye",vector(camera.eye)},{"right",vector(camera.right)},{"up",vector(camera.up)},{"rgba",base64(std::string_view(reinterpret_cast<const char*>(rgba.data()),rgba.size()))}};result.update(scene->displayInfo());return result;
+            Json result={{"ok",true},{"mode",mode},{"width",width},{"height",height},{"generation",frame["generation"]},{"revision",frame["revision"]},{"view",matrix(camera.view)},{"projection",matrix(camera.projection)},{"vp",matrix(vp)},{"invVP",matrix(inverse)},{"eye",vector(camera.eye)},{"right",vector(camera.right)},{"up",vector(camera.up)}};
+            if(output.empty()){const auto rgba=scene->pixels();result["rgba"]=base64(std::string_view(reinterpret_cast<const char*>(rgba.data()),rgba.size()));}
+            else{scene->pixels(output);result["pixelBytes"]=output.size();}result.update(scene->displayInfo());return finishPixels(std::move(result),output);
         }
         throw std::runtime_error("WEB_COMMAND_UNSUPPORTED");
     }

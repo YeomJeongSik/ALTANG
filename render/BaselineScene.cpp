@@ -14,6 +14,7 @@ struct BaselineScene::Impl {
     Renderer renderer;
     std::filesystem::path resources;
     std::unique_ptr<RenderTarget> preview;
+    Json previewImageRows=Json::array();std::map<std::string,std::shared_ptr<Texture>> previewImages;
     std::shared_ptr<Mesh> previewSphere,previewPlane,previewStone;
     std::shared_ptr<Program> validatedProgram;
     std::string validatedSignature,pbrSignature;
@@ -21,6 +22,22 @@ struct BaselineScene::Impl {
     std::shared_ptr<const ModelAsset> rigModel;
     std::shared_ptr<Mesh> rigMesh;
     std::string rigPoseKey;
+    std::optional<RigPose> rigPose;
+    std::map<std::string,std::shared_ptr<Texture>> preparePreviewImages(const Json& rows,std::size_t maximum){
+        require(rows.is_array()&&rows.size()<=maximum,"NATIVE_PREVIEW_IMAGES");
+        if(rows==previewImageRows)return previewImages;
+        std::map<std::string,std::shared_ptr<Texture>> images;
+        for(const auto& row:rows){const auto id=row.at("id").get<std::string>();require(!images.contains(id),"NATIVE_PREVIEW_IMAGE_DUPLICATE");
+            const auto old=std::find_if(previewImageRows.begin(),previewImageRows.end(),[&](const Json& value){return value.at("id")==id;});
+            if(old!=previewImageRows.end()&&*old==row)images.emplace(id,previewImages.at(id));
+            else images.emplace(id,std::make_shared<Texture>(row.at("view"),row.at("sampler"),unbase64(row.at("pixelsBase64").get_ref<const std::string&>())));
+        }return images;
+    }
+    void readPreview(const RenderTarget& framebuffer,Json& reply,std::span<std::uint8_t> output){
+        const auto bytes=std::size_t(framebuffer.width())*framebuffer.height()*4;
+        if(!output.empty()){require(output.size()>=bytes,"PREVIEW_OUTPUT_SIZE");framebuffer.pixels(output.first(bytes),true);reply["pixelBytes"]=bytes;}
+        else{std::string pixels(bytes,'\0');framebuffer.pixels(std::span(reinterpret_cast<std::uint8_t*>(pixels.data()),pixels.size()),true);reply["rgba"]=base64(pixels);}
+    }
     std::shared_ptr<EnvironmentTexture> environment;
     EnvironmentView environmentView;
     std::shared_ptr<Program> graphProgram(const Json& graph,const std::string& master){
@@ -186,6 +203,7 @@ void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int 
 }
 void BaselineScene::present(int width,int height)const{require(bool(impl_->target),"BASELINE_NOT_RENDERED");impl_->renderer.present(*impl_->target,width,height);}
 std::vector<unsigned char> BaselineScene::pixels()const{require(bool(impl_->target),"BASELINE_NOT_RENDERED");std::vector<unsigned char> pixels(std::size_t(impl_->target->width())*impl_->target->height()*4);impl_->target->pixels(pixels,true);return pixels;}
+void BaselineScene::pixels(std::span<std::uint8_t> output)const{require(bool(impl_->target),"BASELINE_NOT_RENDERED");impl_->target->pixels(output,true);}
 }
 
 namespace altang {
@@ -203,16 +221,15 @@ std::optional<std::array<double,2>> BaselineScene::logicalPoint(double x,double 
 }
 
 namespace altang {
-void BaselineScene::resetPreview(){impl_->preview.reset();impl_->rigMesh.reset();impl_->rigModel.reset();impl_->rigPoseKey.clear();impl_->previewOwner=0;}
-Json BaselineScene::materialCall(const Json& request){
+void BaselineScene::resetPreview(){impl_->preview.reset();impl_->previewImages.clear();impl_->previewImageRows=Json::array();impl_->rigMesh.reset();impl_->rigModel.reset();impl_->rigPose.reset();impl_->rigPoseKey.clear();impl_->previewOwner=0;}
+Json BaselineScene::materialCall(const Json& request,std::span<std::uint8_t> output){
     auto& p=*impl_;const auto op=request.at("op").get<std::string>();
     if(op=="preview-close"){if(request.value("owner",0ull)==p.previewOwner)resetPreview();return {{"ok",true}};}
     const auto master=request.at("masterId").get<std::string>();const auto program=p.graphProgram(request.at("graph"),master);
     if(op=="validate-material")return {{"ok",true},{"backend","OpenGL GLSL330"},{"programId",program?program->id():p.renderer.pbr().id()},{"reflection",program?program->reflection():p.renderer.pbr().reflection()}};
     require(op=="preview-material","NATIVE_PREVIEW_OPERATION");
     const int width=request.at("width").get<int>(),height=request.at("height").get<int>();require(width>0&&height>0&&width<=4096&&height<=4096&&std::uint64_t(width)*height<=8294400,"NATIVE_PREVIEW_SIZE");
-    std::map<std::string,std::shared_ptr<Texture>> images;const auto& rows=request.at("images");require(rows.is_array()&&rows.size()<=7,"NATIVE_PREVIEW_IMAGES");
-    for(const auto& row:rows){const auto id=row.at("id").get<std::string>();if(!images.contains(id))images.emplace(id,std::make_shared<Texture>(row.at("view"),row.at("sampler"),unbase64(row.at("pixelsBase64").get_ref<const std::string&>())));}
+    const auto& rows=request.at("images");const bool imagesReused=rows==p.previewImageRows;auto images=p.preparePreviewImages(rows,7);
     const auto surface=master=="MM_StandardPBR"?pbrSurface(request.at("values"),request.at("settings"),images):readSurface(request.at("values").at("MM_Unlit_color"));
     const auto shape=request.value("shape",std::string("sphere"));require(shape=="sphere"||shape=="plane"||shape=="stone"||shape=="field","NATIVE_PREVIEW_SHAPE");
     std::shared_ptr<Mesh>* mesh=shape=="sphere"?&p.previewSphere:shape=="stone"?&p.previewStone:&p.previewPlane;
@@ -220,19 +237,21 @@ Json BaselineScene::materialCall(const Json& request){
     const double yaw=request.value("yaw",.6),elevation=request.value("elevation",.35),distance=request.value("distance",3.4);require(std::isfinite(yaw)&&std::isfinite(elevation)&&std::isfinite(distance)&&distance>0,"NATIVE_PREVIEW_CAMERA");
     SceneView view;view.orthographic=false;view.shadow=false;view.eye={float(std::sin(yaw)*distance*std::cos(elevation)),float(std::sin(elevation)*distance),float(std::cos(yaw)*distance*std::cos(elevation))};view.background=linearColor(request.value("background",std::string("#26382c")));
     glm::mat4 model(1);if(request.contains("modelMatrix")&&!request.at("modelMatrix").is_null()){const auto& m=request.at("modelMatrix");require(m.is_array()&&m.size()==16,"NATIVE_PREVIEW_MATRIX");for(int i=0;i<16;i++)glm::value_ptr(model)[i]=m[i].get<float>();validatedNormalMatrix(model);}
-    auto target=p.renderer.prepareTarget(width,height,ResourceDomain::Editor);p.renderer.render(*target,{{mesh->get(),model,surface,program.get()}},view);
-    std::string pixels(std::size_t(width)*height*4,'\0');target->pixels(std::span(reinterpret_cast<std::uint8_t*>(pixels.data()),pixels.size()),true);
-    Json reply={{"ok",true},{"backend","Native OpenGL Graph Preview"},{"width",width},{"height",height},{"rgba",base64(pixels)},{"programId",program?program->id():p.renderer.pbr().id()},{"vertices",(*mesh)->triangles()*3},{"polygons",(*mesh)->triangles()},{"drawCalls",1}};
-    p.preview=std::move(target);p.previewOwner=request.value("owner",0ull);return reply;
+    const auto owner=request.value("owner",0ull);const bool reused=p.preview&&p.previewOwner==owner&&p.preview->width()==width&&p.preview->height()==height;
+    auto candidate=reused?nullptr:p.renderer.prepareTarget(width,height,ResourceDomain::Editor);auto* target=reused?p.preview.get():candidate.get();p.renderer.render(*target,{{mesh->get(),model,surface,program.get()}},view);
+    Json reply={{"ok",true},{"backend","Native OpenGL Graph Preview"},{"width",width},{"height",height},{"programId",program?program->id():p.renderer.pbr().id()},{"vertices",(*mesh)->triangles()*3},{"polygons",(*mesh)->triangles()},{"drawCalls",1},{"targetReused",reused},{"imagesReused",imagesReused}};
+    p.readPreview(*target,reply,output);if(candidate)p.preview=std::move(candidate);p.previewOwner=owner;
+    if(!imagesReused)p.previewImageRows=rows;p.previewImages=std::move(images);return reply;
 }
 }
 
 namespace altang {
-Json BaselineScene::rigPreview(std::shared_ptr<const ModelAsset> model,const Json& request){
+Json BaselineScene::rigPreview(std::shared_ptr<const ModelAsset> model,const Json& request,std::span<std::uint8_t> output){
     auto& p=*impl_;require(model&&model->rig.has_value(),"RIG_PREVIEW_REQUIRED");
-    const auto deltas=request.value("deltas",Json::object());const auto pose=evaluateRig(*model,deltas);const auto signature=sha256(canonical(deltas));
+    const auto deltas=request.value("deltas",Json::object());const auto signature=sha256(canonical(deltas));
+    const bool poseReused=p.rigModel==model&&p.rigPose&&signature==p.rigPoseKey;std::optional<RigPose> candidatePose;
+    if(!poseReused)candidatePose=evaluateRig(*model,deltas);const auto& pose=poseReused?*p.rigPose:*candidatePose;
     auto mesh=p.rigModel==model?p.rigMesh:std::make_shared<Mesh>(*model,ResourceDomain::Editor,&pose);
-    if(p.rigModel==model&&signature!=p.rigPoseKey)mesh->updatePose(pose);
     const int width=request.at("width").get<int>(),height=request.at("height").get<int>();require(width>0&&height>0&&width<=1024&&height<=1024,"RIG_PREVIEW_SIZE");
     glm::mat4 transform(1);if(request.contains("modelMatrix")){const auto& m=request.at("modelMatrix");require(m.is_array()&&m.size()==16,"RIG_PREVIEW_MATRIX");for(int i=0;i<16;i++)glm::value_ptr(transform)[i]=m[i].get<float>();validatedNormalMatrix(transform);}
     require(transform[0][3]==0&&transform[1][3]==0&&transform[2][3]==0&&transform[3][3]==1,"RIG_PREVIEW_MATRIX");
@@ -243,20 +262,21 @@ Json BaselineScene::rigPreview(std::shared_ptr<const ModelAsset> model,const Jso
     SceneView view;view.orthographic=false;view.shadow=false;view.target=center;view.eye=center+glm::vec3(std::sin(yaw)*std::cos(pitch),std::sin(pitch),std::cos(yaw)*std::cos(pitch))*distance;
     view.nearPlane=request.value("near",.00001f);view.farPlane=request.value("far",std::max(100.f,distance*10));view.fov=request.value("fov",45.f);view.background=linearColor(request.value("background",std::string("#c8c8c8")));
     require(std::isfinite(view.nearPlane)&&std::isfinite(view.farPlane)&&view.nearPlane>0&&view.farPlane>view.nearPlane&&std::isfinite(view.fov)&&view.fov>0&&view.fov<179,"RIG_PREVIEW_CAMERA");
-    std::vector<RenderItem> items;std::vector<std::shared_ptr<Program>> programs;std::map<std::string,std::shared_ptr<Texture>> images;
+    std::vector<RenderItem> items;std::vector<std::shared_ptr<Program>> programs;std::map<std::string,std::shared_ptr<Texture>> images;Json textures=Json::array();
     if(request.contains("materials")){
         const auto& rows=request.at("materials");require(rows.is_array()&&rows.size()==model->materials.size()&&rows.size()<=64,"RIG_PREVIEW_MATERIALS");
-        const auto& textures=request.at("images");require(textures.is_array()&&textures.size()<=rows.size()*7,"RIG_PREVIEW_IMAGES");
-        for(const auto& row:textures){const auto id=row.at("id").get<std::string>();require(!images.contains(id),"RIG_PREVIEW_IMAGE_DUPLICATE");images.emplace(id,std::make_shared<Texture>(row.at("view"),row.at("sampler"),unbase64(row.at("pixelsBase64").get_ref<const std::string&>())));}
+        textures=request.at("images");images=p.preparePreviewImages(textures,rows.size()*7);
         for(std::size_t i=0;i<rows.size();++i){const auto& row=rows[i];const auto master=row.at("masterId").get<std::string>();auto program=p.graphProgram(row.at("graph"),master);
             auto surface=master=="MM_StandardPBR"?pbrSurface(row.at("values"),row.at("settings"),images):readSurface(row.at("values").at("MM_Unlit_color"));
             if(master=="MM_Unlit"){require(row.at("settings").at("mode")=="Opaque","RIG_PREVIEW_UNLIT_MODE");surface.doubleSided=row.at("settings").at("doubleSided").get<bool>();}
             programs.push_back(program);items.push_back({mesh.get(),transform,std::move(surface),program.get(),static_cast<std::uint32_t>(i)});
         }
     }else{Surface surface;surface.color={.55,.72,.68,1};items.push_back({mesh.get(),transform,surface});}
-    auto target=p.renderer.prepareTarget(width,height,ResourceDomain::Editor);p.renderer.render(*target,items,view);
-    std::string pixels(std::size_t(width)*height*4,'\0');target->pixels(std::span(reinterpret_cast<std::uint8_t*>(pixels.data()),pixels.size()),true);
-    Json result={{"ok",true},{"backend","Native OpenGL GPU Rig"},{"width",width},{"height",height},{"rgba",base64(pixels)},{"bones",model->rig->bones.size()},{"poseSHA256",signature}};
-    p.rigModel=std::move(model);p.rigMesh=std::move(mesh);p.rigPoseKey=signature;p.preview=std::move(target);p.previewOwner=request.value("owner",0ull);return result;
+    if(p.rigModel==model&&!poseReused){mesh->updatePose(pose);p.rigPoseKey=signature;p.rigPose=pose;}
+    const auto owner=request.value("owner",0ull);const bool reused=p.preview&&p.previewOwner==owner&&p.preview->width()==width&&p.preview->height()==height;
+    auto candidate=reused?nullptr:p.renderer.prepareTarget(width,height,ResourceDomain::Editor);auto* target=reused?p.preview.get():candidate.get();p.renderer.render(*target,items,view);
+    const bool imagesReused=textures==p.previewImageRows;Json result={{"ok",true},{"backend","Native OpenGL GPU Rig"},{"width",width},{"height",height},{"bones",model->rig->bones.size()},{"poseSHA256",signature},{"poseReused",poseReused},{"targetReused",reused},{"imagesReused",imagesReused}};
+    p.readPreview(*target,result,output);p.rigModel=std::move(model);p.rigMesh=std::move(mesh);p.rigPoseKey=signature;if(candidatePose)p.rigPose=std::move(candidatePose);if(candidate)p.preview=std::move(candidate);p.previewOwner=owner;
+    if(!imagesReused)p.previewImageRows=std::move(textures);p.previewImages=std::move(images);return result;
 }
 }

@@ -2,7 +2,8 @@
 globalThis.__nativeErrors=[];
 addEventListener('error',e=>__nativeErrors.push(String(e.message)));
 addEventListener('unhandledrejection',e=>__nativeErrors.push(String(e.reason?.message||e.reason)));
-const NativeHost={call(request){const reply=JSON.parse(chrome.webview.hostObjects.sync.altang.request(JSON.stringify(request)));if(!reply.ok)throw Error(reply.error||'Native request failed');return reply;}};
+const NativeHost={call(request){if(['view','preview-material','rig-preview'].includes(request.op)&&NativePixels.buffer)request={...request,pixelBuffer:NativePixels.id};const reply=JSON.parse(chrome.webview.hostObjects.sync.altang.request(JSON.stringify(request)));if(!reply.ok)throw Error(reply.error||'Native request failed');return reply;}};
+NativeHost.call({op:'pixel-init'});
 // Presentation fields follow Project-ALTANG's NativeGame reward snapshot.
 function nativeRewardState(frame){
   const p=frame.progression;
@@ -116,7 +117,5 @@ function nativeBaselineGame(input={}){
   view.applyNativeFrame(initial);return view;
 }
 function nativeFrame(width,height,mode,overlayOnly=false,visual={}){
-  const frame=NativeHost.call({op:'view',mode,width,height,overlayOnly,graphics:appliedGraphics,background:visual.background||editorDB.initialSettings.presentation.background,reduced:!!visual.reduced,snap:!!visual.snap}),binary=atob(frame.rgba),pixels=new Uint8Array(binary.length);
-  for(let i=0;i<binary.length;i++)pixels[i]=binary.charCodeAt(i);
-  if(pixels.length!==width*height*4)throw Error('Native frame size differs');return {...frame,pixels};
+  const frame=NativeHost.call({op:'view',mode,width,height,overlayOnly,graphics:appliedGraphics,background:visual.background||editorDB.initialSettings.presentation.background,reduced:!!visual.reduced,snap:!!visual.snap});frame.pixels=NativePixels.read(frame);return frame;
 }
