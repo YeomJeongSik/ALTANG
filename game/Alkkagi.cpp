@@ -13,11 +13,8 @@ namespace altang {
 namespace {
 
 constexpr std::size_t startingPlayerStones = 3;
-constexpr double maxLaunchSpeed = 720.0;
-constexpr double damping = 1.4;
 constexpr double stopSpeed = 6.0;
 constexpr double stopDelaySeconds = 0.2;
-constexpr double restitution = 0.85;
 constexpr double maxCollisionSpeed = 1000.0;
 constexpr int separationPasses = 4;
 constexpr double overlapTolerance = 0.001;
@@ -174,8 +171,8 @@ void planEnemyShot(BattleState& battle, const StoneState& attacker) {
     battle.enemyTargetId = target->id;
     battle.aimAngleDegrees = std::fmod(std::atan2(offset.y, offset.x) * 180.0 / std::numbers::pi + 360.0, 360.0);
     const double distance = std::max(0.0, std::hypot(offset.x, offset.y) - attacker.radius - target->radius);
-    const double speed = maxLaunchSpeed * (attacker.boss ? 0.7 : 1.0);
-    battle.enemyPower = std::clamp(damping * (distance + 70.0) / speed, 0.25, 1.0);
+    const double speed = battle.settings.maxSpeed * (attacker.boss ? 0.7 : 1.0);
+    battle.enemyPower = std::clamp(battle.settings.damping * (distance + 70.0) / speed, 0.25, 1.0);
 }
 
 void beginAction(BattleState& battle) {
@@ -348,14 +345,15 @@ void resolveCollisions(BattleState& battle) {
                     if (source.material == StoneMaterial::Water && materials::level(battle, source) >= 1) {
                         impulseFactor *= 1.25;
                     }
-                    if (a.team != b.team) {
+                    if (a.team != b.team ||
+                        (source.team == Team::Player && battle.settings.difficulty == Difficulty::Hard)) {
                         damage.push_back({sourceIndex, targetIndex,
                             std::min(8.0 + closingSpeed * 0.08 + push * 0.5, 80.0), materials::DamageKind::Basic});
                     }
                 }
             }
 
-            const double impulse = (1.0 + restitution) * closingSpeed / inverseSum * impulseFactor;
+            const double impulse = (1.0 + battle.settings.restitution) * closingSpeed / inverseSum * impulseFactor;
             changes[i].velocity.x -= impulse * normal.x * inverseA;
             changes[i].velocity.y -= impulse * normal.y * inverseA;
             changes[j].velocity.x += impulse * normal.x * inverseB;
@@ -388,12 +386,16 @@ bool isOutsideBattlefield(Position center) {
         center.y < board::top || center.y > board::bottom;
 }
 
-bool startFirstBattle(Team firstTeam, const std::vector<StoneSetup>& placement, BattleState& result, std::uint32_t seed) {
+namespace {
+
+bool startBattle(Team firstTeam, const std::vector<StoneSetup>& placement, BattleState& result,
+                 const BattleSettings& settings, std::size_t expectedPlayers) {
     if (!isTeam(firstTeam)) {
         return false;
     }
 
-    BattleState battle{firstTeam, BattlePhase::AwaitingAction, {}, seed == 0 ? defaultBattleSeed : seed};
+    BattleState battle{firstTeam, BattlePhase::AwaitingAction, {}, settings.seed};
+    battle.settings = settings;
     battle.stones.reserve(placement.size());
     std::size_t playerCount = 0;
     std::size_t enemyCount = 0;
@@ -425,17 +427,82 @@ bool startFirstBattle(Team firstTeam, const std::vector<StoneSetup>& placement, 
             battle.stones.size() + 1, stone.team, center, stone.hp, radius
         });
         placed.priority = 11 - static_cast<int>(stone.team == Team::Player ? playerCount : enemyCount);
+        placed.baseResistance = settings.resistance;
+        placed.basePush = settings.push;
+        if (stone.team == Team::Player && (playerCount == 1 ||
+            (settings.material == StoneMaterial::Electric && settings.materialLevel >= 2))) {
+            placed.material = settings.material;
+        }
     }
 
-    if (playerCount != startingPlayerStones || enemyCount == 0) {
+    if (playerCount != expectedPlayers || enemyCount == 0) {
         return false;
     }
 
     battle.firstTeam = firstTeam;
+    battle.playerGrowth.materialLevels[static_cast<std::size_t>(settings.material)] = settings.materialLevel;
     battle.nextStoneId = battle.stones.size() + 1;
     beginRound(battle);
     result = std::move(battle);
     return true;
+}
+
+bool validEditedSettings(const BattleSettings& settings) {
+    const auto inRange = [](double value, double low, double high) {
+        return std::isfinite(value) && value >= low && value <= high;
+    };
+    return settings.seed != 0 &&
+        (settings.difficulty == Difficulty::Easy || settings.difficulty == Difficulty::Medium ||
+         settings.difficulty == Difficulty::Hard) &&
+        inRange(settings.playerCount, 1, 10) && inRange(settings.enemyCount, 1, 10) &&
+        inRange(settings.hp, 1.0, 1000.0) && inRange(settings.resistance, 0.0, 100.0) &&
+        inRange(settings.push, 0.0, 40.0) && inRange(settings.maxSpeed, 100.0, 900.0) &&
+        inRange(settings.damping, 0.5, 3.0) && inRange(settings.restitution, 0.0, 1.0) &&
+        inRange(static_cast<int>(settings.material), 0, static_cast<int>(StoneMaterial::Electric)) &&
+        inRange(settings.materialLevel, 0, 3);
+}
+
+}
+
+bool startFirstBattle(Team firstTeam, const std::vector<StoneSetup>& placement, BattleState& result, std::uint32_t seed) {
+    BattleSettings settings;
+    settings.seed = seed == 0 ? defaultBattleSeed : seed;
+    return startBattle(firstTeam, placement, result, settings, startingPlayerStones);
+}
+
+bool startEditedBattle(Team firstTeam, const BattleSettings& settings,
+                       const std::vector<PlacementEdit>& edits, BattleState& result) {
+    if (!validEditedSettings(settings) ||
+        edits.size() > static_cast<std::size_t>(settings.playerCount + settings.enemyCount)) {
+        return false;
+    }
+
+    std::vector<StoneSetup> placement;
+    for (const auto team : {Team::Player, Team::Enemy}) {
+        const int count = team == Team::Player ? settings.playerCount : settings.enemyCount;
+        for (int i = 0; i < count; ++i) {
+            const int row = i / 5;
+            const int rowSize = std::min(5, count - row * 5);
+            const double x = 480.0 + (i % 5 - (rowSize - 1) / 2.0) * 120.0;
+            const double y = team == Team::Player ? 440.0 - row * 55.0 : 160.0 + row * 55.0;
+            placement.push_back({team, {x, y}, settings.hp});
+        }
+    }
+
+    std::array<bool, 20> edited{};
+    for (const auto& edit : edits) {
+        const int count = edit.team == Team::Player ? settings.playerCount : settings.enemyCount;
+        if (!isTeam(edit.team) || edit.number < 1 || edit.number > count) {
+            return false;
+        }
+        const int index = (edit.team == Team::Player ? 0 : settings.playerCount) + edit.number - 1;
+        if (edited[index]) {
+            return false;
+        }
+        edited[index] = true;
+        placement[index].position = edit.center;
+    }
+    return startBattle(firstTeam, placement, result, settings, static_cast<std::size_t>(settings.playerCount));
 }
 
 bool launchStone(BattleState& battle, std::size_t stoneId, double angleDegrees, double power, bool perfect) {
@@ -454,15 +521,20 @@ bool launchStone(BattleState& battle, std::size_t stoneId, double angleDegrees, 
         return false;
     }
 
-    // The reference battle uses the standard player and medium enemy aim errors.
-    const double angleError = stone->team == Team::Player ? battle.playerGrowth.angleError : 7.0;
-    const double powerError = stone->team == Team::Player ? battle.playerGrowth.powerError : 0.10;
+    constexpr std::array enemyAngle{12.0, 7.0, 3.0};
+    constexpr std::array enemyPower{0.15, 0.10, 0.05};
+    const auto difficulty = static_cast<std::size_t>(battle.settings.difficulty);
+    const bool player = stone->team == Team::Player;
+    const double angleError = !battle.settings.noise ? 0.0 :
+        (player ? battle.playerGrowth.angleError : enemyAngle[difficulty]);
+    const double powerError = !battle.settings.noise ? 0.0 :
+        (player ? battle.playerGrowth.powerError : enemyPower[difficulty]);
     const double angleOffset = (progression::nextRandom(battle.rngState) * 2.0 - 1.0) * angleError;
     const double powerOffset = (progression::nextRandom(battle.rngState) * 2.0 - 1.0) * powerError;
     const double angle = std::fmod(angleDegrees + angleOffset + 360.0, 360.0);
     const double radians = angle * std::numbers::pi / 180.0;
     const double finalPower = perfect ? 1.0 : std::clamp(power + powerOffset, 0.0, 1.0);
-    const double speed = maxLaunchSpeed * finalPower * (stone->boss ? 0.7 : 1.0);
+    const double speed = battle.settings.maxSpeed * finalPower * (stone->boss ? 0.7 : 1.0);
 
     battle.attackerBeforeLaunch = *stone;
     battle.materialLevelsBeforeLaunch = battle.playerGrowth.materialLevels;
@@ -493,7 +565,7 @@ void stepBattleMotion(BattleState& battle) {
     resolveCollisions(battle);
     resolveFieldOuts(battle.stones);
 
-    const double dampingFactor = std::exp(-damping * motionStepSeconds);
+    const double dampingFactor = std::exp(-battle.settings.damping * motionStepSeconds);
     bool anyMoving = false;
     for (auto& stone : battle.stones) {
         stone.velocity.x *= dampingFactor;

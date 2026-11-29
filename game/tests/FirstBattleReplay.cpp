@@ -271,6 +271,93 @@ bool checkFieldOutRemoval(const std::vector<altang::StoneSetup>& placement) {
     return true;
 }
 
+bool checkEditedBattle() {
+    using namespace altang;
+    BattleSettings settings;
+    settings.seed = 123456789;
+    settings.difficulty = Difficulty::Hard;
+    settings.playerCount = 2;
+    settings.enemyCount = 1;
+    settings.hp = 175;
+    settings.resistance = 20;
+    settings.push = 12;
+    settings.maxSpeed = 800;
+    settings.damping = 2;
+    settings.restitution = 0.6;
+    settings.noise = false;
+    settings.material = StoneMaterial::Electric;
+    settings.materialLevel = 2;
+
+    const std::vector<PlacementEdit> edits{{Team::Player, 1, {68, 440}}, {Team::Player, 2, {108, 440}}};
+    BattleState battle{};
+    if (!startEditedBattle(Team::Player, settings, edits, battle) || battle.stones.size() != 3 ||
+        battle.stones[0].hp != 175 || battle.stones[1].material != StoneMaterial::Electric ||
+        battle.stones[2].position.x != 480 || battle.stones[2].position.y != 160 ||
+        battle.stones[2].baseResistance != 20 || battle.stones[2].basePush != 12 ||
+        battle.playerGrowth.materialLevels[static_cast<std::size_t>(StoneMaterial::Electric)] != 2 ||
+        !launchStone(battle, 1, 270, 0.5, true)) {
+        return false;
+    }
+    stepBattleMotion(battle);
+    const auto state = battle.stones.front();
+    const auto rng = battle.rngState;
+    if (!closeEnough(state.position.y, 440.0 - 800 * motionStepSeconds) ||
+        !closeEnough(state.velocity.y, -800 * std::exp(-2 * motionStepSeconds))) {
+        return false;
+    }
+
+    const auto invalidKeptBattle = [&] {
+        return battle.phase == BattlePhase::Moving && battle.stones.size() == 3 && battle.rngState == rng &&
+            battle.stones[0].position.y == state.position.y && battle.stones[0].velocity.y == state.velocity.y &&
+            battle.stones[0].hp == state.hp && battle.settings.maxSpeed == 800;
+    };
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    for (const auto& bad : std::vector<std::vector<PlacementEdit>>{
+             {{Team::Player, 1, {67, 440}}},
+             {{Team::Player, 1, {nan, 440}}},
+             {{Team::Player, 3, {240, 440}}},
+             {{static_cast<Team>(4), 1, {240, 440}}},
+             {{Team::Player, 1, {68, 440}}, {Team::Player, 1, {108, 440}}},
+             {{Team::Player, 1, {480, 160}}},
+             {{Team::Player, 1, {501, 440}}}}) {
+        if (startEditedBattle(Team::Player, settings, bad, battle) || !invalidKeptBattle()) {
+            return false;
+        }
+    }
+
+    auto invalid = settings;
+    invalid.damping = nan;
+    if (startEditedBattle(Team::Player, invalid, edits, battle) || !invalidKeptBattle()) {
+        return false;
+    }
+    invalid = settings;
+    invalid.enemyCount = 11;
+    if (startEditedBattle(Team::Player, invalid, edits, battle) || !invalidKeptBattle()) {
+        return false;
+    }
+    invalid = settings;
+    invalid.seed = 0;
+    if (startEditedBattle(Team::Player, invalid, edits, battle) || !invalidKeptBattle()) {
+        return false;
+    }
+
+    if (!restartBattleRound(battle) || battle.rngState != settings.seed ||
+        battle.stones.front().position.y != 440 || battle.stones.front().position.x != 68 ||
+        battle.settings.restitution != 0.6 || !launchStone(battle, 1, 270, 0.5, true)) {
+        return false;
+    }
+    stepBattleMotion(battle);
+    if (battle.stones.front().position.y != state.position.y || battle.rngState != rng) {
+        return false;
+    }
+
+    settings.playerCount = 10;
+    settings.enemyCount = 10;
+    return startEditedBattle(Team::Enemy, settings, {}, battle) &&
+        battle.stones.size() == 20 && battle.actionQueue.front().stoneId == 11 &&
+        battle.currentTurn == Team::Enemy;
+}
+
 }
 
 int main() {
@@ -336,6 +423,11 @@ int main() {
             std::cerr << "A stone center past a boundary must be classified as out.\n";
             return 1;
         }
+    }
+
+    if (!checkEditedBattle()) {
+        std::cerr << "Edited starting placement, settings validation, or restart differs.\n";
+        return 1;
     }
 
     if (!checkMotionReplay(placement) || !checkLaunchVariants(placement) ||

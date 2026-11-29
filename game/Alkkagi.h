@@ -21,6 +21,7 @@ inline constexpr double normalStoneRadius = 20.0;
 }
 
 enum class Team { Player, Enemy };
+enum class Difficulty { Easy, Medium, Hard };
 enum class BattlePhase { AwaitingAction, Moving, MotionSettled, Won, Lost };
 enum class BattleCommand { Aim, Fire, CancelAim, Pause, Resume };
 enum class StoneMaterial { None, Fire, Water, Glass, Rock, Ice, Electric };
@@ -59,6 +60,28 @@ inline constexpr double motionStepSeconds = 1.0 / 120.0;
 struct Position {
     double x;
     double y;
+};
+
+struct BattleSettings {
+    std::uint32_t seed = defaultBattleSeed;
+    Difficulty difficulty = Difficulty::Medium;
+    int playerCount = 3;
+    int enemyCount = 3;
+    double hp = 100.0;
+    double resistance = 0.0;
+    double push = 0.0;
+    double maxSpeed = 720.0;
+    double damping = 1.4;
+    double restitution = 0.85;
+    bool noise = true;
+    StoneMaterial material = StoneMaterial::None;
+    int materialLevel = 0;
+};
+
+struct PlacementEdit {
+    Team team;
+    int number;
+    Position center;
 };
 
 struct StoneSetup {
@@ -155,11 +178,14 @@ struct BattleState {
     MaterialBattleState roundStartMaterialBattle{};
     std::vector<std::array<std::size_t, 3>> materialContacts{};
     bool endAbilityApplied = false;
+    BattleSettings settings{};
 };
 
 bool isOutsideBattlefield(Position center);
 
 bool startFirstBattle(Team firstTeam, const std::vector<StoneSetup>& placement, BattleState& result, std::uint32_t seed = defaultBattleSeed);
+bool startEditedBattle(Team firstTeam, const BattleSettings& settings,
+                       const std::vector<PlacementEdit>& edits, BattleState& result);
 bool launchStone(BattleState& battle, std::size_t stoneId, double angleDegrees, double power, bool perfect = false);
 void stepBattleMotion(BattleState& battle);
 bool finishBattleAction(BattleState& battle);
