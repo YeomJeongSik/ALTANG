@@ -17,6 +17,11 @@ struct BaselineScene::Impl {
     std::shared_ptr<Program> validatedProgram;
     std::string validatedSignature,pbrSignature;
     std::uint64_t previewOwner{};
+    std::shared_ptr<const ModelAsset> rigModel;
+    std::shared_ptr<Mesh> rigMesh;
+    std::string rigPoseKey;
+    std::shared_ptr<EnvironmentTexture> environment;
+    EnvironmentView environmentView;
     std::shared_ptr<Program> graphProgram(const Json& graph,const std::string& master){
         auto clean=graph;clean.erase("layout");const auto signature=sha256(canonical(clean));
         if(master=="MM_StandardPBR"){
@@ -67,7 +72,7 @@ std::optional<std::array<double,2>> baselineLogicalPoint(double x,double y,int w
 
 BaselineScene::BaselineScene(const std::filesystem::path& resources):impl_(std::make_unique<Impl>(resources)){}
 BaselineScene::~BaselineScene()=default;
-void BaselineScene::setBindings(const Json& definition){
+void BaselineScene::setBindings(const Json& definition,std::shared_ptr<const EnvironmentData> decoded){
     require(definition.is_object()&&definition.at("meshes").is_array()&&definition.at("meshes").size()<=21&&definition.at("stones").is_array()&&definition.at("stones").size()<=20,"SCENE_BINDINGS");
     std::map<std::string,std::shared_ptr<Mesh>> meshes;
     for(const auto& asset:definition.at("meshes")){
@@ -108,8 +113,14 @@ void BaselineScene::setBindings(const Json& definition){
         lighting.ambient=vector(l.at("ambient"));lighting.direction=vector(l.at("direction"));require(glm::length(lighting.direction)>1e-6,"SCENE_LIGHT_DIRECTION");lighting.directionColor=vector(l.at("directionColor"));
         const auto& points=l.at("points");require(points.is_array()&&points.size()<=4,"SCENE_LIGHT_COUNT");for(std::size_t i=0;i<points.size();++i){lighting.pointPosition[i]=vector(points[i].at("position"));lighting.pointColor[i]=vector(points[i].at("color"));lighting.pointRange[i]=points[i].at("range").get<float>();require(std::isfinite(lighting.pointRange[i])&&lighting.pointRange[i]>0,"SCENE_LIGHT_RANGE");}
     }
-    Json info={{"field",bool(field)},{"roles",roles},{"meshes",meshes.size()},{"images",images.size()},{"backend","OpenGL PBR"},{"digest",sha256(canonical(definition))}};
-    impl_->boundField.swap(field);impl_->boundStones.swap(stones);impl_->bindings.swap(info);impl_->lighting=lighting;
+    std::shared_ptr<EnvironmentTexture> environment;EnvironmentView environmentView;
+    if(definition.contains("environment")&&!definition.at("environment").is_null()){
+        const auto& row=definition.at("environment");if(!decoded)decoded=std::make_shared<EnvironmentData>(environmentFromAsset(row.at("asset")));
+        environment=std::make_shared<EnvironmentTexture>(*decoded);environmentView={environment.get(),row.value("rotation",0.f),row.value("exposure",0.f)};
+        require(std::isfinite(environmentView.rotation)&&std::abs(environmentView.rotation)<=360000&&std::isfinite(environmentView.exposure)&&std::abs(environmentView.exposure)<=16,"ENVIRONMENT_DISPLAY_RANGE");
+    }
+    Json info={{"environment",bool(environment)},{"field",bool(field)},{"roles",roles},{"meshes",meshes.size()},{"images",images.size()},{"backend","OpenGL PBR"},{"digest",sha256(canonical(definition))}};
+    impl_->boundField.swap(field);impl_->boundStones.swap(stones);impl_->bindings.swap(info);impl_->lighting=lighting;impl_->environment.swap(environment);impl_->environmentView=environmentView;
 }
 Json BaselineScene::bindingInfo()const{return impl_->bindings;}
 void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int width,int height,bool overlayOnly,const Json* state){
@@ -143,7 +154,7 @@ void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int 
         static const auto falling=stoneMesh(true);geometry=buildEffects(visual,samples,view,width,height,falling,p.lods,state->at("presentation").value("active",false));
         batches={{geometry.ground,false,false,true,true},{geometry.particles,false,false,true},{geometry.additive,false,true,true},{geometry.outside,false,false,false},{geometry.outsideAdditive,false,true,false}};
     }
-    p.renderer.render(*p.target,items,view,batches);
+    p.renderer.render(*p.target,items,view,batches,false,threeD&&p.environment?&p.environmentView:nullptr);
 }
 void BaselineScene::present(int width,int height)const{require(bool(impl_->target),"BASELINE_NOT_RENDERED");impl_->renderer.present(*impl_->target,width,height);}
 std::vector<unsigned char> BaselineScene::pixels()const{require(bool(impl_->target),"BASELINE_NOT_RENDERED");std::vector<unsigned char> pixels(std::size_t(impl_->target->width())*impl_->target->height()*4);impl_->target->pixels(pixels,true);return pixels;}
@@ -184,5 +195,21 @@ Json BaselineScene::materialCall(const Json& request){
     std::string pixels(std::size_t(width)*height*4,'\0');target->pixels(std::span(reinterpret_cast<std::uint8_t*>(pixels.data()),pixels.size()),true);
     Json reply={{"ok",true},{"backend","Native OpenGL Graph Preview"},{"width",width},{"height",height},{"rgba",base64(pixels)},{"programId",program?program->id():p.renderer.pbr().id()},{"vertices",(*mesh)->triangles()*3},{"polygons",(*mesh)->triangles()},{"drawCalls",1}};
     p.preview=std::move(target);p.previewOwner=request.value("owner",0ull);return reply;
+}
+}
+
+namespace altang {
+Json BaselineScene::rigPreview(std::shared_ptr<const ModelAsset> model,const Json& request){
+    auto& p=*impl_;require(model&&model->rig.has_value(),"RIG_PREVIEW_REQUIRED");
+    const auto deltas=request.value("deltas",Json::object());const auto pose=evaluateRig(*model,deltas);const auto signature=sha256(canonical(deltas));
+    auto mesh=p.rigModel==model?p.rigMesh:std::make_shared<Mesh>(*model,ResourceDomain::Editor,&pose);
+    if(p.rigModel==model&&signature!=p.rigPoseKey)mesh->updatePose(pose);
+    const int width=request.at("width").get<int>(),height=request.at("height").get<int>();require(width>0&&height>0&&width<=1024&&height<=1024,"RIG_PREVIEW_SIZE");
+    const auto center=(pose.bounds[0]+pose.bounds[1])*.5f;const float radius=std::max(.05f,glm::length(pose.bounds[1]-pose.bounds[0])*.5f),yaw=request.value("yaw",.65f),pitch=request.value("pitch",.35f),distance=request.value("distance",radius*3.2f);
+    require(std::isfinite(yaw)&&std::isfinite(pitch)&&std::isfinite(distance)&&distance>0,"RIG_PREVIEW_CAMERA");SceneView view;view.orthographic=false;view.shadow=false;view.target=center;view.eye=center+glm::vec3(std::sin(yaw)*std::cos(pitch),std::sin(pitch),std::cos(yaw)*std::cos(pitch))*distance;view.farPlane=std::max(100.f,distance*10);
+    Surface surface;surface.color={.55,.72,.68,1};auto target=p.renderer.prepareTarget(width,height,ResourceDomain::Editor);p.renderer.render(*target,{{mesh.get(),glm::mat4(1),surface}},view);
+    std::string pixels(std::size_t(width)*height*4,'\0');target->pixels(std::span(reinterpret_cast<std::uint8_t*>(pixels.data()),pixels.size()),true);
+    Json result={{"ok",true},{"backend","Native OpenGL GPU Rig"},{"width",width},{"height",height},{"rgba",base64(pixels)},{"bones",model->rig->bones.size()},{"poseSHA256",signature}};
+    p.rigModel=std::move(model);p.rigMesh=std::move(mesh);p.rigPoseKey=signature;p.preview=std::move(target);return result;
 }
 }

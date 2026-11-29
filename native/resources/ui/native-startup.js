@@ -161,6 +161,24 @@ globalThis.runNativeProof=async()=>{
   if(NativePreview.request(pbr,{width:64,height:64,shape:'sphere'}).pixels.length!==16384)throw Error('Native PBR graph Preview failed');
   let invalidGraph=false;try{NativeHost.call({op:'validate-material',masterId:'MM_Unlit',graph:{nodes:[],edges:[]}});}catch{invalidGraph=true;}
   const scopeAfter=NativeHost.call({op:'snapshot'});if(!invalidGraph||scopeBefore.generation!==scopeAfter.generation||scopeBefore.units.length!==scopeAfter.units.length)throw Error('Preview failure changed game');
+  report('native-rig-and-exr-input');
+  const assetBytes=name=>Uint8Array.from(atob(NativeHost.call({op:'proof-asset',name}).bytes),c=>c.charCodeAt(0));
+  const rigBytes=assetBytes('rig-two-bone.fbx');
+  const imported=await NativeAssets.start('model',rigBytes,'rig-two-bone.fbx').promise;
+  if(!imported.model.rig||imported.model.rig.bones.length<2)throw Error('Native Rig import missing');
+  const rest=NativeHost.call({op:'rig-preview',id:imported.id,width:96,height:96,deltas:{}}),bone=imported.model.rig.bones.at(-1).id;
+  const posed=NativeHost.call({op:'rig-preview',id:imported.id,width:96,height:96,deltas:{[bone]:{translation:[0,0,0],rotation:[0,0,45],scale:[1,1,1]}}});
+  if(rest.rgba===posed.rgba||!posed.backend.includes('GPU Rig'))throw Error('Native Rig pose did not change pixels');
+  const exrBytes=assetBytes('environment-piz.exr');
+  const environment=await EditorHDRI.importAsync(exrBytes,'environment-piz.exr');
+  if(environment.kind!=='Environment'||environment.metadata.width!==64||environment.metadata.height!==32)throw Error('Native EXR import differs');
+  if(!await SceneWorkspace.enable(true))throw Error('Skybox editor open');
+  editorDB.commit(editorDB.prepare({type:'finder-environment',asset:environment}));SceneWorkspace.createPrimitive('Skybox');
+  const sky=nativeBaselineGame(editorDB.snapshot);if(!sky.nativeScene.environment)throw Error('Native Scene EXR not connected');
+  if(!nativeFrame(160,100,'3d').pixels.some((v,i)=>i%4<3&&v>0))throw Error('Native Skybox pixels empty');
+  const beforeFailedImport=NativeHost.call({op:'snapshot'});let rejectedExr=false;try{await NativeAssets.start('environment',exrBytes.slice(0,32),'broken.exr').promise;}catch{rejectedExr=true;}
+  if(!rejectedExr||NativeHost.call({op:'snapshot'}).generation!==beforeFailedImport.generation)throw Error('Failed EXR import changed game');
+  await SceneWorkspace.enable(false);
   if(__nativeErrors.length)throw Error(__nativeErrors.join(' | '));
   chrome.webview.postMessage({kind:'proof',ok:true});
 };

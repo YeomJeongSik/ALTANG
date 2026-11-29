@@ -64,7 +64,7 @@ class NativeBaselineView extends Render3D.View {
     from patch_scene_bindings import patch
     text=patch(text)
     text=text.replace('</head>','<script>document.documentElement.classList.add("native-starting");</script><link rel="stylesheet" href="native-play.css">\n</head>',1)
-    text=text.replace('</body>','<script src="native-play.js"></script><script src="native-input.js"></script><script src="native-preview.js"></script><script src="native-startup.js"></script>\n</body>',1)
+    text=text.replace('</body>','<script src="native-play.js"></script><script src="native-input.js"></script><script src="native-preview.js"></script><script src="native-assets.js"></script><script src="native-startup.js"></script>\n</body>',1)
     output.parent.mkdir(parents=True,exist_ok=True);encoded=text.encode('utf-8');output.write_bytes(encoded)
     (output.parent/'native-ui-manifest.json').write_text(json.dumps({'sourceSHA256':SOURCE_SHA,'nativeUISHA256':hashlib.sha256(encoded).hexdigest(),'scope':'Play/settings/HUD/Scene/material/node UI','backend':'WebView2 UI; native battle rules and OpenGL view','runtimeRequiresPrototypeSource':False},indent=2)+'\n',encoding='utf-8')
 if __name__=='__main__':

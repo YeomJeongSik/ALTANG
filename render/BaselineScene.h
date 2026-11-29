@@ -1,6 +1,7 @@
 #pragma once
 #include "ModelImport.h"
 #include "RenderMath.h"
+#include "Environment.h"
 #include <memory>
 
 namespace altang {
@@ -17,9 +18,10 @@ public:
     ~BaselineScene();
     BaselineScene(const BaselineScene&)=delete;
     BaselineScene& operator=(const BaselineScene&)=delete;
-    void setBindings(const Json& definition);
+    void setBindings(const Json& definition,std::shared_ptr<const EnvironmentData> environment={});
     Json bindingInfo() const;
     Json materialCall(const Json& request);
+    Json rigPreview(std::shared_ptr<const ModelAsset> model,const Json& request);
     void render(std::span<const DisplayStone> stones,bool threeD,int width,int height,bool overlayOnly=false,const Json* state=nullptr);
     BaselineCamera camera(bool threeD,int width,int height)const;
     std::optional<std::array<double,2>> logicalPoint(double x,double y,int width,int height)const;

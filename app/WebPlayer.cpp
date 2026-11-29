@@ -6,6 +6,7 @@
 #include "app/GameInput.h"
 #include "app/BattlePresentation.h"
 #include "app/BattleEffects.h"
+#include "app/AssetJobs.h"
 #include <glm/gtc/type_ptr.hpp>
 #include "platform/InputRouter.h"
 #include <algorithm>
@@ -125,6 +126,7 @@ struct State:std::enable_shared_from_this<State> {
     GameInput commands;
     BattlePresentation presentation;
     BattleEffects effects;
+    AssetJobs assets;
     bool battleStarted{};
     std::string confirmedRewardKey;
     std::uint64_t battleTicks{};
@@ -168,6 +170,7 @@ struct State:std::enable_shared_from_this<State> {
     }
 
     void advanceClock(double seconds) {
+        assets.reap();
         if (!battleStarted || proof) {
             return;
         }
@@ -224,6 +227,11 @@ struct State:std::enable_shared_from_this<State> {
     Json call(const Json& request){
         if(!ready||closing)throw std::runtime_error("WEB_NOT_READY");
         const auto op=request.at("op").get<std::string>();
+        if(op=="proof-asset"&&proof){const auto name=request.at("name").get<std::string>();if(name!="rig-two-bone.fbx"&&name!="environment-piz.exr")throw std::runtime_error("PROOF_ASSET");return {{"ok",true},{"bytes",base64(readFile(resources/"examples"/name,32ull*1024*1024))}};}
+        if(op=="asset-begin")return assets.begin(request);
+        if(op=="asset-poll")return assets.poll(request);
+        if(op=="asset-cancel"){assets.cancel(request.at("id").get<std::string>());return {{"ok",true}};}
+        if(op=="rig-preview"){ensureScene();return scene->rigPreview(assets.model(request.at("id").get<std::string>()),request);}
         if(op=="validate-material"||op=="preview-material"||op=="preview-close"){ensureScene();return scene->materialCall(request);}
         if(op=="input-focus"){input.focus(request.at("active").get<bool>());return {{"ok",true}};}
         if(op=="input-key"){
@@ -297,8 +305,8 @@ struct State:std::enable_shared_from_this<State> {
             auto next = request.contains("settings") || request.contains("placements") ?
                 sceneBattle(request) : baselineBattle(request.value("seed", defaultBattleSeed));
             const Json bindings=request.value("sceneBindings",Json{{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}});
-            if(!scene&&(!bindings.at("meshes").empty()||!bindings.at("stones").empty()||!bindings.at("field").is_null()))ensureScene();
-            if(scene)scene->setBindings(bindings);
+            if(!scene&&(!bindings.at("meshes").empty()||!bindings.at("stones").empty()||!bindings.at("field").is_null()||(bindings.contains("environment")&&!bindings.at("environment").is_null())))ensureScene();
+            if(scene)scene->setBindings(bindings,assets.environment(bindings));
             beginBattle(std::move(next));
         }
         if (op == "restart-round") {

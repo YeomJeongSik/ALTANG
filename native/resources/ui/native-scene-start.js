@@ -45,7 +45,11 @@ const NativeSceneStart={
       if(component.type==='DirectionalLight'){lights.direction=[matrix[8],matrix[9],matrix[10]];lights.directionColor=color;}
       else if(lights.points.length<4)lights.points.push({position:[matrix[12],matrix[13],matrix[14]],color,range:component.range});
     }
-    return {options,settings,placements,sceneBindings:{meshes:[...meshes.values()],stones,field,images:[...images.values()],lights}};
+    let environment=null;
+    for(const entry of world.values())if(entry.active&&entry.visible)for(const component of entry.object.components)if(component.type==='Skybox'){
+      const asset=input.assets.find(a=>a.id===component.environmentId);if(!asset)throw Error('ENVIRONMENT_REFERENCE');environment={asset,rotation:component.rotation||0,exposure:component.exposure||0};
+    }
+    return {options,settings,placements,sceneBindings:{meshes:[...meshes.values()],stones,field,images:[...images.values()],lights,environment}};
   },
   image:null,key:'',
   overlay(game){
