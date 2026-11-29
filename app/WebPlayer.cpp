@@ -7,6 +7,7 @@
 #include "app/BattlePresentation.h"
 #include "app/BattleEffects.h"
 #include "app/AssetJobs.h"
+#include "app/DocumentFiles.h"
 #include <glm/gtc/type_ptr.hpp>
 #include "platform/InputRouter.h"
 #include <algorithm>
@@ -127,6 +128,8 @@ struct State:std::enable_shared_from_this<State> {
     BattlePresentation presentation;
     BattleEffects effects;
     AssetJobs assets;
+    DocumentFiles files;
+    bool ioActive{};
     bool battleStarted{};
     std::string confirmedRewardKey;
     std::uint64_t battleTicks{};
@@ -224,9 +227,25 @@ struct State:std::enable_shared_from_this<State> {
         frame["sceneBindings"]=scene?scene->bindingInfo():Json{{"field",false},{"roles",Json::array()},{"meshes",0}};
         return frame;
     }
-    Json call(const Json& request){
+    Json call(Json request){
         if(!ready||closing)throw std::runtime_error("WEB_NOT_READY");
         const auto op=request.at("op").get<std::string>();
+        if(ioActive&&(op=="begin-game"||op=="restart-round"||op=="progress-command"))throw std::runtime_error("INPUT_BLOCKED_IO");
+        if(op=="file-begin"){
+            auto reply=files.begin(std::move(request));ioActive=true;(void)commands.take();
+            if(battleStarted)applyBattleCommand(battle,BattleCommand::Pause);if(!PostMessageW(window,DocumentFiles::message,0,0))throw std::runtime_error("PROJECT_IO_DISPATCH");return reply;
+        }
+        if(op=="file-ui-ready"){
+            ioActive=false;if(request.value("resume",false)&&request.at("generation")==commands.generation()&&battleStarted)applyBattleCommand(battle,BattleCommand::Resume);return snapshot();
+        }
+        if(op=="file-poll")return files.poll(request.at("id").get<std::string>());
+        if(op=="file-cancel"){files.cancel(request.at("id").get<std::string>());return {{"ok",true}};}
+        if(op=="file-accept"){
+            const bool accepted=request.at("accepted").get<bool>();files.accept(request.at("id").get<std::string>(),accepted,request.at("generation").get<std::string>());
+            if(accepted&&request.value("loaded",false)){battleStarted=false;commands.begin();effects.begin(commands.generation());confirmedRewardKey.clear();if(scene)scene->setBindings(Json{{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}});}
+            return {{"ok",true}};
+        }
+        if(op=="window-close"){closing=true;return {{"ok",true}};}
         if(op=="proof-asset"&&proof){const auto name=request.at("name").get<std::string>();if(name!="rig-two-bone.fbx"&&name!="environment-piz.exr")throw std::runtime_error("PROOF_ASSET");return {{"ok",true},{"bytes",base64(readFile(resources/"examples"/name,32ull*1024*1024))}};}
         if(op=="asset-begin")return assets.begin(request);
         if(op=="asset-poll")return assets.poll(request);
@@ -251,6 +270,7 @@ struct State:std::enable_shared_from_this<State> {
             else throw std::runtime_error("INPUT_MODE");return {{"ok",true},{"point",point?Json(*point):Json(nullptr)}};
         }
         if(op=="input-command"){
+            if(ioActive)throw std::runtime_error("INPUT_BLOCKED_IO");
             static constexpr const char* names[]={"Aim","Fire","CancelAim","Pause","Resume"};const auto kind=request.at("kind").get<std::string>();std::size_t action=0;while(action<std::size(names)&&kind!=names[action])++action;if(action==std::size(names))throw std::runtime_error("INPUT_COMMAND");
             HostCommand command{request.at("generation").get<std::uint64_t>(),request.at("id").get<std::uint64_t>(),request.value("actor",std::uint64_t{}),static_cast<HostAction>(action),request.value("angle",0.)};
             const auto result=commands.submit(command);if(result!=InputResult::Queued&&result!=InputResult::Duplicate)throw std::runtime_error("INPUT_REJECTED_"+std::to_string(static_cast<unsigned>(result)));
@@ -421,7 +441,8 @@ LRESULT CALLBACK procedure(HWND window,UINT message,WPARAM w,LPARAM l){
     auto* state=reinterpret_cast<State*>(GetWindowLongPtrW(window,GWLP_USERDATA));
     if(message==WM_NCCREATE){state=static_cast<State*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams);SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(state));}
     if(state){
-        if(message==WM_CLOSE){state->closing=true;return 0;}
+        if(message==DocumentFiles::message){state->files.choose(window,state->proof,state->resources);return 0;}
+        if(message==WM_CLOSE){if(!state->proof&&state->ready){state->view->ExecuteScript(L"NativeIO.close()",nullptr);return 0;}state->closing=true;return 0;}
         if(message==WM_SIZE){try{state->resize();}catch(const std::exception& e){state->fail(e);}return 0;}
     }
     return DefWindowProcW(window,message,w,l);

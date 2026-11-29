@@ -57,3 +57,8 @@ target_sources(altang_player PRIVATE "${PROJECT_SOURCE_DIR}/platform/InputRouter
 target_sources(altang_player PRIVATE BattlePresentation.cpp)
 
 target_sources(altang_player PRIVATE BattleEffects.cpp)
+
+add_library(altang_project STATIC "${PROJECT_SOURCE_DIR}/native/project/ProjectStore.cpp")
+target_include_directories(altang_project PUBLIC "${PROJECT_SOURCE_DIR}/native/project")
+target_link_libraries(altang_project PUBLIC altang_asset_schema altang_core altang_build_options)
+target_link_libraries(altang_player PRIVATE altang_project comdlg32)

@@ -77,4 +77,5 @@ def patch(generated):
     scene=scene.replace("settingsForms.write(p,'settings',JSON.stringify(value,null,2));const command=settingsForms.command(p);", "const reconciled=NativeSceneGameBindings.reconcile(p,value,text=>window.confirm(text));if(!reconciled){render();return true;}settingsForms.write(p,'settings',JSON.stringify(reconciled,null,2));const command=settingsForms.command(p);",1)
 
     scene=scene.replace("if(game)game.s.paused=true;", "if(game){if(game.nativeBaseline)game.pause();else game.s.paused=true;}")
+    replace_scene("cancelGizmo,slotMaterial,", "get pendingInputs(){return replacementInputs().pending;},cancelGizmo,slotMaterial,")
     return generated[:scene_start]+scene+generated[scene_end:]
