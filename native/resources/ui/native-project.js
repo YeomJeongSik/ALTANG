@@ -2,16 +2,27 @@
 const NativeIO={
   pending:null,savedSnapshot:editorDB.snapshot,
   capture(){
-    prepareProjectExport();return {snapshot:editorDB.snapshot};
+    prepareProjectExport();const values=acceptedSettings();let settings=null;
+    if(EditorContractCore.canonical(values)!==EditorContractCore.canonical(editorDB.initialSettings)){
+      settings=prepareAcceptedSettings($('start-mode').value);
+      if(!settings)throw Error($('setup-error').textContent||'설정 입력을 확인하세요.');
+    }
+    return {snapshot:settings?.cpu.after||editorDB.snapshot,baseSnapshot:editorDB.snapshot,settings,
+      settingsKey:EditorContractCore.canonical(values)};
+  },
+  dirty(){
+    try{return editorDB.snapshot!==this.savedSnapshot||EditorContractCore.canonical(acceptedSettings())!==EditorContractCore.canonical(editorDB.initialSettings);}
+    catch{return true;}
   },
   async begin(action,options={}){
     if(this.pending||editorIO.busy)return {busy:true};let pending;
     try{
       if(SceneWorkspace.importBusy)throw Error('가져오기 완료 또는 취소 후 진행하세요.');
       const captured=action==='open'?{snapshot:editorDB.snapshot}:this.capture();
-      if(action==='open'&&!options.proofCase&&editorDB.snapshot!==this.savedSnapshot&&!window.confirm('현재 편집을 바꾸고 다른 프로젝트를 열까요?'))return {cancelled:true};
+      if(action==='open'&&!options.proofCase&&this.dirty()&&!window.confirm('현재 편집을 바꾸고 다른 프로젝트를 열까요?'))return {cancelled:true};
       pending={...captured,scope:NativeAssets.scope(),oldGame:game,paused:game?.s.paused,effects:effectsSuspended};this.pending=pending;
       effectsSuspended=true;editorIO.busy=true;projectStatus(action==='open'?'Native 프로젝트 읽는 중':'Native 프로젝트 저장 중');
+      NativeBattleAudio.sync(game);
       const started=NativeHost.call({op:'file-begin',action,project:pending.snapshot,scope:pending.scope,...options});pending.id=started.id;
       const result=await new Promise((resolve,reject)=>{
         const poll=()=>{if(this.pending!==pending)return reject(Error('PROJECT_IO_STALE'));try{const result=NativeHost.call({op:'file-poll',id:pending.id});if(result.pending){pending.timer=setTimeout(poll,20);return;}resolve(result);}catch(error){reject(error);}};pending.timer=setTimeout(poll,0);
@@ -26,13 +37,25 @@ const NativeIO={
       }
       const current=NativeAssets.scope(),sameDocument=current.generation===pending.scope.generation;
       NativeHost.call({op:'file-accept',id:pending.id,accepted:sameDocument,loaded:false,generation:current.generation});
-      if(result.saved&&sameDocument)this.savedSnapshot=pending.snapshot;
-      projectStatus('Native 프로젝트 저장 완료 · 요청 시점 문서 · 진행 전투/Undo 제외');return result;
+      let warning='';
+      if(result.saved&&sameDocument){
+        this.savedSnapshot=pending.snapshot;
+        let sameSettings=false;try{sameSettings=pending.settingsKey===EditorContractCore.canonical(acceptedSettings());}catch{}
+        if(pending.settings&&editorDB.snapshot===pending.baseSnapshot&&
+           sameSettings&&
+           pending.settings.cpu.modeRevision===editorDB.modeRevision){
+          try{commitAcceptedSettings(pending.settings);pending.settings=null;settingsBackup=null;this.savedSnapshot=editorDB.snapshot;}
+          catch{warning=' · 저장 후 현재 설정 적용은 보류됨';}
+        }else if(pending.settings)warning=' · 이후 편집은 미저장 상태로 유지';
+      }
+      projectStatus('Native 프로젝트 저장 완료 · 요청 시점 문서 · 진행 전투/Undo 제외'+warning);return result;
     }catch(error){projectStatus('프로젝트 작업 실패 · '+error.message);return {error:error.message};}
     finally{
       if(pending?.timer)clearTimeout(pending.timer);
+      if(pending?.settings)cancelAcceptedSettings(pending.settings);
       if(this.pending===pending)this.pending=null;editorIO.busy=false;effectsSuspended=pending?.effects??effectsSuspended;
       if(pending?.id){const same=pending.oldGame===game&&game?.nativeBaseline;const frame=NativeHost.call({op:'file-ui-ready',generation:same?game.nativeGeneration:0,resume:!!same&&!pending.paused});if(same)game.applyNativeFrame(frame);}
+      NativeBattleAudio.sync(game);
       lastFrame=null;projectStatus(editorIO.status);
     }
   },
@@ -51,8 +74,10 @@ document.addEventListener('click',event=>{
   if(action==='cancel'){if(!NativeIO.cancel())cancelProjectLoad();return;}NativeIO.begin(action==='load'?'open':'save');
 },true);
 addEventListener('keydown',event=>{
-  if(event.isComposing||event.altKey||!event.ctrlKey&&!event.metaKey||editorTextTarget(event.target))return;const key=event.key.toLowerCase();if(!['s','o'].includes(key))return;
-  event.preventDefault();event.stopImmediatePropagation();NativeIO.begin(key==='o'?'open':event.shiftKey?'saveAs':'save');
+  if(event.altKey||!event.ctrlKey&&!event.metaKey||editorTextTarget(event.target))return;const key=event.key.toLowerCase();if(!['s','o'].includes(key))return;
+  event.preventDefault();event.stopImmediatePropagation();
+  if(!['Save','SaveAs','Open'].includes(event.nativeInputIntent))return;
+  NativeIO.begin(event.nativeInputIntent==='Open'?'open':event.nativeInputIntent==='SaveAs'?'saveAs':'save');
 },true);
 addEventListener('DOMContentLoaded',()=>{
   for(const button of document.querySelectorAll('[data-project-action]')){

@@ -10,7 +10,7 @@ const NativeInput={
   capture(event){
     const target=event.target||document.activeElement;
     return {modal:!!(focusedDialog||editorIO.busy||document.body.inert),
-      text:editorTextTarget(target)||this.key(event)!=='Save'&&target!==$('fire')&&['BUTTON','A','SUMMARY'].includes(target?.tagName),
+      text:editorTextTarget(target)||!['Save','SaveAs','Open'].includes(this.key(event))&&target!==$('fire')&&['BUTTON','A','SUMMARY'].includes(target?.tagName),
       ime:this.composing||event.isComposing||event.keyCode===229,
       gesture:!!(editorColumnDrag||editorPreview.drag||graphEditor.gesture||materialEditor.gesture),
       editor:showSetup||activeEditor!=='none'||!!window.SceneWorkspace?.enabled,
@@ -22,7 +22,9 @@ const NativeInput={
     if(!game?.nativeBaseline||game.nativeConnected===false)return false;
     if((kind==='Aim'||kind==='Fire')&&(!game.s.actorId||!canAim()))return false;
     const reply=NativeHost.call({op:'input-command',generation:game.nativeGeneration,id:++this.sequence,actor:game.s.actorId||0,kind,...payload});
-    game.lastNativeInput=reply;return reply.queued;
+    game.lastNativeInput=reply;
+    if(reply.queued&&kind==='Aim'){game.s.angle=payload.angle;game.s.phase='aim';}
+    return reply.queued;
   },
   point(event,mode){
     const surface=mode==='3d'?canvas3D:canvas,rect=surface.getBoundingClientRect();
@@ -35,15 +37,21 @@ const NativeInput={
     if(down)this.keys.set(code,key);else this.keys.delete(code);
     const capture=this.capture(event),intent=NativeHost.call({op:'input-key',key,down,repeat:!!event.repeat,capture}).intent;
     event.nativeInputIntent=intent;
-    if(!down||capture.text||capture.modal||capture.ime||capture.gesture)return;
-    if(capture.editor){return;}
-    const runtime=['Fire','Cancel','Pause','Left','Right','FocusRuntime'].includes(key)||key==='ToggleView'&&event.target===canvas;
-    if(!runtime)return;event.preventDefault();event.stopImmediatePropagation();if(!intent)return;
-    if(intent==='ToggleView'){setRendererMode(rendererWanted==='3d'?'2d':'3d');return;}
-    if(intent==='FocusRuntime'){canvas.focus({preventScroll:true});return;}
-    if(!game?.nativeBaseline)return;
-    if(intent==='AimLeft'||intent==='AimRight')this.submit(game,'Aim',{angle:((game.s.angle||0)+(intent==='AimLeft'?-1:1)+360)%360});
-    else this.submit(game,{Fire:'Fire',Cancel:game.s.phase==='aim'?'CancelAim':'Pause',Pause:game.s.paused?'Resume':'Pause'}[intent]);
+    if(!down||capture.text||capture.editor)return;
+    const modified=event.shiftKey||event.ctrlKey||event.altKey||event.metaKey;
+    const runtime=['Fire','Cancel','Pause','FocusRuntime'].includes(key)||
+      event.target===canvas&&(['Left','Right'].includes(key)||key==='ToggleView'&&!modified);
+    if(!runtime||capture.modal&&key==='Cancel')return;
+    // Accepted keys keep the original UI state checks and Tab/pointer-lock continuation.
+    // Rejected keys must not fall through into legacy handlers (notably IME Space).
+    if(capture.ime||capture.modal||capture.gesture||!intent){
+      if(!capture.ime)event.preventDefault();event.stopImmediatePropagation();return;
+    }
+    if(key==='Pause'||key==='FocusRuntime'){
+      if(modified)return;event.preventDefault();event.stopImmediatePropagation();
+      if(key==='FocusRuntime')canvas.focus({preventScroll:true});
+      else if(game?.nativeBaseline){if(game.s.paused)requestBattleResume();else pauseGame();}
+    }
   }
 };
 addEventListener('keydown',event=>NativeInput.handle(event,true),true);

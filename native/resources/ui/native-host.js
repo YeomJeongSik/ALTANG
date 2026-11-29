@@ -41,6 +41,7 @@ function nativeBaselineGame(input={}){
   const request={op:'begin-game',seed:options.seed,sceneBindings:start.sceneBindings};
   if(start.settings)Object.assign(request,{settings:start.settings,placements:start.placements});
   const view=new AlkkagiCore.Game(options),initial=NativeHost.call(request);
+  NativeBattleAudio.attach(view,input);
   view.nativeBaseline=true;view.nativeUnits=new Map();view.nativeNumbers=new Map();view.nativeGeneration=0;view.nativeRevision=0;NativeInput.sequence=0;
   view.queueNative=(kind,payload={})=>NativeInput.submit(view,kind,payload);
   view.applyNativeFrame=frame=>{
@@ -64,7 +65,13 @@ function nativeBaselineGame(input={}){
     if(reward.teams)view.s.teams=reward.teams;
     if(replacement){view.nativeRewardError='';NativeInput.sequence=0;}
     view.nativeUnits=next;view.s.units=units;Object.assign(view.s,{actorId:frame.actorId,firstSide:frame.first,phase:frame.phase,paused:frame.paused,angle:frame.angle,power:frame.power,clock:frame.clock,ticks:frame.tick,round:frame.round,queue:frame.queue,cursor:frame.cursor});
-    view.s.effects=frame.effects||[];
+    if(replacement)view.nativeEffects=new Map();
+    const nextEffects=new Map();
+    view.s.effects=(frame.effects||[]).map(effect=>{
+      const previous=view.nativeEffects?.get(effect.nativeSequence),stable=previous?Object.assign(previous,effect):effect;
+      if(effect.nativeSequence)nextEffects.set(effect.nativeSequence,stable);return stable;
+    });
+    view.nativeEffects=nextEffects;view.s.actionId=frame.round+':'+frame.cursor;
     for(const effect of view.s.effects)outEffectAges.set(effect,frame.effectAges?.[String(effect.nativeSequence)]||0);
     const p=frame.presentation;bossDirector=p?.active?{key:p.id,x:p.x,y:p.y,r:38,elapsed:p.elapsed,duration:p.duration,scale:p.scale}:null;
     view.nativeScene=frame.sceneBindings;

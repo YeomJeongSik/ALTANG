@@ -5,7 +5,8 @@
 #include <thread>
 namespace altang {
 class AssetJobs {
-    struct Work{std::mutex mutex;std::jthread thread;std::string id,scope,error;bool done{};Json result;std::shared_ptr<ModelAsset> model;std::shared_ptr<EnvironmentData> environment;};
+    // Join before destroying anything the worker writes, including cancellation errors.
+    struct Work{std::mutex mutex;std::string id,scope,error;bool done{};Json result;std::shared_ptr<ModelAsset> model;std::shared_ptr<EnvironmentData> environment;std::jthread thread;};
     std::unique_ptr<Work> work_;std::uint64_t serial_{};std::string modelId_;std::shared_ptr<ModelAsset> model_;std::shared_ptr<EnvironmentData> environment_;
 public:
     ~AssetJobs(){if(work_)work_->thread.request_stop();}

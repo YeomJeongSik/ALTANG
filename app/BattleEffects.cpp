@@ -31,10 +31,10 @@ Json BattleEffects::snapshot(const BattleState& battle,std::uint64_t generation,
     if(generation!=generation_){begin(generation);clock_=clock;}
     for(const auto& event:battle.events){
         if(event.sequence<=lastCore_)continue;lastCore_=event.sequence;if(event.stage!=battle.stage)continue;
-        const char* kind=event.kind==BattleEventKind::Removed?(event.removalReason==RemovalReason::FieldOut?"out":"break"):event.kind==BattleEventKind::BossLaunch?"hand":event.kind==BattleEventKind::BossBurst?"boss-burst":nullptr;
+        const char* kind=event.kind==BattleEventKind::Contact?"contact":event.kind==BattleEventKind::Removed?(event.removalReason==RemovalReason::FieldOut?"out":"break"):event.kind==BattleEventKind::BossLaunch?"hand":event.kind==BattleEventKind::BossBurst?"boss-burst":nullptr;
         if(!kind)continue;const double life=event.kind==BattleEventKind::BossBurst?1.2:event.kind==BattleEventKind::Removed?.8:.6,lag=double(battle.eventTick-event.tick)*motionStepSeconds;
         if(lag>=life)continue;
-        add({{"kind",kind},{"id",event.stoneId},{"x",event.position.x},{"y",event.position.y},{"r",event.radius},{"side",event.team==Team::Player?"P":"E"},{"mat",materials[static_cast<unsigned>(event.material)]},{"at",std::max(0.0,clock-lag)},{"vx",event.velocity.x},{"vy",event.velocity.y},{"coreSequence",event.sequence},{"coreTick",event.tick}},life,lag);
+        add({{"kind",kind},{"id",event.stoneId},{"otherId",event.otherStoneId},{"x",event.position.x},{"y",event.position.y},{"r",event.radius},{"side",event.team==Team::Player?"P":"E"},{"mat",materials[static_cast<unsigned>(event.material)]},{"at",std::max(0.0,clock-lag)},{"vx",event.velocity.x},{"vy",event.velocity.y},{"coreSequence",event.sequence},{"coreTick",event.tick}},life,lag);
     }
     Json effects=Json::array(),ages=Json::object(),presentation={{"active",false}};
     for(const auto& event:events_){const double age=std::max(0.0,clock_-event.born);if(age>=event.life)continue;effects.push_back(event.payload);ages[std::to_string(event.payload.at("nativeSequence").get<std::uint64_t>())]=age;
