@@ -151,6 +151,125 @@ globalThis.runNativeProof=async()=>{
   const handFrame=nativeFrame(320,200,'3d');if(!handFrame.pixels.some((v,i)=>i%4<3&&v>0))throw Error('Boss effect render empty');
   report('scene-links-model-material-and-play');
   await runNativeSceneProof();
+  report('native-graph-and-independent-preview');
+  const material=EditorMaterials.material(editorDB.snapshot,{kind:'Master',id:'MM_Unlit'}),scopeBefore=NativeHost.call({op:'snapshot'});
+  const finder=FinderPreview.createGPU(renderer3D,{kind:'material',material,shape:'sphere'});
+  if(!finder.native||!finder.draw(96,96,{camera:{yaw:.6,pitch:.35,distance:3.4}}))throw Error('Native Finder Preview unavailable');
+  const image=finder.poll();if(image.pixels.length!==96*96*4||!finder.view.nativePreviewBackend.includes('OpenGL'))throw Error('Native Finder Preview pixels missing');finder.dispose();
+  renderer3D.beginPreview();renderer3D.resize(128,128,1);try{if(!renderer3D.drawPreview({material,shape:'sphere',proof:true})||!renderer3D.nativePreviewBackend.includes('OpenGL'))throw Error('Native independent Preview unavailable');}finally{renderer3D.endPreview();}
+  const pbr=EditorMaterials.material(editorDB.snapshot,{kind:'Master',id:'MM_StandardPBR'});
+  if(NativePreview.request(pbr,{width:64,height:64,shape:'sphere'}).pixels.length!==16384)throw Error('Native PBR graph Preview failed');
+  let invalidGraph=false;try{NativeHost.call({op:'validate-material',masterId:'MM_Unlit',graph:{nodes:[],edges:[]}});}catch{invalidGraph=true;}
+  const scopeAfter=NativeHost.call({op:'snapshot'});if(!invalidGraph||scopeBefore.generation!==scopeAfter.generation||scopeBefore.units.length!==scopeAfter.units.length)throw Error('Preview failure changed game');
+  report('native-rig-and-exr-input');
+  const assetBytes=name=>Uint8Array.from(atob(NativeHost.call({op:'proof-asset',name}).bytes),c=>c.charCodeAt(0));
+  const rigBytes=assetBytes('rig-two-bone.fbx');
+  const imported=await NativeAssets.start('model',rigBytes,'rig-two-bone.fbx').promise;
+  if(!imported.model.rig||imported.model.rig.bones.length<2)throw Error('Native Rig import missing');
+  const rest=NativeHost.call({op:'rig-preview',id:imported.id,width:96,height:96,deltas:{}}),bone=imported.model.rig.bones.at(-1).id;
+  const posed=NativeHost.call({op:'rig-preview',id:imported.id,width:96,height:96,deltas:{[bone]:{translation:[0,0,0],rotation:[0,0,45],scale:[1,1,1]}}});
+  if(rest.rgba===posed.rgba||!posed.backend.includes('GPU Rig'))throw Error('Native Rig pose did not change pixels');
+  const exrBytes=assetBytes('environment-piz.exr');
+  const environment=await EditorHDRI.importAsync(exrBytes,'environment-piz.exr');
+  if(environment.kind!=='Environment'||environment.metadata.width!==64||environment.metadata.height!==32)throw Error('Native EXR import differs');
+  if(!await SceneWorkspace.enable(true))throw Error('Skybox editor open');
+  editorDB.commit(editorDB.prepare({type:'finder-environment',asset:environment}));SceneWorkspace.createPrimitive('Skybox');
+  const sky=nativeBaselineGame(editorDB.snapshot);game=sky;if(!sky.nativeScene.environment)throw Error('Native Scene EXR not connected');
+  if(!nativeFrame(160,100,'3d').pixels.some((v,i)=>i%4<3&&v>0))throw Error('Native Skybox pixels empty');
+  const beforeFailedImport=NativeHost.call({op:'snapshot'});let rejectedExr=false;try{await NativeAssets.start('environment',exrBytes.slice(0,32),'broken.exr').promise;}catch{rejectedExr=true;}
+  if(!rejectedExr||NativeHost.call({op:'snapshot'}).generation!==beforeFailedImport.generation)throw Error('Failed EXR import changed game');
+  await SceneWorkspace.enable(false);
+  report('native-save-reopen-cancel-and-failure');
+  if(!await SceneWorkspace.enable(true))throw Error('Saved replay editor open');
+  const replaySettings=EditorContractCore.clone(editorDB.snapshot.gameSettings);
+  const scenario=replaySettings.alkkagi;
+  scenario.seed=246813579;
+  Object.assign(scenario.newGame.custom,{startCounts:{P:1,E:2},hp:40,noise:true});
+  scenario.placements=[
+    {side:'P',number:1,objectId:'native_scene_stone'},
+    {side:'E',number:1,objectId:'native_scene_field'}
+  ];
+  SceneWorkspace.execute({action:'settings',value:replaySettings});
+
+  const replay=async()=>{
+    if(!SceneWorkspace.enabled&&!await SceneWorkspace.enable(true))throw Error('Replay Scene editor open');
+    const previous=game;
+    if(!SceneWorkspace.play())throw Error('Replay Scene Play: '+SceneWorkspace.status);
+    for(let i=0;i<200&&(SceneWorkspace.enabled||game===previous);i++)await new Promise(resolve=>setTimeout(resolve,10));
+    if(SceneWorkspace.enabled||game===previous||!game?.nativeConnected)throw Error('Replay Scene Play did not start');
+
+    const initial=NativeHost.call({op:'snapshot'}),player=game.actor(),target=game.s.units.find(u=>u.side==='E'&&u.number===1);
+    const at=(unit,x,y)=>unit&&Math.abs(unit.x-x)<1e-4&&Math.abs(unit.y-y)<1e-4;
+    if(initial.tick!==0||initial.units.length!==3||!at(player,370,440)||player.hp!==40||
+       player.mat!=='fire'||!at(target,480,300)||target.hp!==40){
+      throw Error('Saved replay initial state differs: '+JSON.stringify({
+        tick:initial.tick,units:initial.units.map(({id,x,y,hp,mat})=>({id,x,y,hp,mat}))
+      }));
+    }
+    const sample=frame=>({
+      tick:frame.tick,phase:frame.phase,actor:frame.actorId,angle:frame.angle,power:frame.power,queue:frame.queue,
+      cursor:frame.cursor,eventSequence:frame.eventSequence,units:frame.units,progression:frame.progression,
+      effects:frame.effects.filter(e=>e.kind==='number'||e.kind==='break')
+    });
+    const trace=[sample(initial)];
+    if(!game.queueNative('Aim',{angle:AlkkagiCore.aimAngle(player,target)}))throw Error('Replay aim was not queued');
+    let frame=advance();
+    if(frame.phase!=='aim')throw Error('Replay aim did not reach the core');
+    trace.push(sample(frame));
+    for(let i=0;i<360&&game.nativeGauge.power!==1;i++)frame=advance();
+    if(game.nativeGauge.power!==1||!game.launchTimed())throw Error('Replay full-power launch failed');
+    frame=advance();
+    if(frame.phase!=='physics')throw Error('Replay launch did not reach the core');
+    trace.push(sample(frame));
+    for(let i=0;i<75&&frame.phase==='physics';i++){
+      frame=advance(8);
+      trace.push(sample(frame));
+    }
+    if(frame.phase!=='ai'||frame.units.some(u=>u.id===target.id)||
+       !trace.some(t=>t.effects.some(e=>e.kind==='break'&&e.id===target.id&&Number.isSafeInteger(e.coreTick)))){
+      throw Error('Replay did not exercise a first-shot HP removal and turn change');
+    }
+    return {generation:initial.generation,trace};
+  };
+  report('native-edited-preview-save-roundtrip');
+  const previewRef={kind:'Master',id:'MM_Unlit'};
+  const editPreviewColor=value=>{
+    const material=EditorMaterials.material(editorDB.snapshot,previewRef);
+    editorDB.commit(editorDB.prepare({type:'value',...previewRef,parameterId:'MM_Unlit_color',
+      schemaRevision:material.bundle.schemaRevision,value}));
+  };
+  const savedMaterialPreview=()=>{
+    const material=EditorMaterials.material(editorDB.snapshot,previewRef);
+    const frame=NativePreview.request(material,{width:96,height:96,shape:'sphere',yaw:.6,elevation:.35,distance:3.4});
+    if(!frame.backend.includes('OpenGL')||frame.pixels?.length!==96*96*4)throw Error('Saved material preview did not render');
+    return frame.rgba;
+  };
+  editPreviewColor([.18,.52,.31,1]);
+  const beforePreview=savedMaterialPreview();
+
+  const beforeSave=await replay();
+  const saved=await NativeIO.begin('saveAs',{proofCase:'save'});if(!saved.saved)throw Error('Native save failed: '+saved.error);
+  const savedProject=EditorContractCore.canonical(editorDB.snapshot),savedId=editorDB.snapshot.sceneObjects[0].id;
+  if(!await SceneWorkspace.enable(true))throw Error('IO edit scene');
+  SceneWorkspace.execute({action:'update',id:savedId,value:{name:'Changed after save'}});
+  const changed=EditorContractCore.clone(editorDB.snapshot.gameSettings);
+  changed.alkkagi.seed++;
+  changed.alkkagi.newGame.custom.hp=200;
+  changed.alkkagi.placements=[];
+  SceneWorkspace.execute({action:'settings',value:changed});
+  editPreviewColor([.75,.1,.2,1]);
+  if(savedMaterialPreview()===beforePreview)throw Error('Edited material did not change preview pixels');
+  const beforeCancel=editorDB.snapshot,beforeGame=game;
+  const closeConfirm=window.confirm;window.confirm=()=>false;try{if(NativeIO.close()!==false||editorDB.snapshot!==beforeCancel)throw Error('Close discarded unsaved edits');}finally{window.confirm=closeConfirm;}
+  const cancelled=await NativeIO.begin('open',{proofCase:'cancel'});if(!cancelled.cancelled||editorDB.snapshot!==beforeCancel||game!==beforeGame)throw Error('Cancelled open changed document');
+  const invalid=await NativeIO.begin('open',{proofCase:'invalid'});if(!invalid.error||editorDB.snapshot!==beforeCancel||game!==beforeGame)throw Error('Failed open changed document');
+  const opened=await NativeIO.begin('open',{proofCase:'open'});if(!opened.loaded||EditorContractCore.canonical(editorDB.snapshot)!==savedProject||game!==null)throw Error('Native reopen differs: '+opened.error);
+  if(savedMaterialPreview()!==beforePreview)throw Error('Reopened material preview differs from saved preview');
+  report('native-saved-settings-battle-replay');
+  const afterOpen=await replay();
+  if(afterOpen.generation<=beforeSave.generation||JSON.stringify(afterOpen.trace)!==JSON.stringify(beforeSave.trace)){
+    throw Error('Reopened project does not reproduce the saved battle');
+  }
   if(__nativeErrors.length)throw Error(__nativeErrors.join(' | '));
   chrome.webview.postMessage({kind:'proof',ok:true});
 };
