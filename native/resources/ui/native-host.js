@@ -64,6 +64,9 @@ function nativeBaselineGame(input={}){
     if(reward.teams)view.s.teams=reward.teams;
     if(replacement){view.nativeRewardError='';NativeInput.sequence=0;}
     view.nativeUnits=next;view.s.units=units;Object.assign(view.s,{actorId:frame.actorId,firstSide:frame.first,phase:frame.phase,paused:frame.paused,angle:frame.angle,power:frame.power,clock:frame.clock,ticks:frame.tick,round:frame.round,queue:frame.queue,cursor:frame.cursor});
+    view.s.effects=frame.effects||[];
+    for(const effect of view.s.effects)outEffectAges.set(effect,frame.effectAges?.[String(effect.nativeSequence)]||0);
+    const p=frame.presentation;bossDirector=p?.active?{key:p.id,x:p.x,y:p.y,r:38,elapsed:p.elapsed,duration:p.duration,scale:p.scale}:null;
     view.nativeScene=frame.sceneBindings;
     view.nativeGauge=frame.gauge;view.nativeGeneration=frame.generation;view.nativeRevision=frame.revision;view.nativeConnected=frame.gameplayConnected;return true;
   };

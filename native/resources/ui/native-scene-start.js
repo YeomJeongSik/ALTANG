@@ -14,7 +14,7 @@ const NativeSceneStart={
       hp:options.hp,resistance:options.resistance,push:options.push,maxSpeed:options.config.vmax,
       damping:options.config.damping,restitution:options.config.restitution
     });
-    const bindings=NativeSceneGameBindings.build(input),meshes=new Map();
+    const bindings=NativeSceneGameBindings.build(input),meshes=new Map(),images=new Map();
     const surface=value=>{
       const asset=value.mainMesh,hash=asset.metadata.payloadSHA256;meshes.set(hash,asset);
       const colors=value.bindings.map(binding=>{
@@ -22,15 +22,31 @@ const NativeSceneStart={
         if(!Array.isArray(color)||color.length!==4||color.some(c=>!Number.isFinite(c)||c<0||c>1))throw Error('SCENE_SLOT_COLOR');
         return color.slice(0,3);
       });
-      return {mesh:hash,model:value.mainModel,colors};
+      const materials=value.bindings.map(binding=>{
+        const material=binding.material,values=structuredClone(material.values);
+        if(material.masterId==='MM_StandardPBR')for(const name of ['base_map','metallic_map','roughness_map','ao_map','emissive_map','normal_map','height_map']){
+          const key='MM_StandardPBR_'+name,b=values[key];if(!b)continue;
+          const d=EditorImages.descriptor(material.assets||input.assets,b),id=EditorContractCore.sha256(EditorContractCore.canonical([d.view.canonical,d.view.policy,b.sampler]));
+          images.set(id,{id,view:d.view,sampler:b.sampler,pixelsBase64:EditorImages.base64(d.decoded.pixels)});values[key]=id;
+        }
+        return {masterId:material.masterId,values,settings:material.bundle.renderSettings};
+      });
+      return {mesh:hash,model:value.mainModel,colors,materials};
     };
     const stones=[...(bindings?.stones||[])].map(([key,value])=>{const [side,number]=key.split(':');return {side,number:Number(number),...surface(value)};});
     const field=bindings?.field?surface(bindings.field):null;
-    return {options,settings,placements,sceneBindings:{meshes:[...meshes.values()],stones,field}};
+    const lights={ambient:[.18,.18,.18],direction:[4,9,6],directionColor:[2,1.88,1.66],points:[]};
+    for(const entry of world.values())if(entry.active&&entry.visible)for(const component of entry.object.components){
+      if(!['DirectionalLight','PointLight'].includes(component.type))continue;
+      const matrix=SceneProject.componentEntry(entry,component).matrix,color=component.color.map(c=>c*component.intensity);
+      if(component.type==='DirectionalLight'){lights.direction=[matrix[8],matrix[9],matrix[10]];lights.directionColor=color;}
+      else if(lights.points.length<4)lights.points.push({position:[matrix[12],matrix[13],matrix[14]],color,range:component.range});
+    }
+    return {options,settings,placements,sceneBindings:{meshes:[...meshes.values()],stones,field,images:[...images.values()],lights}};
   },
   image:null,key:'',
   overlay(game){
-    const key=game.nativeGeneration+'|'+game.s.units.map(u=>[u.id,u.x,u.y,u.r].join(',')).join(';');
+    const key=game.nativeGeneration+'|'+game.nativeRevision+'|'+game.s.units.map(u=>[u.id,u.x,u.y,u.r].join(',')).join(';');
     if(this.key!==key){
       const frame=nativeFrame(960,600,'2d',true);
       this.image??=document.createElement('canvas');this.image.width=960;this.image.height=600;

@@ -27,7 +27,7 @@ def build(source,output):
 class NativeBaselineView extends Render3D.View {
  draw(game,visual){
   if(!game?.nativeBaseline)return super.draw(game,visual);
-  const width=Math.max(64,Math.min(1920,this.canvas.width)),height=Math.max(64,Math.min(1080,this.canvas.height)),key=width+':'+height+':'+game.nativeGeneration+':'+game.s.units.map(u=>[u.id,u.x,u.y,u.r,u.side].join(',')).join(';');
+  const width=Math.max(64,Math.min(1920,this.canvas.width)),height=Math.max(64,Math.min(1080,this.canvas.height)),key=width+':'+height+':'+game.nativeGeneration+':'+game.nativeRevision+':'+game.s.units.map(u=>[u.id,u.x,u.y,u.r,u.side].join(',')).join(';');
   if(this.nativeKey!==key){this.nativeFrame=nativeFrame(width,height,'3d');this.nativeKey=key;}
   const frame=this.nativeFrame,gl=this.gl,read=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING),draw=gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING),active=gl.getParameter(gl.ACTIVE_TEXTURE),scissor=gl.isEnabled(gl.SCISSOR_TEST);
   gl.activeTexture(gl.TEXTURE0);const texture=gl.getParameter(gl.TEXTURE_BINDING_2D),pbo=gl.getParameter(gl.PIXEL_UNPACK_BUFFER_BINDING);

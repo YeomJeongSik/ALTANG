@@ -78,7 +78,13 @@ void applyDamage(BattleState& battle, const std::vector<Damage>& hits) {
 }
 
 void removeFallen(BattleState& battle) {
-    std::erase_if(battle.stones, [](const StoneState& stone) { return stone.hp <= 0.0; });
+    std::erase_if(battle.stones, [&](const StoneState& stone) {
+        if (stone.hp <= 0.0) {
+            battle.recordRemoval(stone, RemovalReason::Health);
+            return true;
+        }
+        return false;
+    });
 }
 
 void removeOrphanTrails(BattleState& battle) {

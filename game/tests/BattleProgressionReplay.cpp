@@ -205,6 +205,19 @@ bool checkBoss() {
         return false;
     }
     const auto minion = battle.stones.back();
+    if (battle.events.size() != 3) {
+        return false;
+    }
+    const auto& launch = battle.events.front();
+    const auto& summon = battle.events.back();
+    if (launch.kind != BattleEventKind::BossLaunch || launch.stoneId != 4 || launch.tick != 1 ||
+        launch.action != 2 || launch.stage != 10 || launch.round != 1 ||
+        launch.position != Position{480, 130} || !launch.boss ||
+        summon.kind != BattleEventKind::BossSummon || summon.stoneId != 5 || summon.otherStoneId != 4 ||
+        summon.position != Position{418, 108} || summon.tick != 4 || summon.action != 4 ||
+        summon.sequence != 3 || summon.boss) {
+        return false;
+    }
     if (minion.id != 5 || minion.bornRound != 1 || minion.position.x != 418 || minion.position.y != 108 ||
         minion.hp != 80 || minion.baseResistance != 3 || minion.basePush != 2 ||
         queue() != std::vector<std::size_t>{1, 4, 2, 4, 3, 4} || !settle(3) || !settle(4) ||
@@ -218,6 +231,10 @@ bool checkBoss() {
         battle.actionIndex != 0 || queue() != std::vector<std::size_t>{1, 4, 2, 5, 3, 4}) {
         return false;
     }
+    if (!battle.events.empty() || battle.eventTick != 6) {
+        return false;
+    }
+    const auto priorSequence = battle.eventSequence;
     battle.stones[3].position.x = 913.0;
     battle.phase = BattlePhase::Moving;
     stepBattleTick(battle);
@@ -225,10 +242,19 @@ bool checkBoss() {
         battle.actionQueue[battle.actionIndex].stoneId != 5) {
         return false;
     }
+    if (battle.events.size() != 2 || battle.events.front().kind != BattleEventKind::Removed ||
+        battle.events.back().kind != BattleEventKind::BossBurst ||
+        battle.events.front().removalReason != RemovalReason::FieldOut ||
+        battle.events.back().removalReason != RemovalReason::FieldOut ||
+        battle.events.front().sequence != priorSequence + 1 || battle.events.back().sequence != priorSequence + 2 ||
+        battle.events.front().tick != 7 || battle.events.back().tick != 7 ||
+        battle.events.back().position != Position{913, 130} || battle.events.back().stoneId != 4) {
+        return false;
+    }
     battle.rngState = 493827156;
     if (!winBattle(battle) || !cardsMatch(battle, {"material|1|fire", "accuracy|1|", "hp|1|"}) ||
         !confirmBattleReward(battle, 10, "hp|1|") || !advanceBattleStage(battle, 10) ||
-        battle.stage != 11 || battle.stones.front().hp != 140 || battle.stones.back().boss) {
+        battle.stage != 11 || battle.stones.front().hp != 140 || battle.stones.back().boss || !battle.events.empty()) {
         return false;
     }
     std::erase_if(battle.stones, [](const StoneState& stone) { return stone.team == Team::Enemy; });
@@ -236,6 +262,74 @@ bool checkBoss() {
     battle.stage = 19;
     battle.rewardSelected = true;
     return advanceBattleStage(battle, 19) && battle.stones.back().boss && battle.stones.back().hp == 350;
+}
+
+bool checkCollisionEvents() {
+    using namespace altang;
+    BattleSettings settings;
+    settings.enemyCount = 2;
+    settings.hp = 10;
+    settings.noise = false;
+    BattleState battle{};
+    const std::vector<PlacementEdit> edits{{Team::Player, 1, {300, 300}}, {Team::Enemy, 1, {344, 300}}};
+    if (!startEditedBattle(Team::Player, settings, edits, battle) ||
+        !launchStone(battle, 1, 0, 1, true) || !applyBattleCommand(battle, BattleCommand::Pause)) {
+        return false;
+    }
+    stepBattleTick(battle);
+    if (!battle.events.empty() || battle.eventTick != 0 || !applyBattleCommand(battle, BattleCommand::Resume)) {
+        return false;
+    }
+    stepBattleTick(battle);
+    if (battle.events.size() != 2) {
+        return false;
+    }
+    const auto first = battle.events;
+    const auto& contact = first[0];
+    const auto& removal = first[1];
+    if (contact.kind != BattleEventKind::Contact || contact.position != Position{325, 300} ||
+        contact.stoneId != 1 || contact.otherStoneId != 4 || contact.sequence != 1 ||
+        removal.kind != BattleEventKind::Removed || removal.position != Position{345, 300} ||
+        removal.stoneId != 4 || removal.sequence != 2 || removal.removalReason != RemovalReason::Health ||
+        contact.tick != 1 || removal.tick != 1 || contact.stage != 1 || removal.round != 1 ||
+        removal.action != contact.action) {
+        return false;
+    }
+    if (!restartBattleRound(battle) || !battle.events.empty() || !launchStone(battle, 1, 0, 1, true)) {
+        return false;
+    }
+    stepBattleMotion(battle);
+    if (battle.events.size() != first.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < first.size(); ++i) {
+        auto replay = battle.events[i];
+        replay.sequence -= first.size();
+        if (replay != first[i]) {
+            return false;
+        }
+    }
+
+    // Exercise the same health-removal path with a boss so the burst carries the cause.
+    if (!restartBattleRound(battle) || !launchStone(battle, 1, 0, 1, true)) {
+        return false;
+    }
+    battle.stones[3].boss = true;
+    battle.stones[3].radius = 38;
+    battle.stones[3].position = {364, 300};
+    stepBattleTick(battle);
+    if (battle.events.size() != 3 || battle.events[1].kind != BattleEventKind::Removed ||
+        battle.events[2].kind != BattleEventKind::BossBurst ||
+        battle.events[2].removalReason != RemovalReason::Health ||
+        battle.events[2].position != battle.events[1].position || battle.events[2].tick != battle.events[1].tick) {
+        return false;
+    }
+
+    for (std::size_t i = 0; i < battleEventCapacity; ++i) {
+        battle.recordEvent(BattleEventKind::Contact, battle.stones.front());
+    }
+    return battle.events.size() == battleEventCapacity &&
+        battle.events.back().sequence - battle.events.front().sequence == battleEventCapacity - 1;
 }
 
 altang::BattleState materialBattle(altang::StoneMaterial material, int level) {
@@ -359,6 +453,10 @@ bool checkAreaAndActiveEffects() {
 int main() {
     if (!checkBoss()) {
         std::cerr << "Boss stats, response queue, summoning, replay, or rewards differ.\n";
+        return 1;
+    }
+    if (!checkCollisionEvents()) {
+        std::cerr << "Collision event positions, ordering, or deterministic replay differ.\n";
         return 1;
     }
     if (!checkContactEffects()) {

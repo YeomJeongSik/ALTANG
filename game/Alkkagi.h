@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -60,6 +61,8 @@ inline constexpr double motionStepSeconds = 1.0 / 120.0;
 struct Position {
     double x;
     double y;
+
+    bool operator==(const Position&) const = default;
 };
 
 struct BattleSettings {
@@ -142,6 +145,31 @@ struct ActionSlot {
     Team team;
 };
 
+enum class BattleEventKind { Contact, Removed, BossLaunch, BossSummon, BossBurst };
+enum class RemovalReason { None, Health, FieldOut };
+
+struct BattleEvent {
+    std::uint64_t sequence;
+    std::uint64_t tick;
+    std::size_t stage;
+    std::size_t round;
+    std::size_t action;
+    BattleEventKind kind;
+    std::size_t stoneId;
+    std::size_t otherStoneId;
+    Position position;
+    Position velocity;
+    double radius;
+    Team team;
+    StoneMaterial material;
+    bool boss;
+    RemovalReason removalReason;
+
+    bool operator==(const BattleEvent&) const = default;
+};
+
+inline constexpr std::size_t battleEventCapacity = 256;
+
 struct BattleState {
     Team currentTurn;
     BattlePhase phase;
@@ -179,6 +207,14 @@ struct BattleState {
     std::vector<std::array<std::size_t, 3>> materialContacts{};
     bool endAbilityApplied = false;
     BattleSettings settings{};
+    std::deque<BattleEvent> events{};
+    std::uint64_t eventSequence = 0;
+    std::uint64_t eventTick = 0;
+    std::uint64_t roundStartEventTick = 0;
+
+    void recordEvent(BattleEventKind kind, const StoneState& stone, std::size_t otherStoneId = 0,
+                     std::optional<Position> position = std::nullopt, RemovalReason reason = RemovalReason::None);
+    void recordRemoval(const StoneState& stone, RemovalReason reason);
 };
 
 bool isOutsideBattlefield(Position center);
