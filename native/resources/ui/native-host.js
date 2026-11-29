@@ -2,7 +2,7 @@
 globalThis.__nativeErrors=[];
 addEventListener('error',e=>__nativeErrors.push(String(e.message)));
 addEventListener('unhandledrejection',e=>__nativeErrors.push(String(e.reason?.message||e.reason)));
-const NativeHost={call(request){if(['view','preview-material','rig-preview'].includes(request.op)&&NativePixels.buffer)request={...request,pixelBuffer:NativePixels.id};const reply=JSON.parse(chrome.webview.hostObjects.sync.altang.request(JSON.stringify(request)));if(!reply.ok)throw Error(reply.error||'Native request failed');return reply;}};
+const NativeHost={call(request){if(['view','preview-material','rig-preview'].includes(request.op)&&NativePixels.buffer)request={...request,pixelBuffer:NativePixels.id};const reply=JSON.parse(chrome.webview.hostObjects.sync.altang.request(JSON.stringify(request)));if(!reply.ok)throw Error(reply.error||'Native request failed');if(Number.isSafeInteger(reply.generation))this.generation=reply.generation;return reply;}};
 NativeHost.call({op:'pixel-init'});
 // Presentation fields follow Project-ALTANG's NativeGame reward snapshot.
 function nativeRewardState(frame){
@@ -36,10 +36,8 @@ function nativeRewardState(frame){
 }
 function nativeBaselineGame(input={}){
   const start=NativeSceneStart.build(input),options=start.options;
-  const supportedMode=options.mode===undefined||options.mode==='normal'||(start.settings&&options.mode==='material');
-  if(!supportedMode||options.localTwoPlayer||options.randomPlacement||options.customPriority||
-     (!start.settings&&options.difficulty&&options.difficulty!=='medium'))throw Error('현재 설정으로는 Native 전투를 시작할 수 없습니다.');
-  const request={op:'begin-game',seed:options.seed,sceneBindings:start.sceneBindings};
+  NativeModes.validate(options);
+  const request={op:'begin-game',seed:options.seed,sceneBindings:start.sceneBindings,preserveCurrent:options.mode==='material'&&typeof game!=='undefined'&&game?.nativeBaseline&&game.s.mode==='normal'};
   if(start.settings)Object.assign(request,{settings:start.settings,placements:start.placements});
   const view=new AlkkagiCore.Game(options),initial=NativeHost.call(request);
   view.nativeVisualSource=input?.sceneObjects?input:null;
@@ -57,7 +55,8 @@ function nativeBaselineGame(input={}){
     const templates={P:view.s.units.filter(u=>u.side==='P'),E:view.s.units.filter(u=>u.side==='E')},next=new Map();
     if(replacement){view.nativeNumbers.clear();view.nativeCounts={P:0,E:0};}
     const units=frame.units.map(record=>{
-      if(!view.nativeNumbers.has(record.id))view.nativeNumbers.set(record.id,++view.nativeCounts[record.side]);
+      if(Number.isSafeInteger(record.number)&&record.number>0){view.nativeNumbers.set(record.id,record.number);view.nativeCounts[record.side]=Math.max(view.nativeCounts[record.side],record.number);}
+      else if(!view.nativeNumbers.has(record.id))view.nativeNumbers.set(record.id,++view.nativeCounts[record.side]);
       const number=view.nativeNumbers.get(record.id),old=!replacement&&view.nativeUnits.get(record.id);
       const unit=old||{...templates[record.side][number-1],number,vx:0,vy:0,mat:'none',buffs:{push:0,resist:0},corrosion:null,shock:null};
       Object.assign(unit,record,{number,nativeMaxHP:record.maxHP,baseHP:record.baseHP??record.maxHP});next.set(record.id,unit);return unit;
@@ -113,7 +112,7 @@ function nativeBaselineGame(input={}){
   view.useActive=type=>view.progressionCommand('UseActive',{type,actorId:view.s.actorId});
   view.restartStage=()=>false;
   view.step=()=>{};view.launch=()=>view.queueNative('Fire');view.launchTimed=view.launch;
-  view.pause=()=>view.s.paused?false:view.queueNative('Pause');view.resume=()=>view.s.paused?view.queueNative('Resume'):false;
+  view.pause=()=>{if(view.nativeGeneration!==NativeHost.generation){view.s.paused=true;return false;}return view.s.paused?false:view.queueNative('Pause');};view.resume=()=>view.s.paused?view.queueNative('Resume'):false;
   view.applyNativeFrame(initial);return view;
 }
 function nativeFrame(width,height,mode,overlayOnly=false,visual={}){

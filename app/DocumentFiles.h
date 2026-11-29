@@ -31,8 +31,8 @@ public:
             auto work=std::make_unique<Work>();auto* data=work.get();data->id=id;data->action=action;data->path=*path;data->scope=canonical(scope);
             const auto base=boundGeneration_==generation?store_:nullptr;
             const auto expected=action=="save"&&*path==path_&&boundGeneration_==generation?std::optional{hash_}:std::optional<std::string>{};
-            const bool inspect=action!="open"&&!expected;auto project=std::move(request["project"]);
-            data->thread=std::jthread([data,base,expected,inspect,project=std::move(project)](std::stop_token stop)mutable{
+            const bool inspect=action!="open"&&!expected;auto project=std::move(request["project"]);auto drafts=request.value("recoveryDrafts",Json(nullptr));
+            data->thread=std::jthread([data,base,expected,inspect,project=std::move(project),drafts=std::move(drafts)](std::stop_token stop)mutable{
                 try{
                     if(stop.stop_requested())throw std::runtime_error("PROJECT_IO_CANCELLED");
                     if(data->action=="open"){
@@ -41,6 +41,7 @@ public:
                     }else{
                         auto store=base?std::make_shared<ProjectStore>(*base):std::make_shared<ProjectStore>(std::move(project));
                         if(base)store->commit(store->prepareReplacement(std::move(project)));
+                        store->setRecoveryDrafts(std::move(drafts));
                         const auto capture=store->captureSave(false,stop);auto target=expected;if(inspect&&std::filesystem::exists(data->path))target=hashFile(data->path,packageLimit,stop);
                         atomicSave(data->path,capture.bytes,target,stop);data->saved=true;data->hash=capture.hash;store->completeSave(capture);data->store=std::move(store);
                     }
@@ -56,7 +57,7 @@ public:
         if(!work_||work_->id!=id)throw std::runtime_error("PROJECT_IO_CLOSED");std::unique_lock lock(work_->mutex);if(!work_->done)return {{"ok",true},{"pending",true}};
         Json reply={{"ok",work_->error.empty()||work_->saved},{"pending",false},{"id",id},{"saved",work_->saved}};
         if(!work_->error.empty()&&!work_->saved)reply["error"]=work_->error;
-        else{reply["hash"]=work_->hash;reply["loaded"]=work_->action=="open";if(work_->action=="open")reply["project"]=std::move(work_->project);completion_=Completion{id,work_->hash,work_->action,work_->path,work_->store};}
+        else{reply["hash"]=work_->hash;reply["loaded"]=work_->action=="open";if(work_->action=="open"){reply["project"]=std::move(work_->project);reply["recoveryDrafts"]=work_->store->recoveryDrafts();}completion_=Completion{id,work_->hash,work_->action,work_->path,work_->store};}
         lock.unlock();work_.reset();return reply;
     }
     void accept(const std::string& id,bool accepted,const std::string& generation){

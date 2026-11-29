@@ -10,7 +10,11 @@ const NativeSceneStart={
     return {row:{masterId:material.masterId,values,settings:material.bundle.renderSettings,graph:{...material.bundle.graph,layout:undefined}},images};
   },
   build(input){
-    if(!Array.isArray(input?.sceneObjects))return {options:input,placements:[],sceneBindings:{meshes:[],stones:[],field:null}};
+    if(!Array.isArray(input?.sceneObjects)){
+      const settings={mode:input.mode||'normal',difficulty:input.difficulty||'medium'};
+      if(settings.mode==='material')Object.assign(settings,{material:input.material,level:input.level,playerCount:input.startCounts?.P,noise:input.noise,hp:input.hp,resistance:input.resistance,push:input.push,maxSpeed:input.config?.vmax,damping:input.config?.damping,restitution:input.config?.restitution});
+      return {options:input,settings,placements:[],sceneBindings:{meshes:[],stones:[],field:null}};
+    }
     const options=AlkkagiProject.options(input),definition=AlkkagiProject.definition(input),world=SceneProject.world(input);
     AlkkagiProject.validate(definition,input);
     const placements=(definition.placements||[]).map(row=>{

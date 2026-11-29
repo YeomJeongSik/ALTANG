@@ -63,6 +63,8 @@ public:
     Snapshot snapshot() const { if(!project_)project_=restore(state_);return project_; }
     Snapshot savedSnapshot() const { return restore(savedState_); }
     const Json& sourceEnvelope()const noexcept{return sourceEnvelope_;}
+    void setRecoveryDrafts(Json drafts);
+    Json recoveryDrafts()const;
     std::uint64_t revision() const noexcept { return revision_; }
     std::uint64_t generation() const noexcept { return generation_; }
     bool dirty() const noexcept { return savedState_ != state_; }

@@ -1,2 +1,3 @@
 /native/third_party/** -text -whitespace
 /reference/** -text -whitespace
+/native/resources/examples/*.altang -text -whitespace

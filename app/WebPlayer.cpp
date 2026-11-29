@@ -134,6 +134,9 @@ struct State:std::enable_shared_from_this<State> {
     DocumentFiles files;
     DocumentPause ioPause;
     bool battleStarted{};
+    struct ParkedBattle{BattleState battle;std::uint64_t generation,ticks;double remainder;std::string reward;Json bindings;std::shared_ptr<const EnvironmentData> environment;BattlePresentation presentation;};
+    std::optional<ParkedBattle> parked;std::string activeMode="normal";
+    Json activeBindings={{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}};std::shared_ptr<const EnvironmentData> activeEnvironment;
     std::string confirmedRewardKey;
     std::uint64_t battleTicks{};
     double tickRemainder{};
@@ -280,7 +283,7 @@ struct State:std::enable_shared_from_this<State> {
         if(op=="file-cancel"){files.cancel(request.at("id").get<std::string>());return {{"ok",true}};}
         if(op=="file-accept"){
             const bool accepted=request.at("accepted").get<bool>();files.accept(request.at("id").get<std::string>(),accepted,request.at("generation").get<std::string>());
-            if(accepted&&request.value("loaded",false)){ioPause.replaced();battleStarted=false;commands.begin();effects.begin(commands.generation());confirmedRewardKey.clear();if(scene)scene->setBindings(Json{{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}});}
+            if(accepted&&request.value("loaded",false)){ioPause.replaced();battleStarted=false;commands.begin();effects.begin(commands.generation());confirmedRewardKey.clear();parked.reset();activeBindings={{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}};activeEnvironment.reset();if(scene)scene->setBindings(activeBindings);}
             return {{"ok",true}};
         }
         if(op=="window-close"){closing=true;return {{"ok",true}};}
@@ -290,6 +293,11 @@ struct State:std::enable_shared_from_this<State> {
         if(op=="asset-cancel"){assets.cancel(request.at("id").get<std::string>());return {{"ok",true}};}
         if(op=="asset-reset"){assets.reset();if(scene)scene->resetPreview();return {{"ok",true}};}
         if(op=="pixel-init")return initPixels();
+        if(op=="graphics-pause"||op=="graphics-recover"){
+            if(ioPause.active())throw std::runtime_error("NATIVE_RECOVERY_BUSY");
+            commands.take();if(battleStarted)applyBattleCommand(battle,BattleCommand::Pause);
+            if(op=="graphics-recover"){ensureScene();scene->recover();}return snapshot();
+        }
         if(op=="rig-preview"){auto model=assets.model(request.at("id").get<std::string>());if(request.contains("sourceSHA256")&&request.at("sourceSHA256")!=model->sourceSHA256)throw std::runtime_error("RIG_SOURCE_MISMATCH");ensureScene();const auto output=pixelDestination(request);return finishPixels(scene->rigPreview(std::move(model),request,output),output);}
         if(op=="battle-visual"){
             if(request.at("generation")!=commands.generation()||!battleStarted)throw std::runtime_error("BATTLE_VISUAL_STALE");
@@ -370,9 +378,17 @@ struct State:std::enable_shared_from_this<State> {
             auto next = request.contains("settings") || request.contains("placements") ?
                 sceneBattle(request) : baselineBattle(request.value("seed", defaultBattleSeed));
             const Json bindings=request.value("sceneBindings",Json{{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}});
+            const auto mode=request.value("settings",Json::object()).value("mode",std::string("normal"));
+            std::optional<ParkedBattle> suspended;if(mode=="material"&&request.value("preserveCurrent",false)&&battleStarted&&activeMode=="normal"){suspended=ParkedBattle{battle,commands.generation(),battleTicks,tickRemainder,confirmedRewardKey,activeBindings,activeEnvironment,presentation};suspended->battle.paused=true;}
             if(!scene&&(!bindings.at("meshes").empty()||!bindings.at("stones").empty()||!bindings.at("field").is_null()||(bindings.contains("environment")&&!bindings.at("environment").is_null())))ensureScene();
-            if(scene)scene->setBindings(bindings,assets.environment(bindings));
+            const auto environmentData=assets.environment(bindings);if(scene)scene->setBindings(bindings,environmentData);
+            activeBindings=bindings;activeEnvironment=environmentData;activeMode=mode;if(suspended)parked=std::move(suspended);else if(mode=="normal")parked.reset();
             beginBattle(std::move(next));
+        }
+        if(op=="activate-game"){
+            if(ioPause.active()||!parked||request.at("generation")!=parked->generation)throw std::runtime_error("BATTLE_CHECKPOINT_STALE");
+            if(scene)scene->setBindings(parked->bindings,parked->environment);
+            auto saved=std::move(*parked);parked.reset();beginBattle(std::move(saved.battle));battleTicks=saved.ticks;tickRemainder=saved.remainder;confirmedRewardKey=std::move(saved.reward);activeBindings=std::move(saved.bindings);activeEnvironment=std::move(saved.environment);activeMode="normal";presentation=std::move(saved.presentation);presentation.restoreScope(commands.generation());effects.restore(commands.generation(),battle,double(battleTicks)*motionStepSeconds);return snapshot();
         }
         if (op == "restart-round") {
             if (!battleStarted || !restartBattleRound(battle)) {

@@ -16,6 +16,9 @@ def build(source,output):
     engine=engine.replace(load,"function loadProjectCandidate(candidate,{preserveBackground=true}={}){try{const ticket=beginProjectLoad();if(!preserveBackground)ticket.keepBackground=false;",1)
     engine=engine.replace('function canAim(){','function canAim(){if(game?.nativeBaseline&&!game.nativeConnected)return false;',1)
     engine=engine.replace('new Render3D.View(canvas3D,legacyResources())','new NativeBaselineView(canvas3D,legacyResources())')
+    activate="cancelAim();game=savedNormal;savedNormal=null;resetUI();"
+    if engine.count(activate)!=1:raise ValueError('EXPERIMENT_RETURN_ANCHOR')
+    engine=engine.replace(activate,"cancelAim();if(savedNormal.nativeBaseline)savedNormal.applyNativeFrame(NativeHost.call({op:'activate-game',generation:savedNormal.nativeGeneration}),{force:true});game=savedNormal;savedNormal=null;resetUI();",1)
     tick_start=engine.index('function tickAlkkagi(time,delta){');tick_end=engine.index('\n}',tick_start)+2
     engine=engine[:tick_start]+"function tickAlkkagi(time,delta){if(game?.nativeBaseline&&activeTab===3&&!document.hidden&&!showSetup&&activeEditor==='none'&&!window.SceneWorkspace?.enabled&&game.pullNative()){boardDirty=true;updateSounds();NativeUI.refresh(game);}NativeBattleAudio.sync(game);return false;}"+engine[tick_end:]
     speed='<div>속력<strong>'
@@ -86,11 +89,16 @@ class NativeBaselineView extends Render3D.View {
     if renderer.count(bounds)!=1:raise ValueError('BRIDGE_FIELD_BOUNDS_ANCHOR')
     renderer=renderer.replace(bounds,"const bounds=this.visualField.nativeLinked?[this.visualField.mainBounds]:['High','Medium','Low'].map(t=>this.sceneMaterials.visualPlan.meshes.get('field')[t].bounds)",1)
     text=text[:renderer_start]+renderer+text[renderer_end:]
-    text=text.replace(tag,'<script src="native-scene-game.js"></script><script src="native-scene-start.js"></script><script src="native-pixels.js"></script><script src="native-host.js"></script><script src="native-battle-visual.js"></script><script src="native-ui.js"></script>\n'+tag,1)
+    scene_start=text.index('<script id="scene-editor-script">')+len('<script id="scene-editor-script">');scene_end=text.index('</script>',scene_start);scene=text[scene_start:scene_end]
+    scene_return='return Object.assign(state,{applyAgentTicket,'
+    if scene.count(scene_return)!=1:raise ValueError('SCENE_RECOVERY_ANCHOR')
+    scene=scene.replace(scene_return,"return Object.assign(state,{recoveryVisualRole(value){if(value!==undefined)visualDraft={role:value};return visualDraft?.role||'defaultStone';},applyAgentTicket,",1)
+    text=text[:scene_start]+scene+text[scene_end:]
+    text=text.replace(tag,'<script src="native-scene-game.js"></script><script src="native-scene-start.js"></script><script src="native-pixels.js"></script><script src="native-capabilities.js"></script><script src="native-host.js"></script><script src="native-battle-visual.js"></script><script src="native-ui.js"></script>\n'+tag,1)
     from patch_scene_bindings import patch
     text=patch(text)
     text=text.replace('</head>','<script>document.documentElement.classList.add("native-starting");</script><link rel="stylesheet" href="native-play.css">\n</head>',1)
-    text=text.replace('</body>','<script src="native-play.js"></script><script src="native-input.js"></script><script src="native-preview.js"></script><script src="native-assets.js"></script><script src="native-project.js"></script><script src="native-audio.js"></script><script src="native-startup.js"></script>\n</body>',1)
+    text=text.replace('</body>','<script src="native-play.js"></script><script src="native-input.js"></script><script src="native-preview.js"></script><script src="native-assets.js"></script><script src="native-project.js"></script><script src="native-recovery.js"></script><script src="native-audio.js"></script><script src="native-startup.js"></script>\n</body>',1)
     output.parent.mkdir(parents=True,exist_ok=True);encoded=text.encode('utf-8');output.write_bytes(encoded)
     (output.parent/'native-ui-manifest.json').write_text(json.dumps({'sourceSHA256':SOURCE_SHA,'nativeUISHA256':hashlib.sha256(encoded).hexdigest(),'scope':'Play/settings/HUD/Scene/material/node UI','backend':'WebView2 UI; native battle rules and OpenGL view','runtimeRequiresPrototypeSource':False},indent=2)+'\n',encoding='utf-8')
 if __name__=='__main__':

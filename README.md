@@ -41,3 +41,9 @@ cmake --build --preset cpu
 | GLEW | 2.2.0 | [LICENSE.txt](https://github.com/nigels-com/glew/blob/glew-2.2.0/LICENSE.txt) |
 
 A·B의 작업 경계와 게임 데이터는 [공통 개발 규격](document/공통_개발_규격.md)을 참고합니다.
+
+현재 Web UI와 Native 연결의 지원 범위는 [039f 대응표](document/039f_복구_모드_예제_39a_대응.md)를 참고합니다. 일반 게임은 쉬움·보통·어려움, 재질 실험은 아군 1~10개와 적군 2개를 지원합니다. 재질 실험에서 보관한 일반 전투로 돌아오면 일시정지 상태로 복원합니다.
+
+그래픽 장애나 미적용 입력이 있을 때 프로젝트 저장은 검증된 문서와 입력 초안을 함께 보존합니다. 그래픽을 복구한 뒤 파일을 다시 열고 초안을 적용하거나 취소합니다. 진행 전투와 Undo 이력은 파일 저장 범위에 포함하지 않습니다.
+
+실행 자원의 `examples/`에 [재질 편집 예제](native/resources/examples/native-editor-ui.altang)와 [Scene 알까기 연결 예제](native/resources/examples/scene-alkkagi-demo.altang)가 포함됩니다. 프로젝트 불러오기에서 선택합니다. 이 예제들은 r12 원본 바이트를 유지합니다.

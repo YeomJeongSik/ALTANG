@@ -8,6 +8,7 @@ namespace altang {
 class BattleEffects {
 public:
     void begin(std::uint64_t generation);
+    void restore(std::uint64_t generation,const BattleState& battle,double clock);
     void advance(double seconds);
     void before(const BattleState& battle);
     void after(const BattleState& battle,double clock);

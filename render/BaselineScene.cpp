@@ -59,6 +59,7 @@ struct BaselineScene::Impl {
     std::map<std::string,Bound> boundStones;
     std::optional<Bound> visualField;std::map<std::string,Bound> visualStones;std::map<std::string,bool> geometryLods;Json models=Json::object(),lodsUsed=Json::object();
     std::map<std::string,std::shared_ptr<Mesh>> visualMeshes;
+    Json sourceBindings={{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}},sourceVisual=nullptr;std::shared_ptr<const EnvironmentData> sourceEnvironment;
     SceneView lighting,lastView;GameCamera camera;EffectLods lods;std::uint64_t cameraGeneration{};double cameraClock{};
     Json bindings={{"field",false},{"roles",Json::array()},{"meshes",0}};
     explicit Impl(const std::filesystem::path& resources):renderer(resources),resources(resources){
@@ -136,7 +137,7 @@ void BaselineScene::setBindings(const Json& definition,std::shared_ptr<const Env
         else{const auto side=row.at("side").get<std::string>();const auto number=row.at("number").get<int>();require((side=="P"||side=="E")&&number>=1&&number<=10,"SCENE_STONE_ROLE");key=side+":"+std::to_string(number);}
         require(!stones.contains(key),"SCENE_DUPLICATE_ROLE");auto bound=surface(row);if(visual&&row.contains("medium")){bound.medium=std::make_shared<Impl::Bound>(surface(row.at("medium")));require(bound.medium->surfaces.size()==bound.surfaces.size()&&bound.medium->sceneModel==bound.sceneModel,"SCENE_LOD_LAYOUT");for(int c=0;c<4;c++)for(int r=0;r<4;r++)require(std::abs(bound.model[c][r]-bound.medium->model[c][r])<1e-6f,"SCENE_LOD_MODEL");}stones.emplace(key,std::move(bound));roles.push_back(key);
     }
-    if(visual){impl_->visualField.swap(field);impl_->visualStones.swap(stones);impl_->visualMeshes.swap(meshes);return;}
+    if(visual){auto source=definition;impl_->visualField.swap(field);impl_->visualStones.swap(stones);impl_->visualMeshes.swap(meshes);impl_->sourceVisual.swap(source);return;}
     SceneView lighting;
     if(definition.contains("lights")){
         const auto& l=definition.at("lights");auto vector=[](const Json& a){require(a.is_array()&&a.size()==3,"SCENE_LIGHT");glm::vec3 v;for(int c=0;c<3;++c){v[c]=a[c].get<float>();require(std::isfinite(v[c])&&std::abs(v[c])<=1000000,"SCENE_LIGHT");}return v;};
@@ -150,7 +151,7 @@ void BaselineScene::setBindings(const Json& definition,std::shared_ptr<const Env
         require(std::isfinite(environmentView.rotation)&&std::abs(environmentView.rotation)<=360000&&std::isfinite(environmentView.exposure)&&std::abs(environmentView.exposure)<=16,"ENVIRONMENT_DISPLAY_RANGE");
     }
     Json info={{"environment",bool(environment)},{"field",bool(field)},{"roles",roles},{"meshes",meshes.size()},{"images",images.size()},{"backend","OpenGL PBR"},{"digest",sha256(canonical(definition))}};
-    impl_->boundField.swap(field);impl_->boundStones.swap(stones);impl_->bindings.swap(info);impl_->lighting=lighting;impl_->environment.swap(environment);impl_->environmentView=environmentView;
+    auto source=definition;impl_->boundField.swap(field);impl_->boundStones.swap(stones);impl_->bindings.swap(info);impl_->lighting=lighting;impl_->environment.swap(environment);impl_->environmentView=environmentView;impl_->sourceBindings.swap(source);impl_->sourceEnvironment=std::move(decoded);impl_->sourceVisual=nullptr;
     impl_->visualField.reset();impl_->visualStones.clear();impl_->visualMeshes.clear();impl_->geometryLods.clear();
 }
 Json BaselineScene::bindingInfo()const{return impl_->bindings;}
@@ -222,6 +223,10 @@ std::optional<std::array<double,2>> BaselineScene::logicalPoint(double x,double 
 
 namespace altang {
 void BaselineScene::resetPreview(){impl_->preview.reset();impl_->previewImages.clear();impl_->previewImageRows=Json::array();impl_->rigMesh.reset();impl_->rigModel.reset();impl_->rigPose.reset();impl_->rigPoseKey.clear();impl_->previewOwner=0;}
+void BaselineScene::recover(){
+    auto candidate=std::make_unique<BaselineScene>(impl_->resources);candidate->setBindings(impl_->sourceBindings,impl_->sourceEnvironment);
+    if(!impl_->sourceVisual.is_null())candidate->setBindings(impl_->sourceVisual,{},true);impl_.swap(candidate->impl_);
+}
 Json BaselineScene::materialCall(const Json& request,std::span<std::uint8_t> output){
     auto& p=*impl_;const auto op=request.at("op").get<std::string>();
     if(op=="preview-close"){if(request.value("owner",0ull)==p.previewOwner)resetPreview();return {{"ok",true}};}

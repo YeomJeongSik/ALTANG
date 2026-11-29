@@ -16,6 +16,7 @@ struct BattleHud {
 class BattlePresentation {
 public:
     Json update(const BattleState& battle,const BattleHud& hud,std::uint64_t generation);
+    void restoreScope(std::uint64_t generation){generation_=generation;revision_=0;previous_=nullptr;}
 private:
     std::uint64_t generation_{},revision_{};
     Json previous_;

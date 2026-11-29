@@ -23,6 +23,7 @@ public:
     Json bindingInfo() const;
     Json materialCall(const Json& request,std::span<std::uint8_t> output={});
     void resetPreview();
+    void recover();
     Json rigPreview(std::shared_ptr<const ModelAsset> model,const Json& request,std::span<std::uint8_t> output={});
     void render(std::span<const DisplayStone> stones,bool threeD,int width,int height,bool overlayOnly=false,const Json* state=nullptr,const Json& options=Json::object());
     BaselineCamera camera(bool threeD,int width,int height)const;

@@ -8,6 +8,7 @@
 namespace altang {
 namespace {constexpr const char* materialNames[]{"none","fire","water","glass","rock","ice","electric"};}
 void BattleEffects::begin(std::uint64_t generation){generation_=generation;clock_=settleUntil_=0;lastCore_=sequence_=0;previousCount_=0;events_.clear();sounds_.clear();soundScope_={};}
+void BattleEffects::restore(std::uint64_t generation,const BattleState& battle,double clock){begin(generation);clock_=clock;lastCore_=battle.eventSequence;}
 void BattleEffects::sound(const BattleState& battle,std::size_t id,StoneMaterial material,double clock){
     const std::array scope{battle.round,battle.actionIndex,battle.materialBattle.action};if(scope!=soundScope_){soundScope_=scope;sounds_.clear();}
     if(material==StoneMaterial::None||!sounds_.emplace(id,material).second)return;
