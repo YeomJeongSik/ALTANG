@@ -50,7 +50,7 @@ Json BattlePresentation::update(const BattleState& battle,const BattleHud& hud,s
         const auto material=static_cast<unsigned>(stone.material);
         if(!std::isfinite(maxHP)||maxHP<=0||material>=std::size(materials))throw std::runtime_error("PRESENTATION_GROWTH");
         if(!hud.connected&&!actor&&stone.team==battle.currentTurn)actor=stone.id;
-        units.push_back({{"id",stone.id},{"number",numbers.at(stone.id)},{"side",stone.team==Team::Player?"P":"E"},{"x",stone.position.x},{"y",stone.position.y},{"r",stone.radius},{"vx",stone.velocity.x},{"vy",stone.velocity.y},{"hp",stone.hp},{"maxHP",maxHP},{"baseHP",stone.baseHP},{"baseR",stone.baseResistance},{"baseK",stone.basePush},{"priority",stone.priority},{"mat",materials[material]},{"boss",stone.boss},{"bornRound",stone.bornRound},{"activeUsed",stone.activeUsed},{"buffs",{{"push",stone.pushBuff},{"resist",stone.resistBuff}}},{"growth",stone.rockGrowth}});
+        units.push_back({{"id",stone.id},{"number",numbers.at(stone.id)},{"side",stone.team==Team::Player?"P":"E"},{"x",stone.position.x},{"y",stone.position.y},{"r",stone.radius},{"vx",stone.velocity.x},{"vy",stone.velocity.y},{"hp",stone.hp},{"maxHP",maxHP},{"baseHP",stone.baseHP},{"baseR",stone.baseResistance},{"baseK",stone.basePush},{"priority",stone.priority},{"mat",materials[material]},{"boss",stone.boss},{"bornRound",stone.bornRound},{"activeUsed",stone.activeUsed},{"buffs",{{"push",stone.pushBuff},{"resist",stone.resistBuff}}},{"growth",stone.rockGrowth},{"shock",stone.shock?Json{{"untilAction",stone.shock->expiresAfterAction}}:Json(nullptr)},{"corrosion",stone.corrosionTier?Json{{"tier",stone.corrosionTier},{"expires",stone.corrosionExpires}}:Json(nullptr)}});
     }
     if(actor&&!live.contains(actor))throw std::runtime_error("PRESENTATION_ACTOR");
     Json queue = Json::array();
@@ -59,6 +59,7 @@ Json BattlePresentation::update(const BattleState& battle,const BattleHud& hud,s
     }
     Json data={{"generation",generation},{"first",battle.currentTurn==Team::Player?"P":"E"},{"actorId",actor},{"phase",hud.phase},{"paused",hud.paused},{"gameplayConnected",hud.connected},{"angle",hud.angle},{"power",hud.power},{"clock",hud.clock},{"tick",hud.tick},{"round",battle.round},{"queue",std::move(queue)},{"cursor",battle.actionIndex},{"gauge",{{"marker",hud.marker},{"center",hud.center},{"halfWidth",hud.halfWidth},{"power",hud.power}}},{"units",std::move(units)}};
     data["progression"]=rewardView(battle,hud);
+    data.update(hud.visual);
     const bool changed=replacement||data!=previous_;
     if(changed){if(!replacement&&revision_>=9007199254740991ull)throw std::runtime_error("PRESENTATION_REVISION_LIMIT");previous_=data;numbers_=std::move(numbers);counts_=counts;generation_=generation;revision_=replacement?1:revision_+1;}
     data["revision"]=revision_;data["ok"]=true;return data;

@@ -1,5 +1,6 @@
 #include "BaselineScene.h"
 #include "SurfaceMaterial.h"
+#include "Effects.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
@@ -16,7 +17,7 @@ struct BaselineScene::Impl {
     struct Bound {std::shared_ptr<Mesh> mesh;glm::mat4 model{1};std::vector<Surface> surfaces;};
     std::optional<Bound> boundField;
     std::map<std::string,Bound> boundStones;
-    SceneView lighting;
+    SceneView lighting,lastView;GameCamera camera;EffectLods lods;std::uint64_t cameraGeneration{};double cameraClock{};
     Json bindings={{"field",false},{"roles",Json::array()},{"meshes",0}};
     explicit Impl(const std::filesystem::path& resources):renderer(resources){
         stone=std::make_shared<Mesh>(stoneMesh());
@@ -92,10 +93,19 @@ void BaselineScene::setBindings(const Json& definition){
     impl_->boundField.swap(field);impl_->boundStones.swap(stones);impl_->bindings.swap(info);impl_->lighting=lighting;
 }
 Json BaselineScene::bindingInfo()const{return impl_->bindings;}
-void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int width,int height,bool overlayOnly){
+void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int width,int height,bool overlayOnly,const Json* state){
     require(width>=64&&height>=64&&width<=1920&&height<=1080&&(!overlayOnly||!threeD)&&stones.size()<=20,"BASELINE_SIZE");
     auto& p=*impl_;if(!p.target||p.target->width()!=width||p.target->height()!=height)p.target=p.renderer.prepareTarget(width,height);
     SceneView view=p.lighting;view.eye=threeD?glm::vec3(7,9,9):glm::vec3(0,10,0);view.target={0,0,0};view.orthographic=!threeD;view.span=overlayOnly?9.6f:10.2f;view.shadow=threeD;view.background=overlayOnly?glm::vec4(0):glm::vec4(.07,.10,.15,1);
+    if(threeD&&state){
+        Json cameraState=*state;cameraState["stage"]=state->at("progression").at("stage");
+        const auto generation=state->at("generation").get<std::uint64_t>();const double clock=state->value("visualClock",state->at("clock").get<double>());
+        const bool reset=generation!=p.cameraGeneration;std::optional<BossCamera> boss;
+        const auto cinematic=state->value("presentation",Json::object());if(cinematic.value("active",false))boss=BossCamera{cinematic.at("x"),cinematic.at("y"),38,cinematic.at("id")};
+        const auto camera=p.camera.update(cameraState,std::max(0.0,clock-p.cameraClock),state->at("paused"),reset,false,boss,double(width)/height);
+        view.eye=camera.eye;view.target=camera.target;view.offset=camera.offset;p.cameraGeneration=generation;p.cameraClock=clock;
+    }
+    p.lastView=view;
     std::vector<RenderItem> items;
     const auto append=[&](const Impl::Bound& bound,const glm::mat4& model){for(std::size_t slot=0;slot<bound.surfaces.size();++slot)items.push_back({bound.mesh.get(),model,bound.surfaces[slot],nullptr,static_cast<std::uint32_t>(slot)});};
     if(p.boundField)append(*p.boundField,p.boundField->model);
@@ -108,8 +118,28 @@ void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int 
         const auto model=glm::translate(glm::mat4(1),gameWorld(stone.x,stone.y,.015))*glm::scale(glm::mat4(1),glm::vec3(float(stone.radius*.01)));
         Surface material;material.color=stone.enemy?glm::vec4(.10,.13,.18,1):glm::vec4(.88,.91,.95,1);items.push_back({p.stone.get(),model,material});
     }
-    p.renderer.render(*p.target,items,view);
+    EffectGeometry geometry;std::vector<EffectBatch> batches;
+    if(state){Json visual=*state;visual["stage"]=state->at("progression").at("stage");std::vector<EffectSample> samples;
+        const auto& ages=state->at("effectAges");for(const auto& e:state->at("effects")){const auto key=std::to_string(e.value("nativeSequence",0ull));samples.push_back({&e,ages.value(key,0.0)});}
+        static const auto falling=stoneMesh(true);geometry=buildEffects(visual,samples,view,width,height,falling,p.lods,state->at("presentation").value("active",false));
+        batches={{geometry.ground,false,false,true,true},{geometry.particles,false,false,true},{geometry.additive,false,true,true},{geometry.outside,false,false,false},{geometry.outsideAdditive,false,true,false}};
+    }
+    p.renderer.render(*p.target,items,view,batches);
 }
 void BaselineScene::present(int width,int height)const{require(bool(impl_->target),"BASELINE_NOT_RENDERED");impl_->renderer.present(*impl_->target,width,height);}
 std::vector<unsigned char> BaselineScene::pixels()const{require(bool(impl_->target),"BASELINE_NOT_RENDERED");std::vector<unsigned char> pixels(std::size_t(impl_->target->width())*impl_->target->height()*4);impl_->target->pixels(pixels,true);return pixels;}
+}
+
+namespace altang {
+BaselineCamera BaselineScene::camera(bool threeD,int width,int height)const{
+ if(!threeD)return baselineCamera(false,width,height);
+ const auto [projection,view]=viewMatrices(impl_->lastView,width,height);const auto inverse=glm::inverse(view);return {projection,view,impl_->lastView.eye,glm::vec3(inverse[0]),glm::vec3(inverse[1])};
+}
+std::optional<std::array<double,2>> BaselineScene::logicalPoint(double x,double y,int width,int height)const{
+ if(!std::isfinite(x)||!std::isfinite(y)||x<0||y<0||x>width||y>height)return {};
+ const auto c=camera(true,width,height);const auto inverse=glm::inverse(c.projection*c.view);
+ auto a=inverse*glm::vec4(float(2*x/width-1),float(1-2*y/height),-1,1),b=inverse*glm::vec4(float(2*x/width-1),float(1-2*y/height),1,1);a/=a.w;b/=b.w;
+ const auto direction=glm::vec3(b-a);if(std::abs(direction.y)<1e-7f)return {};const float t=-a.y/direction.y;if(t<0||t>1)return {};const auto p=glm::vec3(a)+direction*t;
+ const double lx=480+p.x*100,ly=300+p.z*100;if(lx<0||ly<0||lx>960||ly>600)return {};return std::array{lx,ly};
+}
 }

@@ -11,6 +11,7 @@ struct BattleHud {
     double angle{270},power{.5},clock{},marker{.5},center{.5},halfWidth{.07};
     std::uint64_t tick{};
     std::string rewardKey;
+    Json visual=Json::object();
 };
 class BattlePresentation {
 public:

@@ -5,6 +5,7 @@
 #include "Json.h"
 #include "app/GameInput.h"
 #include "app/BattlePresentation.h"
+#include "app/BattleEffects.h"
 #include <glm/gtc/type_ptr.hpp>
 #include "platform/InputRouter.h"
 #include <algorithm>
@@ -123,6 +124,7 @@ struct State:std::enable_shared_from_this<State> {
     InputRouter input;
     GameInput commands;
     BattlePresentation presentation;
+    BattleEffects effects;
     bool battleStarted{};
     std::string confirmedRewardKey;
     std::uint64_t battleTicks{};
@@ -140,6 +142,7 @@ struct State:std::enable_shared_from_this<State> {
         battleTicks = 0;
         tickRemainder = 0.0;
         commands.begin();
+        effects.begin(commands.generation());
         input.focus(false);
         input.focus(true);
     }
@@ -148,6 +151,7 @@ struct State:std::enable_shared_from_this<State> {
         if (!battleStarted || ticks <= 0) {
             return;
         }
+        if(proof&&!battle.paused)effects.advance(ticks*motionStepSeconds);
         static constexpr BattleCommand actions[]{BattleCommand::Aim, BattleCommand::Fire,
             BattleCommand::CancelAim, BattleCommand::Pause, BattleCommand::Resume};
         for (const auto& command : commands.take()) {
@@ -156,7 +160,9 @@ struct State:std::enable_shared_from_this<State> {
         }
         for (int tick = 0; tick < ticks && !battle.paused &&
              battle.phase != BattlePhase::Won && battle.phase != BattlePhase::Lost; ++tick) {
+            effects.before(battle);
             stepBattleTick(battle);
+            effects.after(battle,static_cast<double>(battleTicks+1)*motionStepSeconds);
             ++battleTicks;
         }
     }
@@ -165,6 +171,7 @@ struct State:std::enable_shared_from_this<State> {
         if (!battleStarted || proof) {
             return;
         }
+        if(!battle.paused)effects.advance(seconds);
         tickRemainder += std::min(seconds, 0.1);
         const int ticks = static_cast<int>(tickRemainder / motionStepSeconds);
         tickRemainder -= ticks * motionStepSeconds;
@@ -182,6 +189,7 @@ struct State:std::enable_shared_from_this<State> {
         hud.clock = static_cast<double>(battleTicks) * motionStepSeconds;
         hud.tick = battleTicks;
         hud.rewardKey = confirmedRewardKey;
+        hud.visual=effects.snapshot(battle,commands.generation(),hud.clock);
         const auto gauge = getBattlePowerGauge(battle);
         hud.marker = gauge.marker;
         hud.center = gauge.center;
@@ -230,7 +238,7 @@ struct State:std::enable_shared_from_this<State> {
             if(w<64||h<64||w>1920||h>1080)throw std::runtime_error("INPUT_SIZE");
             std::optional<std::array<double,2>> point;
             if(mode=="2d")point=InputRouter::logicalPoint(request.at("x").get<double>(),request.at("y").get<double>(),w,h);
-            else if(mode=="3d")point=baselineLogicalPoint(request.at("x").get<double>(),request.at("y").get<double>(),w,h);
+            else if(mode=="3d")point=scene&&threeD?scene->logicalPoint(request.at("x").get<double>(),request.at("y").get<double>(),w,h):baselineLogicalPoint(request.at("x").get<double>(),request.at("y").get<double>(),w,h);
             else throw std::runtime_error("INPUT_MODE");return {{"ok",true},{"point",point?Json(*point):Json(nullptr)}};
         }
         if(op=="input-command"){
@@ -316,6 +324,11 @@ struct State:std::enable_shared_from_this<State> {
             fixture.rewardSelected = true;
             if (!advanceBattleStage(fixture, 9)) throw std::runtime_error("PROOF_BOSS");
             fixture.playerGrowth.activeCharges[1] = 1;
+            if(request.value("launch",false)){
+                fixture.actionIndex=1;fixture.currentTurn=Team::Enemy;
+                const auto boss=std::find_if(fixture.stones.begin(),fixture.stones.end(),[](const StoneState& s){return s.boss;});
+                if(boss==fixture.stones.end()||!launchStone(fixture,boss->id,90,.5,true))throw std::runtime_error("PROOF_BOSS_LAUNCH");
+            }
             beginBattle(std::move(fixture));
             return snapshot();
         }
@@ -342,9 +355,9 @@ struct State:std::enable_shared_from_this<State> {
             const int width=request.at("width").get<int>(),height=request.at("height").get<int>();
             if(width<64||height<64||width>1920||height>1080)throw std::runtime_error("WEB_VIEW_SIZE");
             ensureScene();
-            const auto frame=snapshot();const bool next=mode=="3d";auto stones=displayStones(battle);for(std::size_t i=0;i<stones.size();++i){stones[i].number=frame.at("units")[i].at("number");stones[i].boss=battle.stones[i].boss;}scene->render(stones,next,width,height,request.value("overlayOnly",false));const auto rgba=scene->pixels();
+            const auto frame=snapshot();const bool next=mode=="3d";auto stones=displayStones(battle);for(std::size_t i=0;i<stones.size();++i){stones[i].number=frame.at("units")[i].at("number");stones[i].boss=battle.stones[i].boss;}scene->render(stones,next,width,height,request.value("overlayOnly",false),&frame);const auto rgba=scene->pixels();
             threeD=next;++renderCalls;
-            const auto camera=baselineCamera(next,width,height);const auto vp=camera.projection*camera.view,inverse=glm::inverse(vp);
+            const auto camera=scene->camera(next,width,height);const auto vp=camera.projection*camera.view,inverse=glm::inverse(vp);
             const auto matrix=[](const glm::mat4& m){return std::vector<float>(glm::value_ptr(m),glm::value_ptr(m)+16);};
             const auto vector=[](const glm::vec3& v){return std::array{v.x,v.y,v.z};};
             return {{"ok",true},{"mode",mode},{"width",width},{"height",height},{"generation",frame["generation"]},{"revision",frame["revision"]},{"view",matrix(camera.view)},{"projection",matrix(camera.projection)},{"vp",matrix(vp)},{"invVP",matrix(inverse)},{"eye",vector(camera.eye)},{"right",vector(camera.right)},{"up",vector(camera.up)},{"rgba",base64(std::string_view(reinterpret_cast<const char*>(rgba.data()),rgba.size()))}};

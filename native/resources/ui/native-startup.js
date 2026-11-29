@@ -89,12 +89,14 @@ globalThis.runNativeProof=async()=>{
   for(let i=0;i<360&&game.nativeGauge.power!==1;i++)advance();
   if(game.nativeGauge.power!==1)throw Error('Full power window was not reached');
   key('Space',' ');
-  let result=advance();
-  for(let i=0;i<50&&result.phase==='physics';i++)result=advance(16);
+  let result=advance(),sawRemoval=result.effects.some(e=>e.kind==='break'||e.kind==='out');
+  for(let i=0;i<50&&result.phase==='physics';i++){result=advance(16);sawRemoval||=result.effects.some(e=>e.kind==='break'||e.kind==='out');}
   renderGame();
   if(result.phase!=='won'||result.units.some(u=>u.side==='E')||
      $('rewards').hidden||$('rewards').querySelectorAll('[data-reward]').length!==3)throw Error('Victory result did not reach the HUD');
 
+  if(!sawRemoval)throw Error('Native removal effect missing');
+  advance(240,true);if(game.s.effects.some(e=>['break','out','number'].includes(e.kind)))throw Error('Native result effects did not expire');
   report('native-reward-selection-and-stage-transition');
   const won=NativeHost.call({op:'snapshot'}),scope={generation:won.generation,revision:won.revision};
   const premature=NativeHost.call({op:'progress-command',kind:'NextStage',payload:{},expected:scope});
@@ -144,6 +146,9 @@ globalThis.runNativeProof=async()=>{
   if(game.s.stage!==10||!boss||boss.r!==38||boss.hp!==300||game.s.queue.filter(q=>q.id===boss.id).length!==3)throw Error('Boss state did not reach Web UI');
   if(!game.useActive('push')||game.s.teams.P.inventory.push!==0||game.actor().buffs.push!==10||game.useActive('push'))throw Error('Native active receipt differs');
   if(!game.restart()||game.s.stage!==10||game.s.units.filter(u=>u.boss).length!==1)throw Error('Boss restart differs');
+  game.applyNativeFrame(NativeHost.call({op:'proof-boss',launch:true}));renderGame();
+  if(!game.s.effects.some(e=>e.kind==='hand'&&Number.isSafeInteger(e.coreTick)))throw Error('Boss hand event missing');
+  const handFrame=nativeFrame(320,200,'3d');if(!handFrame.pixels.some((v,i)=>i%4<3&&v>0))throw Error('Boss effect render empty');
   report('scene-links-model-material-and-play');
   await runNativeSceneProof();
   if(__nativeErrors.length)throw Error(__nativeErrors.join(' | '));

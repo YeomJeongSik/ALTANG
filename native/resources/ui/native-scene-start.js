@@ -46,7 +46,7 @@ const NativeSceneStart={
   },
   image:null,key:'',
   overlay(game){
-    const key=game.nativeGeneration+'|'+game.s.units.map(u=>[u.id,u.x,u.y,u.r].join(',')).join(';');
+    const key=game.nativeGeneration+'|'+game.nativeRevision+'|'+game.s.units.map(u=>[u.id,u.x,u.y,u.r].join(',')).join(';');
     if(this.key!==key){
       const frame=nativeFrame(960,600,'2d',true);
       this.image??=document.createElement('canvas');this.image.width=960;this.image.height=600;
