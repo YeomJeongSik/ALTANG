@@ -255,7 +255,9 @@ void summonAfterBossAction(BattleState& battle, const StoneState& boss) {
         summoned.baseResistance = 3.0 * difficulty;
         summoned.basePush = 2.0 * difficulty;
         summoned.bornRound = battle.round;
+        const auto bossId = boss.id;
         battle.stones.push_back(summoned);
+        battle.recordEvent(BattleEventKind::BossSummon, summoned, bossId);
     }
 }
 

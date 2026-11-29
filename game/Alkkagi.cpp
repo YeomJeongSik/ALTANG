@@ -228,12 +228,20 @@ void beginRound(BattleState& battle) {
     battle.roundStartBossActions = battle.bossActions;
     battle.roundStartEnemyLevels = battle.enemyMaterialLevels;
     battle.roundStartMaterialBattle = battle.materialBattle;
+    battle.roundStartEventTick = battle.eventTick;
     prepareRound(battle);
 }
 
-void resolveFieldOuts(std::vector<StoneState>& stones) {
+void resolveFieldOuts(BattleState& battle) {
+    auto& stones = battle.stones;
     if (hasBothTeams(stones)) {
-        std::erase_if(stones, [](const StoneState& stone) { return isOutsideBattlefield(stone.position); });
+        std::erase_if(stones, [&](const StoneState& stone) {
+            if (!isOutsideBattlefield(stone.position)) {
+                return false;
+            }
+            battle.recordRemoval(stone, RemovalReason::FieldOut);
+            return true;
+        });
         if (hasBothTeams(stones)) {
             return;
         }
@@ -329,6 +337,8 @@ void resolveCollisions(BattleState& battle) {
                 continue;
             }
 
+            const Position midpoint{(a.position.x + b.position.x) / 2.0, (a.position.y + b.position.y) / 2.0};
+            battle.recordEvent(BattleEventKind::Contact, a, b.id, midpoint);
             contacts.emplace_back(i, j);
             double impulseFactor = 1.0;
             if (a.id == battle.launchedStoneId || b.id == battle.launchedStoneId) {
@@ -378,6 +388,23 @@ void resolveCollisions(BattleState& battle) {
     materials::resolveContacts(battle, contacts, damage);
 }
 
+}
+
+void BattleState::recordEvent(BattleEventKind kind, const StoneState& stone, std::size_t otherStoneId,
+                              std::optional<Position> position, RemovalReason reason) {
+    events.push_back({++eventSequence, eventTick, stage, round, materialBattle.action, kind,
+        stone.id, otherStoneId, position.value_or(stone.position), stone.velocity,
+        stone.radius, stone.team, stone.material, stone.boss, reason});
+    if (events.size() > battleEventCapacity) {
+        events.pop_front();
+    }
+}
+
+void BattleState::recordRemoval(const StoneState& stone, RemovalReason reason) {
+    recordEvent(BattleEventKind::Removed, stone, 0, std::nullopt, reason);
+    if (stone.boss) {
+        recordEvent(BattleEventKind::BossBurst, stone, 0, std::nullopt, reason);
+    }
 }
 
 bool isOutsideBattlefield(Position center) {
@@ -546,13 +573,15 @@ bool launchStone(BattleState& battle, std::size_t stoneId, double angleDegrees, 
     battle.contactedStoneIds.clear();
     battle.aiming = false;
     battle.phase = BattlePhase::Moving;
+    if (stone->boss) {
+        battle.recordEvent(BattleEventKind::BossLaunch, *stone);
+    }
     return true;
 }
 
-void stepBattleMotion(BattleState& battle) {
-    if (battle.paused || battle.phase != BattlePhase::Moving) {
-        return;
-    }
+namespace {
+
+void advanceMotion(BattleState& battle) {
 
     for (auto& stone : battle.stones) {
         const Position previous = stone.position;
@@ -561,9 +590,9 @@ void stepBattleMotion(BattleState& battle) {
         materials::appendTrail(battle, stone, previous);
     }
 
-    resolveFieldOuts(battle.stones);
+    resolveFieldOuts(battle);
     resolveCollisions(battle);
-    resolveFieldOuts(battle.stones);
+    resolveFieldOuts(battle);
 
     const double dampingFactor = std::exp(-battle.settings.damping * motionStepSeconds);
     bool anyMoving = false;
@@ -592,6 +621,16 @@ void stepBattleMotion(BattleState& battle) {
     if (!anyMoving) {
         battle.phase = BattlePhase::MotionSettled;
     }
+}
+
+}
+
+void stepBattleMotion(BattleState& battle) {
+    if (battle.paused || battle.phase != BattlePhase::Moving) {
+        return;
+    }
+    ++battle.eventTick;
+    advanceMotion(battle);
 }
 
 bool finishBattleAction(BattleState& battle) {
@@ -661,6 +700,8 @@ bool restartBattleRound(BattleState& battle) {
     battle.bossActions = battle.roundStartBossActions;
     battle.enemyMaterialLevels = battle.roundStartEnemyLevels;
     battle.materialBattle = battle.roundStartMaterialBattle;
+    battle.eventTick = battle.roundStartEventTick;
+    battle.events.clear();
     battle.rewardChoices.clear();
     battle.rewardSelected = false;
     prepareRound(battle);
@@ -673,6 +714,7 @@ bool advanceBattleStage(BattleState& battle, std::size_t expectedStage) {
         return false;
     }
     progression::prepareNextStage(battle);
+    battle.events.clear();
     beginRound(battle);
     return true;
 }
@@ -743,9 +785,10 @@ void stepBattleTick(BattleState& battle) {
     if (battle.paused || isTerminal(battle)) {
         return;
     }
+    ++battle.eventTick;
     materials::stepTimedEffects(battle);
     if (battle.phase == BattlePhase::Moving) {
-        stepBattleMotion(battle);
+        advanceMotion(battle);
     } else if (!hasBothTeams(battle.stones)) {
         battle.phase = BattlePhase::MotionSettled;
     } else if (battle.phase == BattlePhase::AwaitingAction && !activeStone(battle)) {
