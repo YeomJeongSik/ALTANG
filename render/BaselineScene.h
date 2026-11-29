@@ -18,12 +18,13 @@ public:
     ~BaselineScene();
     BaselineScene(const BaselineScene&)=delete;
     BaselineScene& operator=(const BaselineScene&)=delete;
-    void setBindings(const Json& definition,std::shared_ptr<const EnvironmentData> environment={});
+    void setBindings(const Json& definition,std::shared_ptr<const EnvironmentData> environment={},bool visual=false);
+    Json displayInfo()const;
     Json bindingInfo() const;
     Json materialCall(const Json& request);
     void resetPreview();
     Json rigPreview(std::shared_ptr<const ModelAsset> model,const Json& request);
-    void render(std::span<const DisplayStone> stones,bool threeD,int width,int height,bool overlayOnly=false,const Json* state=nullptr);
+    void render(std::span<const DisplayStone> stones,bool threeD,int width,int height,bool overlayOnly=false,const Json* state=nullptr,const Json& options=Json::object());
     BaselineCamera camera(bool threeD,int width,int height)const;
     std::optional<std::array<double,2>> logicalPoint(double x,double y,int width,int height)const;
     void present(int width,int height) const;

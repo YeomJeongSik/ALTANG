@@ -26,12 +26,25 @@ def build(source,output):
     engine=engine.replace("function cancelAim(){if(game?.s.phase==='aim')game.s.phase='prepare';}","function cancelAim(){if(game?.s.phase==='aim'){if(game.nativeBaseline)game.queueNative('CancelAim');else game.s.phase='prepare';}}")
     engine=engine.replace("if(!game)return;const s=game.s;drawMagneticFields();", "if(!game)return;if(game.nativeScene?.field||game.nativeScene?.roles?.length)NativeSceneStart.overlay(game);const s=game.s;drawMagneticFields();",1)
     engine=engine.replace("ctx.fillStyle=gradient;ctx.beginPath();ctx.arc(0,0,u.r,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;", "ctx.fillStyle=gradient;ctx.beginPath();ctx.arc(0,0,u.r,0,Math.PI*2);if(!game.nativeBaseline||!NativeSceneStart.linked(game,u))ctx.fill();ctx.shadowBlur=0;",1)
+    pick="[...game.s.units].reverse().find(u=>Math.hypot(p.x-u.x,p.y-u.y)<=u.r)"
+    if engine.count(pick)!=1:raise ValueError('BATTLE_PICK_ANCHOR')
+    engine=engine.replace(pick,"(game.nativeBaseline?NativeBattleVisual.pick2D(game,p):"+pick+")",1)
     view='''
 class NativeBaselineView extends Render3D.View {
+ prepareVisuals(game){super.prepareVisuals(game);NativeBattleVisual.webLinked(this,this.nativeRenderGame);}
+ drawBridge(plan,time){NativeBattleVisual.skybox(this,this.nativeRenderGame);return super.drawBridge(plan,time);}
+ drawFieldTopSelection(){return this.visualField?.nativeLinked?NativeBattleVisual.fieldSelection(this):super.drawFieldTopSelection();}
+ pickStone(x,y){return NativeBattleVisual.pick(this,x,y);}
  draw(game,visual){
-  if(!game?.nativeBaseline)return super.draw(game,visual);
-  const width=Math.max(64,Math.min(1920,this.canvas.width)),height=Math.max(64,Math.min(1080,this.canvas.height)),key=width+':'+height+':'+game.nativeGeneration+':'+game.nativeRevision+':'+game.s.units.map(u=>[u.id,u.x,u.y,u.r,u.side].join(',')).join(';');
-  if(this.nativeKey!==key){this.nativeFrame=nativeFrame(width,height,'3d');this.nativeKey=key;}
+  this.nativeReduced=!!visual.reduced;
+  this.nativeRenderGame=game?.nativeBaseline&&(!visual.viewId||visual.viewId==='A')?game:null;
+  if(!game?.nativeBaseline){this.nativeVisualState=null;return super.draw(game,visual);}
+  if(!this.nativeRenderGame||visual.materials?.forceVisualLOD){this.nativeKey='';this.nativeVisualState=null;return super.draw(game,visual);}
+  const data=NativeBattleVisual.prepare(game,visual);
+  if(data.error||visual.debugMode&&visual.debugMode!=='lit'||visual.materials?.customEffects||visual.bridge||visual.fieldSelection){this.nativeKey='';this.nativeVisualState=null;return super.draw(game,visual);}
+  const scale=Math.min(1,1920/this.canvas.width,1080/this.canvas.height),width=Math.max(64,Math.floor(this.canvas.width*scale)),height=Math.max(64,Math.floor(this.canvas.height*scale));
+  const key=[width,height,data.key,game.nativeRevision,JSON.stringify(appliedGraphics),visual.background,!!visual.reduced,!!visual.snap].join('|');
+  if(this.nativeKey!==key){this.nativeFrame=nativeFrame(width,height,'3d',false,visual);this.nativeKey=key;}
   const frame=this.nativeFrame,gl=this.gl,read=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING),draw=gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING),active=gl.getParameter(gl.ACTIVE_TEXTURE),scissor=gl.isEnabled(gl.SCISSOR_TEST);
   gl.activeTexture(gl.TEXTURE0);const texture=gl.getParameter(gl.TEXTURE_BINDING_2D),pbo=gl.getParameter(gl.PIXEL_UNPACK_BUFFER_BINDING);
   const unpack=[gl.UNPACK_ALIGNMENT,gl.UNPACK_ROW_LENGTH,gl.UNPACK_SKIP_PIXELS,gl.UNPACK_SKIP_ROWS,gl.UNPACK_FLIP_Y_WEBGL,gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,gl.UNPACK_COLORSPACE_CONVERSION_WEBGL].map(key=>[key,gl.getParameter(key)]);
@@ -47,8 +60,8 @@ class NativeBaselineView extends Render3D.View {
    gl.blitFramebuffer(0,height,width,0,0,0,this.canvas.width,this.canvas.height,gl.COLOR_BUFFER_BIT,gl.LINEAR);
    if(gl.getError()!==gl.NO_ERROR)throw Error('Native presentation failed');
    this.view=new Float32Array(frame.view);this.projection=new Float32Array(frame.projection);this.vp=new Float32Array(frame.vp);this.invVP=new Float32Array(frame.invVP);this.eye=frame.eye;this.right=frame.right;this.up=frame.up;this.frustum=this.clipPlanes();
-   this.units=game.s.units;this.currentGame=game;this.sceneMaterials=null;this.debugMode=visual?.debugMode||null;this.wireColor=[.9,.95,.9];this.unitModels.clear();this.displayMeshes.clear();
-   for(const unit of game.s.units){const r=unit.r*.01,m=new Float32Array([r,0,0,0,0,r,0,0,0,0,r,0,(unit.x-480)*.01,0,(unit.y-300)*.01,1]);this.unitModels.set(unit,m);this.displayMeshes.set(unit.id,this.stoneCPU);}
+   this.debugMode=visual?.debugMode||null;this.wireColor=[.9,.95,.9];
+   if(!NativeBattleVisual.install(this,game,frame,data)){game.pullNative();renderGame();return false;}
    if(!this.rect||this.rect.height<=0){const rect=this.canvas.getBoundingClientRect();this.layout(rect.width>0&&rect.height>0?rect:{left:0,top:0,width:this.canvas.width,height:this.canvas.height},[]);}
    this.frameStats={vertices:0,polygons:0,drawCalls:0};
    const geometry=this.buildGeometry(game,visual||{});gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,this.canvas.width,this.canvas.height);this.batch(geometry.aim,{depth:false});this.batch(geometry.status,{depth:false});this.batch(geometry.labels,{atlas:true,depth:false});
@@ -63,7 +76,13 @@ class NativeBaselineView extends Render3D.View {
     registration=engine.index("projectEngine.registerRuntime('alkkagi'")
     engine=engine[:registration]+view+engine[registration:]
     text=text[:start]+engine+text[end:]
-    text=text.replace(tag,'<script src="native-scene-game.js"></script><script src="native-scene-start.js"></script><script src="native-host.js"></script>\n'+tag,1)
+    renderer_start=text.index('<script id="scene-renderer-script">')+len('<script id="scene-renderer-script">');renderer_end=text.index('</script>',renderer_start)
+    renderer=text[renderer_start:renderer_end]
+    bounds="const levels=this.sceneMaterials.visualPlan.meshes.get('field'),bounds=['High','Medium','Low'].map(t=>levels[t].bounds)"
+    if renderer.count(bounds)!=1:raise ValueError('BRIDGE_FIELD_BOUNDS_ANCHOR')
+    renderer=renderer.replace(bounds,"const bounds=this.visualField.nativeLinked?[this.visualField.mainBounds]:['High','Medium','Low'].map(t=>this.sceneMaterials.visualPlan.meshes.get('field')[t].bounds)",1)
+    text=text[:renderer_start]+renderer+text[renderer_end:]
+    text=text.replace(tag,'<script src="native-scene-game.js"></script><script src="native-scene-start.js"></script><script src="native-host.js"></script><script src="native-battle-visual.js"></script>\n'+tag,1)
     from patch_scene_bindings import patch
     text=patch(text)
     text=text.replace('</head>','<script>document.documentElement.classList.add("native-starting");</script><link rel="stylesheet" href="native-play.css">\n</head>',1)

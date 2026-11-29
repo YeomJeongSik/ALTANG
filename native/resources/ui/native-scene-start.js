@@ -53,9 +53,12 @@ const NativeSceneStart={
   },
   image:null,key:'',
   overlay(game){
-    const key=game.nativeGeneration+'|'+game.nativeRevision+'|'+game.s.units.map(u=>[u.id,u.x,u.y,u.r].join(',')).join(';');
+    const prepared=NativeBattleVisual.prepare(game,{},true);if(prepared.error)throw prepared.error;
+    const visual={reduced:window.matchMedia('(prefers-reduced-motion: reduce)').matches};
+    const key=prepared.key+'|'+game.nativeRevision+'|'+JSON.stringify(appliedGraphics)+'|'+visual.reduced+'|'+game.s.units.map(u=>[u.id,u.x,u.y,u.r].join(',')).join(';');
     if(this.key!==key){
-      const frame=nativeFrame(960,600,'2d',true);
+      const frame=nativeFrame(960,600,'2d',true,visual);
+      this.frame=frame;this.visual=prepared;
       this.image??=document.createElement('canvas');this.image.width=960;this.image.height=600;
       this.image.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(frame.pixels.buffer),960,600),0,0);this.key=key;
     }

@@ -1,6 +1,7 @@
 #include "BaselineScene.h"
 #include "SurfaceMaterial.h"
 #include "Effects.h"
+#include "BattleGraphics.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
@@ -34,15 +35,18 @@ struct BaselineScene::Impl {
         auto program=std::make_shared<Program>(compiled.vertex,compiled.fragment);validatedProgram=program;validatedSignature=signature;return program;
     }
     std::unique_ptr<RenderTarget> target;
-    std::shared_ptr<Mesh> stone,field;
+    std::shared_ptr<Mesh> stone,stoneMedium,field,proceduralField;
     glm::mat4 fieldFit{1};
-    struct Bound {std::shared_ptr<Mesh> mesh;glm::mat4 model{1};std::vector<Surface> surfaces;std::vector<std::shared_ptr<Program>> programs;};
+    struct Bound {std::shared_ptr<Mesh> mesh;glm::mat4 model{1};std::vector<Surface> surfaces;std::vector<std::shared_ptr<Program>> programs;std::shared_ptr<Bound> medium;bool sceneModel{};std::vector<bool> castShadow;};
     std::optional<Bound> boundField;
     std::map<std::string,Bound> boundStones;
+    std::optional<Bound> visualField;std::map<std::string,Bound> visualStones;std::map<std::string,bool> geometryLods;Json models=Json::object(),lodsUsed=Json::object();
+    std::map<std::string,std::shared_ptr<Mesh>> visualMeshes;
     SceneView lighting,lastView;GameCamera camera;EffectLods lods;std::uint64_t cameraGeneration{};double cameraClock{};
     Json bindings={{"field",false},{"roles",Json::array()},{"meshes",0}};
     explicit Impl(const std::filesystem::path& resources):renderer(resources),resources(resources){
         stone=std::make_shared<Mesh>(stoneMesh());
+        stoneMedium=std::make_shared<Mesh>(stoneMesh(true));
         const auto bytes=readFile(resources/"examples/provided-static-7400.fbx");
         const auto model=importModel(std::as_bytes(std::span(bytes.data(),bytes.size())),"provided-static-7400.fbx");
         glm::vec3 low(INFINITY),high(-INFINITY);for(const auto& v:model.vertices){const glm::vec3 p(v.position[0],v.position[1],v.position[2]);low=glm::min(low,p);high=glm::max(high,p);}
@@ -72,18 +76,22 @@ std::optional<std::array<double,2>> baselineLogicalPoint(double x,double y,int w
 
 BaselineScene::BaselineScene(const std::filesystem::path& resources):impl_(std::make_unique<Impl>(resources)){}
 BaselineScene::~BaselineScene()=default;
-void BaselineScene::setBindings(const Json& definition,std::shared_ptr<const EnvironmentData> decoded){
-    require(definition.is_object()&&definition.at("meshes").is_array()&&definition.at("meshes").size()<=21&&definition.at("stones").is_array()&&definition.at("stones").size()<=20,"SCENE_BINDINGS");
+void BaselineScene::setBindings(const Json& definition,std::shared_ptr<const EnvironmentData> decoded,bool visual){
+    require(definition.is_object()&&definition.at("meshes").is_array()&&definition.at("meshes").size()<=(visual?42:21)&&definition.at("stones").is_array()&&definition.at("stones").size()<=20,"SCENE_BINDINGS");
     std::map<std::string,std::shared_ptr<Mesh>> meshes;
     for(const auto& asset:definition.at("meshes")){
         const auto hash=asset.at("metadata").at("payloadSHA256").get<std::string>();require(!meshes.contains(hash),"SCENE_DUPLICATE_MESH");
+        if(visual&&impl_->visualMeshes.contains(hash)){require(contentHash("mesh","1",asset.at("data"))==hash,"SCENE_MESH_HASH");meshes.emplace(hash,impl_->visualMeshes.at(hash));continue;}
         const auto model=modelFromJson(sceneMeshModelJson(asset));require(!model.rig,"SCENE_STATIC_ONLY");meshes.emplace(hash,std::make_shared<Mesh>(model));
     }
     std::map<std::string,std::shared_ptr<Texture>> images;
     const auto& imageRows=definition.value("images",Json::array());require(imageRows.is_array()&&imageRows.size()<=128,"SCENE_IMAGES");
     for(const auto& row:imageRows){const auto id=row.at("id").get<std::string>();require(!images.contains(id),"SCENE_DUPLICATE_IMAGE");images.emplace(id,std::make_shared<Texture>(row.at("view"),row.at("sampler"),unbase64(row.at("pixelsBase64").get_ref<const std::string&>())));}
     const auto surface=[&](const Json& value){
-        Impl::Bound result;const auto found=meshes.find(value.at("mesh").get<std::string>());require(found!=meshes.end(),"SCENE_MESH_REFERENCE");result.mesh=found->second;
+        Impl::Bound result;
+        if(value.contains("mesh")){const auto found=meshes.find(value.at("mesh").get<std::string>());require(found!=meshes.end(),"SCENE_MESH_REFERENCE");result.mesh=found->second;}
+        else{require(visual,"SCENE_MESH_REFERENCE");const auto shape=value.at("geometry").get<std::string>();require(shape=="stone"||shape=="stoneMedium"||shape=="field","SCENE_MESH_REFERENCE");if(shape=="field"){if(!impl_->proceduralField)impl_->proceduralField=std::make_shared<Mesh>(boxMesh());result.mesh=impl_->proceduralField;}else result.mesh=shape=="stone"?impl_->stone:impl_->stoneMedium;}
+        result.sceneModel=value.value("sceneModel",!visual);
         const auto& m=value.at("model");require(m.is_array()&&m.size()==16,"SCENE_MODEL_MATRIX");for(std::size_t i=0;i<16;++i){const double n=m[i].get<double>();require(std::isfinite(n)&&std::abs(n)<=1000000,"SCENE_MODEL_MATRIX");glm::value_ptr(result.model)[i]=float(n);}validatedNormalMatrix(result.model);
         require(std::abs(result.model[0][3])+std::abs(result.model[1][3])+std::abs(result.model[2][3])+std::abs(result.model[3][3]-1)<1e-5f,"SCENE_MODEL_MATRIX");
         const auto& colors=value.at("colors");require(colors.is_array()&&colors.size()==result.mesh->materialSlots(),"SCENE_SLOT_COLORS");
@@ -93,10 +101,12 @@ void BaselineScene::setBindings(const Json& definition,std::shared_ptr<const Env
             Surface material;material.pbr=false;for(int c=0;c<3;++c){const double n=color[c].get<double>();require(std::isfinite(n)&&n>=0&&n<=1,"SCENE_SLOT_COLOR");material.color[c]=float(n);}
             std::shared_ptr<Program> program;
             if(!materials.empty()){
-                const auto& row=materials[i];const auto master=row.at("masterId").get<std::string>();require(master=="MM_Unlit"||master=="MM_StandardPBR","SCENE_MATERIAL_PROFILE");
-                if(row.contains("graph"))program=impl_->graphProgram(row.at("graph"),master);
-                material=master=="MM_StandardPBR"?pbrSurface(row.at("values"),row.at("settings"),images):readSurface(row.at("values").at("MM_Unlit_color"));
+                const auto& row=materials[i];const auto master=row.at("masterId").get<std::string>();require(master=="MM_Unlit"||master=="MM_StandardPBR"||visual&&master=="legacy","SCENE_MATERIAL_PROFILE");
+                if(master=="legacy"){material=readSurface(row.at("color"));material.legacy=true;material.wood=row.value("wood",false);material.specular=row.value("specular",.32f);material.shininess=row.value("shininess",72.f);material.reflection=row.value("reflection",.18f);if(row.contains("emission"))for(int c=0;c<3;c++)material.emission[c]=row.at("emission")[c].get<float>();}
+                else{if(row.contains("graph"))program=impl_->graphProgram(row.at("graph"),master);material=master=="MM_StandardPBR"?pbrSurface(row.at("values"),row.at("settings"),images):readSurface(row.at("values").at("MM_Unlit_color"));
+                    if(master=="MM_Unlit"){require(row.at("settings").at("mode")=="Opaque","SCENE_UNLIT_MODE");material.doubleSided=row.at("settings").at("doubleSided").get<bool>();}}
             }
+            result.castShadow.push_back(materials.empty()||materials[i].value("castShadow",true));
             result.surfaces.push_back(std::move(material));result.programs.push_back(std::move(program));
         }
         return result;
@@ -104,9 +114,12 @@ void BaselineScene::setBindings(const Json& definition,std::shared_ptr<const Env
     std::optional<Impl::Bound> field;if(!definition.at("field").is_null())field=surface(definition.at("field"));
     std::map<std::string,Impl::Bound> stones;Json roles=Json::array();
     for(const auto& row:definition.at("stones")){
-        const auto side=row.at("side").get<std::string>();const auto number=row.at("number").get<int>();require((side=="P"||side=="E")&&number>=1&&number<=10,"SCENE_STONE_ROLE");
-        const auto key=side+":"+std::to_string(number);require(!stones.contains(key),"SCENE_DUPLICATE_ROLE");stones.emplace(key,surface(row));roles.push_back(key);
+        std::string key;
+        if(visual){const auto id=row.at("id").get<std::uint64_t>();require(id>0&&id<=9007199254740991ull,"SCENE_STONE_ID");key=std::to_string(id);}
+        else{const auto side=row.at("side").get<std::string>();const auto number=row.at("number").get<int>();require((side=="P"||side=="E")&&number>=1&&number<=10,"SCENE_STONE_ROLE");key=side+":"+std::to_string(number);}
+        require(!stones.contains(key),"SCENE_DUPLICATE_ROLE");auto bound=surface(row);if(visual&&row.contains("medium")){bound.medium=std::make_shared<Impl::Bound>(surface(row.at("medium")));require(bound.medium->surfaces.size()==bound.surfaces.size()&&bound.medium->sceneModel==bound.sceneModel,"SCENE_LOD_LAYOUT");for(int c=0;c<4;c++)for(int r=0;r<4;r++)require(std::abs(bound.model[c][r]-bound.medium->model[c][r])<1e-6f,"SCENE_LOD_MODEL");}stones.emplace(key,std::move(bound));roles.push_back(key);
     }
+    if(visual){impl_->visualField.swap(field);impl_->visualStones.swap(stones);impl_->visualMeshes.swap(meshes);return;}
     SceneView lighting;
     if(definition.contains("lights")){
         const auto& l=definition.at("lights");auto vector=[](const Json& a){require(a.is_array()&&a.size()==3,"SCENE_LIGHT");glm::vec3 v;for(int c=0;c<3;++c){v[c]=a[c].get<float>();require(std::isfinite(v[c])&&std::abs(v[c])<=1000000,"SCENE_LIGHT");}return v;};
@@ -121,35 +134,50 @@ void BaselineScene::setBindings(const Json& definition,std::shared_ptr<const Env
     }
     Json info={{"environment",bool(environment)},{"field",bool(field)},{"roles",roles},{"meshes",meshes.size()},{"images",images.size()},{"backend","OpenGL PBR"},{"digest",sha256(canonical(definition))}};
     impl_->boundField.swap(field);impl_->boundStones.swap(stones);impl_->bindings.swap(info);impl_->lighting=lighting;impl_->environment.swap(environment);impl_->environmentView=environmentView;
+    impl_->visualField.reset();impl_->visualStones.clear();impl_->visualMeshes.clear();impl_->geometryLods.clear();
 }
 Json BaselineScene::bindingInfo()const{return impl_->bindings;}
-void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int width,int height,bool overlayOnly,const Json* state){
+Json BaselineScene::displayInfo()const{return {{"models",impl_->models},{"lods",impl_->lodsUsed},{"samples",impl_->target?impl_->target->samples():1},{"shadowSize",impl_->lastView.shadowSize},{"textureQuality",impl_->lastView.textureQuality},{"mipDistance",impl_->lastView.mipDistance},{"particleLimit",impl_->lastView.particleLimit}};}
+void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int width,int height,bool overlayOnly,const Json* state,const Json& options){
     require(width>=64&&height>=64&&width<=1920&&height<=1080&&(!overlayOnly||!threeD)&&stones.size()<=20,"BASELINE_SIZE");
-    auto& p=*impl_;if(!p.target||p.target->width()!=width||p.target->height()!=height)p.target=p.renderer.prepareTarget(width,height);
-    SceneView view=p.lighting;view.eye=threeD?glm::vec3(7,9,9):glm::vec3(0,10,0);view.target={0,0,0};view.orthographic=!threeD;view.span=overlayOnly?9.6f:10.2f;view.shadow=threeD;view.background=overlayOnly?glm::vec4(0):glm::vec4(.07,.10,.15,1);
+    auto& p=*impl_;const BattleGraphics graphics(options.value("graphics",Json::object()),options.value("reduced",false));
+    GLint supported=1;glGetIntegerv(GL_MAX_SAMPLES,&supported);int aaSamples=threeD?graphics.samples:1;while(aaSamples>supported&&aaSamples>1)aaSamples/=2;
+    if(!p.target||p.target->width()!=width||p.target->height()!=height||p.target->samples()!=aaSamples){auto target=p.renderer.prepareTarget(width,height,ResourceDomain::Game,aaSamples);p.target.swap(target);}
+    SceneView view=p.lighting;view.textureQuality=graphics.view.textureQuality;view.shadowSize=graphics.view.shadowSize;view.particleLimit=graphics.view.particleLimit;view.mipDistance=graphics.view.mipDistance;
+    view.eye=threeD?glm::vec3(7,9,9):glm::vec3(0,10,0);view.target={0,0,0};view.orthographic=!threeD;view.span=overlayOnly?9.6f:10.2f;view.shadow=threeD&&view.shadowSize>0;view.background=overlayOnly?glm::vec4(0):linearColor(options.value("background",std::string("#26382c")));
     if(threeD&&state){
         Json cameraState=*state;cameraState["stage"]=state->at("progression").at("stage");
         const auto generation=state->at("generation").get<std::uint64_t>();const double clock=state->value("visualClock",state->at("clock").get<double>());
         const bool reset=generation!=p.cameraGeneration;std::optional<BossCamera> boss;
         const auto cinematic=state->value("presentation",Json::object());if(cinematic.value("active",false))boss=BossCamera{cinematic.at("x"),cinematic.at("y"),38,cinematic.at("id")};
-        const auto camera=p.camera.update(cameraState,std::max(0.0,clock-p.cameraClock),state->at("paused"),reset,false,boss,double(width)/height);
+        const auto camera=p.camera.update(cameraState,std::max(0.0,clock-p.cameraClock),state->at("paused"),reset||options.value("snap",false),graphics.reduced,boss,double(width)/height);
         view.eye=camera.eye;view.target=camera.target;view.offset=camera.offset;p.cameraGeneration=generation;p.cameraClock=clock;
     }
     p.lastView=view;
     std::vector<RenderItem> items;
-    const auto append=[&](const Impl::Bound& bound,const glm::mat4& model){for(std::size_t slot=0;slot<bound.surfaces.size();++slot)items.push_back({bound.mesh.get(),model,bound.surfaces[slot],bound.programs[slot].get(),static_cast<std::uint32_t>(slot)});};
-    if(p.boundField)append(*p.boundField,p.boundField->model);
+    const auto append=[&](const Impl::Bound& bound,const glm::mat4& model,const Mesh* shadow=nullptr){for(std::size_t slot=0;slot<bound.surfaces.size();++slot){RenderItem item{bound.mesh.get(),model,bound.surfaces[slot],bound.programs[slot].get(),static_cast<std::uint32_t>(slot)};item.castShadow=bound.castShadow[slot];item.shadowMesh=shadow;items.push_back(std::move(item));}};
+    if(p.visualField&&(!overlayOnly||p.boundField))append(*p.visualField,p.visualField->model);
+    else if(p.boundField)append(*p.boundField,p.boundField->model);
     else if(!overlayOnly){Surface ground;ground.color={.42,.28,.15,1};ground.roughness=.8f;items.push_back({p.field.get(),p.fieldFit,ground});}
-    for(const auto& stone:stones){
+    p.models=Json::object();p.lodsUsed=Json::object();std::set<std::string> live;
+    for(std::size_t index=0;index<stones.size();++index){const auto& stone=stones[index];
         require(std::isfinite(stone.x)&&std::isfinite(stone.y)&&std::isfinite(stone.radius)&&stone.radius>0&&stone.radius<=480,"BASELINE_STONE");
         const auto role=std::string(stone.enemy?"E:":"P:")+std::to_string(stone.number);const auto found=p.boundStones.find(role);
-        if(!stone.boss&&found!=p.boundStones.end()){append(found->second,glm::translate(glm::mat4(1),gameWorld(stone.x,stone.y))*found->second.model);continue;}
-        if(overlayOnly)continue;
-        const auto model=glm::translate(glm::mat4(1),gameWorld(stone.x,stone.y,.015))*glm::scale(glm::mat4(1),glm::vec3(float(stone.radius*.01)));
-        Surface material;material.color=stone.enemy?glm::vec4(.10,.13,.18,1):glm::vec4(.88,.91,.95,1);items.push_back({p.stone.get(),model,material});
+        const Json unit=state?state->at("units")[index]:Json{{"x",stone.x},{"y",stone.y},{"r",stone.radius}};const auto id=unit.contains("id")?std::to_string(unit.at("id").get<std::uint64_t>()):std::to_string(index);live.insert(id);
+        const auto visual=p.visualStones.find(id);const bool linked=!stone.boss&&found!=p.boundStones.end();
+        if(overlayOnly&&!linked)continue;
+        const Impl::Bound* bound=visual!=p.visualStones.end()?&visual->second:linked?&found->second:nullptr;
+        glm::mat4 model=stoneModel(unit,graphics.reduced);bool low=false;
+        if(bound){model=(bound->sceneModel?glm::translate(glm::mat4(1),gameWorld(stone.x,stone.y))*stoneDeformation(unit,graphics.reduced):model)*bound->model;
+            const auto* high=bound;low=bound->medium&&lowStone(projectedStoneDiameter(view,width,height,model),height,p.geometryLods[id],state&&unit.at("id")==state->at("actorId"),graphics.lod);p.geometryLods[id]=low;
+            if(low)bound=bound->medium.get();append(*bound,model,high->mesh.get());
+        }else{Surface material;material.color=stone.enemy?glm::vec4(.10,.13,.18,1):glm::vec4(.88,.91,.95,1);items.push_back({p.stone.get(),model,material});}
+        p.models[id]=std::vector<float>(glm::value_ptr(model),glm::value_ptr(model)+16);p.lodsUsed[id]=low;
+        continue;
     }
+    std::erase_if(p.geometryLods,[&](const auto& row){return !live.contains(row.first);});
     EffectGeometry geometry;std::vector<EffectBatch> batches;
-    if(state){Json visual=*state;visual["stage"]=state->at("progression").at("stage");std::vector<EffectSample> samples;
+    if(state&&!overlayOnly){Json visual=*state;visual["stage"]=state->at("progression").at("stage");std::vector<EffectSample> samples;
         const auto& ages=state->at("effectAges");for(const auto& e:state->at("effects")){const auto key=std::to_string(e.value("nativeSequence",0ull));samples.push_back({&e,ages.value(key,0.0)});}
         static const auto falling=stoneMesh(true);geometry=buildEffects(visual,samples,view,width,height,falling,p.lods,state->at("presentation").value("active",false));
         batches={{geometry.ground,false,false,true,true},{geometry.particles,false,false,true},{geometry.additive,false,true,true},{geometry.outside,false,false,false},{geometry.outsideAdditive,false,true,false}};

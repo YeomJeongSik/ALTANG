@@ -265,6 +265,10 @@ struct State:std::enable_shared_from_this<State> {
         if(op=="asset-cancel"){assets.cancel(request.at("id").get<std::string>());return {{"ok",true}};}
         if(op=="asset-reset"){assets.reset();if(scene)scene->resetPreview();return {{"ok",true}};}
         if(op=="rig-preview"){auto model=assets.model(request.at("id").get<std::string>());if(request.contains("sourceSHA256")&&request.at("sourceSHA256")!=model->sourceSHA256)throw std::runtime_error("RIG_SOURCE_MISMATCH");ensureScene();return scene->rigPreview(std::move(model),request);}
+        if(op=="battle-visual"){
+            if(request.at("generation")!=commands.generation()||!battleStarted)throw std::runtime_error("BATTLE_VISUAL_STALE");
+            ensureScene();scene->setBindings(request.at("definition"),{},true);return {{"ok",true}};
+        }
         if(op=="validate-material"||op=="preview-material"||op=="preview-close"){ensureScene();return scene->materialCall(request);}
         if(op=="input-focus"){input.focus(request.at("active").get<bool>());return {{"ok",true}};}
         if(op=="input-key"){
@@ -319,6 +323,7 @@ struct State:std::enable_shared_from_this<State> {
                 while (index < std::size(names) && type != names[index]) ++index;
                 if (index == std::size(names)) throw std::runtime_error("ACTIVE_TYPE");
                 if (!commands.pending()) accepted = useBattleActive(battle, static_cast<ActiveItem>(index), actor);
+                if(accepted)effects.sound(battle,actor,index==0?StoneMaterial::Water:StoneMaterial::Rock,static_cast<double>(battleTicks)*motionStepSeconds);
             } else {
                 accepted = advanceBattleStage(battle, battle.stage);
                 if (accepted) {
@@ -398,12 +403,12 @@ struct State:std::enable_shared_from_this<State> {
             const int width=request.at("width").get<int>(),height=request.at("height").get<int>();
             if(width<64||height<64||width>1920||height>1080)throw std::runtime_error("WEB_VIEW_SIZE");
             ensureScene();
-            const auto frame=snapshot();const bool next=mode=="3d";auto stones=displayStones(battle);for(std::size_t i=0;i<stones.size();++i){stones[i].number=frame.at("units")[i].at("number");stones[i].boss=battle.stones[i].boss;}scene->render(stones,next,width,height,request.value("overlayOnly",false),&frame);const auto rgba=scene->pixels();
+            const auto frame=snapshot();const bool next=mode=="3d";auto stones=displayStones(battle);for(std::size_t i=0;i<stones.size();++i){stones[i].number=frame.at("units")[i].at("number");stones[i].boss=battle.stones[i].boss;}scene->render(stones,next,width,height,request.value("overlayOnly",false),&frame,request);const auto rgba=scene->pixels();
             threeD=next;++renderCalls;
             const auto camera=scene->camera(next,width,height);const auto vp=camera.projection*camera.view,inverse=glm::inverse(vp);
             const auto matrix=[](const glm::mat4& m){return std::vector<float>(glm::value_ptr(m),glm::value_ptr(m)+16);};
             const auto vector=[](const glm::vec3& v){return std::array{v.x,v.y,v.z};};
-            return {{"ok",true},{"mode",mode},{"width",width},{"height",height},{"generation",frame["generation"]},{"revision",frame["revision"]},{"view",matrix(camera.view)},{"projection",matrix(camera.projection)},{"vp",matrix(vp)},{"invVP",matrix(inverse)},{"eye",vector(camera.eye)},{"right",vector(camera.right)},{"up",vector(camera.up)},{"rgba",base64(std::string_view(reinterpret_cast<const char*>(rgba.data()),rgba.size()))}};
+            Json result={{"ok",true},{"mode",mode},{"width",width},{"height",height},{"generation",frame["generation"]},{"revision",frame["revision"]},{"view",matrix(camera.view)},{"projection",matrix(camera.projection)},{"vp",matrix(vp)},{"invVP",matrix(inverse)},{"eye",vector(camera.eye)},{"right",vector(camera.right)},{"up",vector(camera.up)},{"rgba",base64(std::string_view(reinterpret_cast<const char*>(rgba.data()),rgba.size()))}};result.update(scene->displayInfo());return result;
         }
         throw std::runtime_error("WEB_COMMAND_UNSUPPORTED");
     }

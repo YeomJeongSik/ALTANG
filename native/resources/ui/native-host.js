@@ -41,6 +41,7 @@ function nativeBaselineGame(input={}){
   const request={op:'begin-game',seed:options.seed,sceneBindings:start.sceneBindings};
   if(start.settings)Object.assign(request,{settings:start.settings,placements:start.placements});
   const view=new AlkkagiCore.Game(options),initial=NativeHost.call(request);
+  view.nativeVisualSource=input?.sceneObjects?input:null;
   NativeBattleAudio.attach(view,input);
   view.nativeBaseline=true;view.nativeUnits=new Map();view.nativeNumbers=new Map();view.nativeGeneration=0;view.nativeRevision=0;NativeInput.sequence=0;
   view.queueNative=(kind,payload={})=>NativeInput.submit(view,kind,payload);
@@ -114,8 +115,8 @@ function nativeBaselineGame(input={}){
   view.pause=()=>view.s.paused?false:view.queueNative('Pause');view.resume=()=>view.s.paused?view.queueNative('Resume'):false;
   view.applyNativeFrame(initial);return view;
 }
-function nativeFrame(width,height,mode,overlayOnly=false){
-  const frame=NativeHost.call({op:'view',mode,width,height,overlayOnly}),binary=atob(frame.rgba),pixels=new Uint8Array(binary.length);
+function nativeFrame(width,height,mode,overlayOnly=false,visual={}){
+  const frame=NativeHost.call({op:'view',mode,width,height,overlayOnly,graphics:appliedGraphics,background:visual.background||editorDB.initialSettings.presentation.background,reduced:!!visual.reduced,snap:!!visual.snap}),binary=atob(frame.rgba),pixels=new Uint8Array(binary.length);
   for(let i=0;i<binary.length;i++)pixels[i]=binary.charCodeAt(i);
   if(pixels.length!==width*height*4)throw Error('Native frame size differs');return {...frame,pixels};
 }
