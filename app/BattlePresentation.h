@@ -1,6 +1,7 @@
 #pragma once
 #include "game/Alkkagi.h"
 #include "Json.h"
+#include <map>
 
 namespace altang {
 struct BattleHud {
@@ -17,5 +18,7 @@ public:
 private:
     std::uint64_t generation_{},revision_{};
     Json previous_;
+    std::map<std::size_t,std::size_t> numbers_;
+    std::array<std::size_t,2> counts_{};
 };
 }

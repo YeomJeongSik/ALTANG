@@ -144,6 +144,87 @@ globalThis.runNativeProof=async()=>{
   if(game.s.stage!==10||!boss||boss.r!==38||boss.hp!==300||game.s.queue.filter(q=>q.id===boss.id).length!==3)throw Error('Boss state did not reach Web UI');
   if(!game.useActive('push')||game.s.teams.P.inventory.push!==0||game.actor().buffs.push!==10||game.useActive('push'))throw Error('Native active receipt differs');
   if(!game.restart()||game.s.stage!==10||game.s.units.filter(u=>u.boss).length!==1)throw Error('Boss restart differs');
+  report('scene-links-model-material-and-play');
+  await runNativeSceneProof();
   if(__nativeErrors.length)throw Error(__nativeErrors.join(' | '));
   chrome.webview.postMessage({kind:'proof',ok:true});
 };
+
+async function runNativeSceneProof(){
+  const check=(value,message)=>{if(!value)throw Error('Scene: '+message);};
+  const priorConfirm=window.confirm;window.confirm=()=>true;
+  try{
+    check(await SceneWorkspace.enable(true),'editor open '+SceneWorkspace.status);
+    const initial=editorDB.snapshot,settings={targetScore:5,winMessage:"승리",winConditionEnabled:true,...EditorContractCore.clone(initial.gameSettings)};
+    settings.runtimeKind='alkkagi';settings.alkkagi=EditorContractCore.clone(AlkkagiProject.definition(initial));
+    Object.assign(settings.alkkagi.newGame,{difficulty:'easy',startMode:'material',randomPlacement:false,localTwoPlayer:false,customPriority:false});
+    Object.assign(settings.alkkagi.newGame.custom,{material:'fire',level:1,startCounts:{P:4,E:2},noise:false,hp:175,resistance:20,push:12,vmax:800,damping:2,restitution:.6});
+    SceneWorkspace.execute({action:'settings',value:settings});
+    const make=(id,name,kind,position,scale)=>{
+      const p=editorDB.snapshot,record=SceneMesh.primitive(kind),{asset,existing}=EditMesh.assetForRecord(p,record);
+      const object=SceneProject.object(id,kind);object.name=name;object.transform.position=position;object.transform.scale=scale;
+      object.components=[{id:'mesh',type:'MeshRenderer',meshId:asset.id,materialAssignments:Object.fromEntries(asset.data.slots.map(slot=>[slot.id,EditorContractCore.clone(p.engineSettings.defaultMaterialRef)]))}];
+      SceneWorkspace.execute({action:'create',object,...(!existing?{asset}:{})});return id;
+    };
+    const stone=make('native_scene_stone','Native Stone','cube',[-1.1,.2,1.4],[.35,.35,.35]);
+    const field=make('native_scene_field','Native Field','cube',[0,-.15,0],[9.6,.2,6]);
+    const select=(id,value)=>{const input=$(id);check(input,'control '+id);input.value=value;input.dispatchEvent(new Event('change',{bubbles:true}));};
+    const toggle=(kind,value)=>{const input=$('scene-native-'+kind+'-toggle');check(input&&!input.disabled&&input.checked!==value,'toggle '+kind);input.click();check($('scene-native-'+kind+'-toggle').checked===value,'link '+kind+' '+SceneWorkspace.status);};
+    SceneWorkspace.selected=[stone];SceneWorkspace.render();
+    select('scene-native-stone-role','P:1');select('scene-native-stone-object',stone);toggle('stone',true);
+    select('scene-native-field-object',field);toggle('field',true);
+    for(const [sectionId,toggleId] of [['scene-bridge','scene-native-field-toggle'],['scene-visual','scene-native-stone-toggle']]){
+      const summary=$(sectionId).querySelector(':scope>summary'),label=$(toggleId).closest('.scene-active-control');
+      check(label?.parentElement===summary&&label.nextElementSibling?.classList.contains('scene-title-actions'),'header toggle layout');
+    }
+    const bound=editorDB.snapshot;
+    check(bound.gameSettings.alkkagi.sceneBindings.fieldObjectId===field&&bound.gameSettings.alkkagi.sceneBindings.stoneObjectIds.includes(stone),'saved links');
+    const previousGame=game;
+    check(SceneWorkspace.play(),'Scene Play start '+SceneWorkspace.status);
+    for(let i=0;i<200&&(SceneWorkspace.enabled||game===previousGame);i++)await new Promise(resolve=>setTimeout(resolve,10));
+    check(!SceneWorkspace.enabled&&game?.nativeBaseline,'Scene Play finish '+SceneWorkspace.status);
+    const unit=game.s.units.find(u=>u.side==='P'&&u.number===1);
+    check(Math.abs(unit.x-370)<1e-4&&Math.abs(unit.y-440)<1e-4,'native placement '+unit?.x+','+unit?.y);
+    check(game.s.units.filter(u=>u.side==='P').length===4&&game.s.units.filter(u=>u.side==='E').length===2,
+          'edited starting counts');
+    check(unit.hp===175&&unit.baseR===20&&unit.baseK===12&&unit.mat==='fire'&&
+          game.s.teams.P.levels.fire===1&&game.s.teams.P.inventory.heal===1,'edited gameplay settings');
+    check(game.nativeScene.field&&game.nativeScene.roles.includes('P:1')&&game.nativeScene.meshes===1,'native visuals');
+    const before=nativeFrame(320,200,'3d'),overlay=nativeFrame(960,600,'2d',true);
+    check(overlay.pixels.some((value,i)=>i%4===3&&value>0),'2D overlay pixels');
+    drawBoard2D();
+    check(NativeSceneStart.image&&NativeSceneStart.key,'Canvas linked overlay');
+    const retained=NativeHost.call({op:'snapshot'});
+    const request={op:'begin-game',seed:bound.gameSettings.alkkagi.seed,...NativeSceneStart.build(bound)};
+    const mustReject=(patch,reason)=>{
+      let rejected=false;try{NativeHost.call({...request,...patch});}catch{rejected=true;}
+      const after=NativeHost.call({op:'snapshot'});
+      check(rejected&&after.generation===retained.generation&&after.revision===retained.revision&&
+            JSON.stringify(after.units)===JSON.stringify(retained.units)&&
+            JSON.stringify(after.sceneBindings)===JSON.stringify(retained.sceneBindings),reason);
+    };
+    mustReject({settings:{...request.settings,damping:.4}},'out-of-range settings preserved the game');
+    mustReject({placements:[{side:'P',number:1,x:420,y:440}]},'overlapping placement preserved the game');
+    mustReject({placements:[{side:'P',number:1.5,x:360,y:440}]},'fractional slot preserved the game');
+    const invalid=structuredClone(request.sceneBindings);invalid.stones[0].colors=[];
+    mustReject({sceneBindings:invalid},'failed render bindings preserved the game');
+    check(game.restart()&&game.actor().x===unit.x&&game.actor().hp===175&&game.s.teams.P.inventory.heal===1,
+          'edited round restart');
+    check(await SceneWorkspace.enable(true),'editor return');
+    SceneWorkspace.selected=[stone];SceneWorkspace.render();toggle('stone',false);
+    const unbound=nativeBaselineGame(editorDB.snapshot);
+    check(!unbound.nativeScene.roles.length&&unbound.nativeScene.field,'native unlink');
+    const colorBefore=nativeFrame(320,200,'3d');
+    const project=editorDB.snapshot,component=project.sceneObjects.find(o=>o.id===field).components[0];
+    const slot=project.assets.find(a=>a.id===component.meshId).data.slots[0].id,ref=component.materialAssignments[slot],material=EditorMaterials.material(project,ref);
+    const command={type:ref.kind==='Master'?'value':'override',kind:ref.kind,id:ref.id,parameterId:material.masterId+'_color',schemaRevision:material.bundle.schemaRevision,value:[.95,.05,.05,1]};
+    editorDB.commit(editorDB.prepare(command));
+    game=nativeBaselineGame(editorDB.snapshot);
+    const after=nativeFrame(320,200,'3d');
+    check(after.pixels.some((value,i)=>value!==colorBefore.pixels[i]),'edited slot material reaches Native render');
+    SceneWorkspace.render();toggle('field',false);
+    const cleared=nativeBaselineGame(editorDB.snapshot);
+    check(!cleared.nativeScene.field&&!cleared.nativeScene.roles.length&&cleared.nativeScene.meshes===0,'all links released');
+    await SceneWorkspace.enable(false);
+  }catch(error){throw Error(error.stack||error.message);}finally{window.confirm=priorConfirm;}
+}

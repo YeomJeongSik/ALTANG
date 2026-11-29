@@ -17,6 +17,7 @@
 #include <memory>
 #include <stdexcept>
 #include <utility>
+#include <limits>
 
 namespace altang {
 namespace {
@@ -31,6 +32,69 @@ std::wstring wide(std::string_view text){
     if(text.empty())return {};const int count=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text.data(),int(text.size()),nullptr,0);
     if(!count)throw std::runtime_error("WEB_UTF16");std::wstring result(count,L'\0');MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text.data(),int(text.size()),result.data(),count);return result;
 }
+int sceneInteger(const Json& value, int minimum, int maximum) {
+    if (!value.is_number_integer()) throw std::runtime_error("SCENE_INTEGER");
+    const double number = value.get<double>();
+    if (number < minimum || number > maximum) throw std::runtime_error("SCENE_INTEGER_RANGE");
+    return static_cast<int>(number);
+}
+
+BattleState sceneBattle(const Json& request) {
+    BattleSettings settings;
+    const auto seed = request.value("seed", Json(defaultBattleSeed));
+    if (!seed.is_number_integer() || seed.get<double>() < 1 ||
+        seed.get<double>() > std::numeric_limits<std::uint32_t>::max()) throw std::runtime_error("SCENE_SEED");
+    settings.seed = seed.get<std::uint32_t>();
+    const auto edited = request.value("settings", Json::object());
+    if (!edited.is_object()) throw std::runtime_error("SCENE_SETTINGS");
+    const auto difficulty = edited.value("difficulty", std::string("medium"));
+    if (difficulty == "easy") settings.difficulty = Difficulty::Easy;
+    else if (difficulty == "hard") settings.difficulty = Difficulty::Hard;
+    else if (difficulty != "medium") throw std::runtime_error("SCENE_DIFFICULTY");
+
+    const auto mode = edited.value("mode", std::string("normal"));
+    if (mode == "material") {
+        constexpr std::string_view names[]{"none","fire","water","glass","rock","ice","electric"};
+        const auto material = edited.at("material").get<std::string>();
+        const auto found = std::find(std::begin(names), std::end(names), material);
+        if (found == std::end(names)) throw std::runtime_error("SCENE_MATERIAL");
+        settings.material = static_cast<StoneMaterial>(found - std::begin(names));
+        settings.materialLevel = sceneInteger(edited.at("level"), 0, 3);
+        settings.playerCount = sceneInteger(edited.at("playerCount"), 1, 10);
+        settings.enemyCount = 2;
+        settings.hp = edited.at("hp").get<double>();
+        settings.resistance = edited.at("resistance").get<double>();
+        settings.push = edited.at("push").get<double>();
+        settings.maxSpeed = edited.at("maxSpeed").get<double>();
+        settings.damping = edited.at("damping").get<double>();
+        settings.restitution = edited.at("restitution").get<double>();
+        settings.noise = edited.at("noise").get<bool>();
+    } else if (mode != "normal") {
+        throw std::runtime_error("SCENE_MODE");
+    }
+
+    const auto rows = request.value("placements", Json::array());
+    if (!rows.is_array() || rows.size() > 20) throw std::runtime_error("SCENE_PLACEMENTS");
+    std::vector<PlacementEdit> placements;
+    placements.reserve(rows.size());
+    for (const auto& row : rows) {
+        const auto side = row.at("side").get<std::string>();
+        if (side != "P" && side != "E") throw std::runtime_error("SCENE_PLACEMENT_ROLE");
+        const auto team = side == "P" ? Team::Player : Team::Enemy;
+        placements.push_back({team, sceneInteger(row.at("number"), 1, 10),
+            {row.at("x").get<double>(), row.at("y").get<double>()}});
+    }
+    BattleState battle{};
+    if (!startEditedBattle(Team::Player, settings, placements, battle)) {
+        throw std::runtime_error("SCENE_BATTLE_REJECTED");
+    }
+    if (mode == "material") {
+        battle.playerGrowth.activeCharges.fill(1);
+        battle.roundStartGrowth = battle.playerGrowth;
+    }
+    return battle;
+}
+
 struct State;
 class Dispatch final:public IDispatch {
 public:
@@ -107,6 +171,9 @@ struct State:std::enable_shared_from_this<State> {
         advanceBattle(ticks);
     }
 
+    void ensureScene(){
+        if(!scene){glWindow=std::make_unique<Window>(false);device=std::make_unique<RenderDevice>();scene=std::make_unique<BaselineScene>(resources);}
+    }
     Json snapshot() {
         BattleHud hud;
         hud.connected = battleStarted;
@@ -142,7 +209,9 @@ struct State:std::enable_shared_from_this<State> {
                 hud.actor = id;
             }
         }
-        return presentation.update(battle, hud, commands.generation());
+        auto frame=presentation.update(battle,hud,commands.generation());
+        frame["sceneBindings"]=scene?scene->bindingInfo():Json{{"field",false},{"roles",Json::array()},{"meshes",0}};
+        return frame;
     }
     Json call(const Json& request){
         if(!ready||closing)throw std::runtime_error("WEB_NOT_READY");
@@ -216,7 +285,12 @@ struct State:std::enable_shared_from_this<State> {
             return frame;
         }
         if (op == "begin-game") {
-            beginBattle(baselineBattle(request.value("seed", defaultBattleSeed)));
+            auto next = request.contains("settings") || request.contains("placements") ?
+                sceneBattle(request) : baselineBattle(request.value("seed", defaultBattleSeed));
+            const Json bindings=request.value("sceneBindings",Json{{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}});
+            if(!scene&&(!bindings.at("meshes").empty()||!bindings.at("stones").empty()||!bindings.at("field").is_null()))ensureScene();
+            if(scene)scene->setBindings(bindings);
+            beginBattle(std::move(next));
         }
         if (op == "restart-round") {
             if (!battleStarted || !restartBattleRound(battle)) {
@@ -267,11 +341,8 @@ struct State:std::enable_shared_from_this<State> {
             const auto mode=request.at("mode").get<std::string>();if(mode!="2d"&&mode!="3d")throw std::runtime_error("WEB_VIEW_MODE");
             const int width=request.at("width").get<int>(),height=request.at("height").get<int>();
             if(width<64||height<64||width>1920||height>1080)throw std::runtime_error("WEB_VIEW_SIZE");
-            if(!scene){
-                glWindow=std::make_unique<Window>(false);device=std::make_unique<RenderDevice>();
-                scene=std::make_unique<BaselineScene>(resources);
-            }
-            const auto frame=snapshot();const bool next=mode=="3d";scene->render(displayStones(battle),next,width,height);const auto rgba=scene->pixels();
+            ensureScene();
+            const auto frame=snapshot();const bool next=mode=="3d";auto stones=displayStones(battle);for(std::size_t i=0;i<stones.size();++i){stones[i].number=frame.at("units")[i].at("number");stones[i].boss=battle.stones[i].boss;}scene->render(stones,next,width,height,request.value("overlayOnly",false));const auto rgba=scene->pixels();
             threeD=next;++renderCalls;
             const auto camera=baselineCamera(next,width,height);const auto vp=camera.projection*camera.view,inverse=glm::inverse(vp);
             const auto matrix=[](const glm::mat4& m){return std::vector<float>(glm::value_ptr(m),glm::value_ptr(m)+16);};
@@ -319,8 +390,8 @@ HRESULT Dispatch::Invoke(DISPID id,REFIID,LCID,WORD flags,DISPPARAMS* args,VARIA
     if(!args||args->cArgs!=1||args->rgvarg[0].vt!=VT_BSTR||!result)return DISP_E_TYPEMISMATCH;
     Json reply;
     try{
-        const auto text=args->rgvarg[0].bstrVal;const auto length=SysStringLen(text);if(length>65536)throw std::runtime_error("WEB_REQUEST_LIMIT");
-        reply=state_->call(parseJson(utf8(std::wstring_view(text,length)),65536));
+        const auto text=args->rgvarg[0].bstrVal;const auto length=SysStringLen(text);if(length>packageLimit)throw std::runtime_error("WEB_REQUEST_LIMIT");
+        reply=state_->call(parseJson(utf8(std::wstring_view(text,length)),packageLimit));
     }catch(const std::exception& e){reply={{"ok",false},{"error",e.what()}};}
     const auto encoded=wide(reply.dump());VariantInit(result);result->vt=VT_BSTR;result->bstrVal=SysAllocStringLen(encoded.data(),UINT(encoded.size()));return result->bstrVal?S_OK:E_OUTOFMEMORY;
 }
