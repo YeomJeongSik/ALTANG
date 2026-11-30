@@ -22,6 +22,7 @@ Release 빌드는 위 명령의 프리셋을 release로 바꿉니다. 실행 파
 `altang_player.exe --startup-check`는 창을 표시하지 않고 실제 Web UI·Native 게임 초기화·OpenGL 첫 프레임을 확인한 뒤 종료합니다. 성공은 종료 코드 0이며 별도 proof 파일을 요구하지 않습니다.
 실행 실패 시 일반 실행은 오류창을 표시하고, 최근 오류를 `%LOCALAPPDATA%\ALTANG\Logs\startup-error.log`에 UTF-8로 저장합니다. `LOCALAPPDATA`가 없으면 임시 폴더의 `ALTANG/Logs`를 사용합니다. 로그 저장 실패도 오류창에 표시합니다.
 초기화 순서와 패키지 시작 검사는 [039k 기록](document/039k_시작_초기화_오류_보완.md)을 참고합니다.
+메인 게임 뷰포트는 화면 크기와 전체화면 여부에 관계없이 사각형으로 표시합니다. 재질·노드·Finder 미리보기의 라운딩은 유지합니다. [039l 기록](document/039l_게임_뷰포트_라운딩_제거.md)을 참고합니다.
 
 CPU 전용 구성은 그래픽 라이브러리 없이 게임 코드를 빌드하는 경로입니다. 007에서는 구성과 빌드 명령을 확인하고, 게임 구현 단계에서 CPU 타깃과 CTest를 등록합니다.
 
