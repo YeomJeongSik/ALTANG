@@ -290,6 +290,18 @@ async function verifyNativePresentation(){
         resolve();
       }catch(error){reject(error);}
     }));
+    const view=renderer3D,phase=game.s.phase,debug=debugEnabled;
+    try{
+      NativeViewTransition.cancel();game.s.phase='physics';view.prepareCamera(game,{snap:true});view.frustum=view.clipPlanes();
+      if(game.s.units.some(u=>!Number.isFinite(view.projectedDiameter(u))||view.uiLevel(u)===0))throw Error('Native HUD dimensions depend on Web target');
+      NativeViewTransition.begin();view.prepareCamera(game,{delta:.016});game.s.phase=phase;view.prepareCamera(game,{delta:.016});
+      for(let i=0;i<40;i++)view.prepareCamera(game,{delta:.016});
+      NativeViewTransition.pending.start=performance.now()-NativeViewTransition.duration-1;view.prepareCamera(game,{delta:.016});
+      const eye=[...view.eye];NativeViewTransition.cancel();view.prepareCamera(game,{delta:.016});
+      if(Math.hypot(...eye.map((n,i)=>n-view.eye[i]))>1e-4)throw Error('Native camera completion discontinuity');
+      debugEnabled=true;renderDebug();
+      if($('debug-counts').textContent.includes('—')||$('debug-render').textContent.startsWith('2D'))throw Error('Native diagnostics use Web target');
+    }finally{game.s.phase=phase;debugEnabled=debug;NativeViewTransition.cancel();renderGame();}
   }finally{await setRendererMode('2d');projectEngine.start(animationFrame);}
 }
 

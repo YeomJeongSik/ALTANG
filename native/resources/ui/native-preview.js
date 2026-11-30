@@ -1,9 +1,42 @@
 'use strict';
 const NativePreview={
-  owner:0,unsupported:new WeakSet(),encoded:new WeakMap(),
+  owner:0,unsupported:new WeakSet(),encoded:new WeakMap(),states:new WeakMap(),
+  capture(view){
+    const gl=view.gl;let record=this.states.get(gl);
+    if(!record){
+      record={};this.states.set(gl,record);
+      const track=(name,update)=>{const call=gl[name];gl[name]=function(...args){const result=call.apply(this,args);if(record.state)update(record.state,...args);return result;};};
+      track('bindFramebuffer',(s,target,value)=>{if(target!==gl.DRAW_FRAMEBUFFER)s.read=value;if(target!==gl.READ_FRAMEBUFFER)s.draw=value;});
+      track('activeTexture',(s,value)=>{s.active=value;});
+      track('bindTexture',(s,target,value)=>{if(target===gl.TEXTURE_2D&&s.active===gl.TEXTURE0)s.texture=value;});
+      track('bindBuffer',(s,target,value)=>{if(target===gl.PIXEL_UNPACK_BUFFER)s.pbo=value;});
+      track('pixelStorei',(s,key,value)=>{if(s.unpack.has(key))s.unpack.set(key,value);});
+      track('enable',(s,key)=>{if(key===gl.SCISSOR_TEST)s.scissor=true;});
+      track('disable',(s,key)=>{if(key===gl.SCISSOR_TEST)s.scissor=false;});
+      track('clearColor',(s,...value)=>{s.color=value;});
+      track('colorMask',(s,...value)=>{s.mask=value;});
+      track('deleteTexture',(s,value)=>{if(s.texture===value)s.texture=null;});
+      track('deleteFramebuffer',(s,value)=>{if(s.read===value)s.read=null;if(s.draw===value)s.draw=null;});
+      track('deleteBuffer',(s,value)=>{if(s.pbo===value)s.pbo=null;});
+    }
+    if(record.generation!==view.contextGeneration||!record.state){
+      record.state=null;
+      const active=gl.getParameter(gl.ACTIVE_TEXTURE);gl.activeTexture(gl.TEXTURE0);
+      const texture=gl.getParameter(gl.TEXTURE_BINDING_2D);gl.activeTexture(active);
+      record.state={active,texture,read:gl.getParameter(gl.READ_FRAMEBUFFER_BINDING),draw:gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING),pbo:gl.getParameter(gl.PIXEL_UNPACK_BUFFER_BINDING),scissor:gl.isEnabled(gl.SCISSOR_TEST),color:Array.from(gl.getParameter(gl.COLOR_CLEAR_VALUE)),mask:Array.from(gl.getParameter(gl.COLOR_WRITEMASK)),
+        unpack:new Map([gl.UNPACK_ALIGNMENT,gl.UNPACK_ROW_LENGTH,gl.UNPACK_SKIP_PIXELS,gl.UNPACK_SKIP_ROWS,gl.UNPACK_FLIP_Y_WEBGL,gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,gl.UNPACK_COLORSPACE_CONVERSION_WEBGL].map(key=>[key,gl.getParameter(key)]))};
+      record.generation=view.contextGeneration;
+    }
+    // Track writes from Web and Native draws; reset the snapshot after context recovery.
+    return {...record.state,unpack:[...record.state.unpack]};
+  },
+  checkError(view,changed,message){
+    const now=performance.now();if(!changed&&now-(view.nativeOutputCheckAt??-Infinity)<1000)return;
+    view.nativeOutputCheckAt=now;if(view.gl.getError()!==view.gl.NO_ERROR)throw Error(message);
+  },
   initializeOutput(gl){
     // WebView's discarded default buffer must be initialized before a frame-boundary blit.
-    const color=gl.getParameter(gl.COLOR_CLEAR_VALUE),mask=gl.getParameter(gl.COLOR_WRITEMASK);
+    const state=this.states.get(gl)?.state,color=state?.color||gl.getParameter(gl.COLOR_CLEAR_VALUE),mask=state?.mask||gl.getParameter(gl.COLOR_WRITEMASK);
     gl.colorMask(true,true,true,true);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);
     gl.clearColor(...color);gl.colorMask(...mask);
   },
@@ -23,18 +56,16 @@ const NativePreview={
     return reply;
   },
   blit(view,frame){
-    const gl=view.gl,read=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING),draw=gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING),active=gl.getParameter(gl.ACTIVE_TEXTURE);gl.activeTexture(gl.TEXTURE0);
-    const texture=gl.getParameter(gl.TEXTURE_BINDING_2D),pbo=gl.getParameter(gl.PIXEL_UNPACK_BUFFER_BINDING),scissor=gl.isEnabled(gl.SCISSOR_TEST);
-    const unpack=[gl.UNPACK_ALIGNMENT,gl.UNPACK_ROW_LENGTH,gl.UNPACK_SKIP_PIXELS,gl.UNPACK_SKIP_ROWS,gl.UNPACK_FLIP_Y_WEBGL,gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,gl.UNPACK_COLORSPACE_CONVERSION_WEBGL].map(k=>[k,gl.getParameter(k)]);
+    const gl=view.gl,{read,draw,active,texture,pbo,scissor,unpack}=this.capture(view);gl.activeTexture(gl.TEXTURE0);
     try{
       if(view.nativePreviewContext!==view.contextGeneration){view.nativePreviewTexture=view.nativePreviewBuffer=null;view.nativePreviewSize='';view.nativePreviewContext=view.contextGeneration;}
       view.nativePreviewTexture??=gl.createTexture();view.nativePreviewBuffer??=gl.createFramebuffer();gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER,null);gl.bindTexture(gl.TEXTURE_2D,view.nativePreviewTexture);gl.pixelStorei(gl.UNPACK_ALIGNMENT,4);
       for(const k of [gl.UNPACK_ROW_LENGTH,gl.UNPACK_SKIP_PIXELS,gl.UNPACK_SKIP_ROWS,gl.UNPACK_FLIP_Y_WEBGL,gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL])gl.pixelStorei(k,0);gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL,gl.NONE);
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
-      const size=frame.width+'x'+frame.height;if(view.nativePreviewSize===size)gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,frame.width,frame.height,gl.RGBA,gl.UNSIGNED_BYTE,frame.pixels);
+      const size=frame.width+'x'+frame.height,changed=view.nativePreviewSize!==size;if(!changed)gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,frame.width,frame.height,gl.RGBA,gl.UNSIGNED_BYTE,frame.pixels);
       else gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,frame.width,frame.height,0,gl.RGBA,gl.UNSIGNED_BYTE,frame.pixels);
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER,view.nativePreviewBuffer);gl.framebufferTexture2D(gl.READ_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,view.nativePreviewTexture,0);if(gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Native Preview target');
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,view.outputFramebuffer||null);gl.disable(gl.SCISSOR_TEST);if(!view.outputFramebuffer)this.initializeOutput(gl);gl.blitFramebuffer(0,frame.height,frame.width,0,0,0,view.target.w,view.target.h,gl.COLOR_BUFFER_BIT,gl.LINEAR);if(gl.getError()!==gl.NO_ERROR)throw Error('Native Preview blit');view.nativePreviewSize=size;
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER,view.nativePreviewBuffer);if(changed){gl.framebufferTexture2D(gl.READ_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,view.nativePreviewTexture,0);if(gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Native Preview target');}
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,view.outputFramebuffer||null);gl.disable(gl.SCISSOR_TEST);if(!view.outputFramebuffer)this.initializeOutput(gl);gl.blitFramebuffer(0,frame.height,frame.width,0,0,0,view.target.w,view.target.h,gl.COLOR_BUFFER_BIT,gl.LINEAR);this.checkError(view,changed,'Native Preview blit');view.nativePreviewSize=size;
     }finally{gl.bindFramebuffer(gl.READ_FRAMEBUFFER,read);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,draw);gl.bindTexture(gl.TEXTURE_2D,texture);gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER,pbo);for(const[k,v]of unpack)gl.pixelStorei(k,v);gl.activeTexture(active);if(scissor)gl.enable(gl.SCISSOR_TEST);}
   },
   release(view){if(view.nativePreviewTexture)view.gl.deleteTexture(view.nativePreviewTexture);if(view.nativePreviewBuffer)view.gl.deleteFramebuffer(view.nativePreviewBuffer);view.nativePreviewTexture=view.nativePreviewBuffer=view.nativePreviewFrame=null;view.nativePreviewSize='';}
@@ -45,7 +76,7 @@ renderDebug=function(){
   if(debugPaintAt!==before&&debugEnabled&&t&&rendererMode==='3d'&&rendererWanted==='3d'&&activeEditor==='none'&&!SceneWorkspace.enabled&&renderer3D.nativeTimingBackend==='Native OpenGL'){
     const ms=value=>Number.isFinite(value)?value.toFixed(2)+' ms':'측정 대기';
     updateText('debug-timing','CPU 주 프레임 '+ms(frameCpuMs)+' · Native GPU '+ms(t.gpuMs));
-    $('debug-timing').title+=' Native: CPU 제출 '+ms(t.renderMs)+' / readback '+ms(t.readbackMs)+' / RPC 전체 '+ms(t.rpcMs)+' / 픽셀 복사 '+ms(t.copyMs)+' / 업로드 제출 '+ms(t.uploadMs)+' / 화면 복사 제출 '+ms(t.presentMs)+'. GPU 렌더 '+ms(t.gpuMs)+' (프레임 '+t.gpuSampleFrame+'/'+t.renderFrame+'). RPC는 CPU 제출·readback을 포함하며 합산하지 않습니다. 업로드·화면 복사는 GPU 완료 시간이 아닙니다.';
+    $('debug-timing').title+=' Native 마지막 렌더: CPU 제출 '+ms(t.renderMs)+' / readback '+ms(t.readbackMs)+' / RPC 전체 '+ms(t.rpcMs)+' / 픽셀 복사 '+ms(t.copyMs)+'. 현재 표시: '+(t.rendered?'새 렌더':'캐시 재사용')+' / 전송 '+t.transferredBytes+' B / 업로드 '+t.uploadedBytes+' B / 결과 나이 '+ms(t.frameAgeMs)+' / 상태 준비 '+ms(t.stateMs)+' / 업로드 제출 '+ms(t.uploadMs)+' / 화면 복사 제출 '+ms(t.presentMs)+' / HUD 생성 '+ms(t.hudBuildMs)+' / HUD 제출 '+ms(t.hudSubmitMs)+'. Native GPU 렌더 '+ms(t.gpuMs)+' (과거 프레임 '+t.gpuSampleFrame+'/'+t.renderFrame+'). RPC는 CPU 제출·readback을 포함하며 합산하지 않습니다. Web HUD·업로드·합성은 Native GPU 시간에 포함하지 않습니다.';
   }
   return result;
 };

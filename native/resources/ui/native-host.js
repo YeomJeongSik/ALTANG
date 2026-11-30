@@ -132,5 +132,5 @@ function nativeFrame(width,height,mode,overlayOnly=false,visual={}){
   const frame=NativeHost.call({op:'view',mode,width,height,overlayOnly,graphics:appliedGraphics,background:visual.background||editorDB.initialSettings.presentation.background,reduced:!!visual.reduced,snap:!!visual.snap,...(visual.camera?{camera:visual.camera}:{})});
   const copied=performance.now(),bytes=width*height*4;
   frame.pixels=NativePixels.read(frame,visual.pixelDestination?.length===bytes?visual.pixelDestination:null);
-  frame.timings={...frame.timings,rpcMs:copied-start,copyMs:performance.now()-copied,bytes};return frame;
+  frame.receivedAt=performance.now();frame.timings={...frame.timings,rpcMs:copied-start,copyMs:frame.receivedAt-copied,bytes};return frame;
 }

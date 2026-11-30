@@ -26,8 +26,8 @@ const NativeViewTransition={
     if(p.game!==game||p.generation!==game.nativeGeneration||rendererWanted!=='3d'||SceneWorkspace.enabled||showSetup||document.hidden){this.cancel();return null;}
     if(visual.reduced){this.cancel();return null;}
     const viewport=visibleBoardViewport(width,height,width/canvas.getBoundingClientRect().width);
-    const scope=JSON.stringify([width,height,viewport.scale,view.settings.fov,view.safeBottom,game.s.actorId,game.s.stage,game.s.round,game.s.cursor,game.s.phase,visual.cinematic?.key]);
-    if(p.scope!==scope){p.scope=scope;p.start=null;p.destination={eye:[...view.eye],target:[...view.camera.c],offset:view.camera.offset};p.scale=viewport.scale;p.serial=++this.serial;}
+    const scope=JSON.stringify([width,height,viewport.scale,view.settings.fov,view.settings.aimElevation,view.settings.overviewElevation,view.safeBottom,game.s.actorId,game.s.stage,game.s.round,game.s.cursor,game.s.phase,visual.cinematic?.key]);
+    if(p.scope!==scope){p.scope=scope;p.start=null;p.destination={eye:[...view.eye],target:[...view.camera.c],offset:view.camera.offset,camera:{...view.camera,c:[...view.camera.c]}};p.scale=viewport.scale;p.serial=++this.serial;}
     const now=performance.now();p.start??=now;
     return {serial:p.serial,progress:Math.min(1,(now-p.start)/this.duration),scale:p.scale,destination:p.destination};
   },
@@ -58,13 +58,16 @@ const originalNativeTransitionUI=renderGame;
 renderGame=function(){const result=originalNativeTransitionUI.apply(this,arguments);NativeViewTransition.controls();return result;};
 const originalNativeCamera=Render3D.View.prototype.prepareCamera;
 Render3D.View.prototype.prepareCamera=function(owner,visual){
-  originalNativeCamera.call(this,owner,visual);
-  if(owner!==game||SceneWorkspace.enabled||visual.viewId&&visual.viewId!=='A')return;
+  const battle=owner===game&&!SceneWorkspace.enabled&&(!visual.viewId||visual.viewId==='A');
+  // Capture the final goal, not an intermediate pose of the older camera animation.
+  originalNativeCamera.call(this,owner,battle&&NativeViewTransition.active()?{...visual,snap:true}:visual);
+  if(!battle)return;
   const width=this.nativeCameraSize?.[0]||this.target?.w||this.canvas.width,height=this.nativeCameraSize?.[1]||this.target?.h||this.canvas.height;
   const packet=NativeViewTransition.sample(width,height,this,visual);this.nativeTransitionPacket=packet;
   const frame=packet?NativeViewTransition.blend(packet,height,this.settings.fov):{eye:[...this.eye],target:[...this.camera.c],up:[0,1,0],offset:this.camera.offset};
   this.nativeCamera={...frame,fov:this.settings.fov};
   if(!packet)return;
+  this.camera={...packet.destination.camera,c:[...packet.destination.camera.c]};this.cameraTurning=false;
   this.eye=frame.eye;this.view=Render3D.lookAt(frame.eye,frame.target,frame.up);
   this.projection=Render3D.perspective(this.rect.width/this.rect.height,this.settings.fov,frame.offset);
   this.vp=Render3D.multiply(this.projection,this.view);this.invVP=Render3D.inverse(this.vp);
