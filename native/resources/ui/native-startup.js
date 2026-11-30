@@ -38,6 +38,7 @@ globalThis.runNativeProof=async()=>{
   report('keyboard-pointer-and-pause');
   startNormal();
   if(!game?.nativeBaseline||!game.nativeConnected||game.s.units.length!==6)throw Error('Native game adapter not connected');
+  await verifyNativePresentation();
   await setRendererMode('2d');
   canvas.focus({preventScroll:true});
   NativeInput.focus(true);
@@ -273,6 +274,24 @@ globalThis.runNativeProof=async()=>{
   if(__nativeErrors.length)throw Error(__nativeErrors.join(' | '));
   chrome.webview.postMessage({kind:'proof',ok:true});
 };
+
+async function verifyNativePresentation(){
+  projectEngine.stop();
+  try{
+    NativeViewTransition.begin();await setRendererMode('3d');
+    for(let frame=0;frame<2;frame++)await new Promise((resolve,reject)=>requestAnimationFrame(()=>{
+      try{
+        boardDirty=true;if(!flushBoard(0))throw Error('Native RAF presentation absent');
+        const view=renderer3D,gl=view.gl,old=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING),pixels=new Uint8Array(64*64*4);
+        try{gl.bindFramebuffer(gl.READ_FRAMEBUFFER,null);gl.readPixels(Math.floor(view.canvas.width/2)-32,Math.floor(view.canvas.height/2)-32,64,64,gl.RGBA,gl.UNSIGNED_BYTE,pixels);}
+        finally{gl.bindFramebuffer(gl.READ_FRAMEBUFFER,old);}
+        let light=0;for(let i=0;i<pixels.length;i+=4)if(pixels[i]+pixels[i+1]+pixels[i+2]>30)light++;
+        if(gl.getError()!==gl.NO_ERROR||light<2048)throw Error('Native RAF output black at frame '+frame);
+        resolve();
+      }catch(error){reject(error);}
+    }));
+  }finally{await setRendererMode('2d');projectEngine.start(animationFrame);}
+}
 
 async function runNativeSceneProof(){
   const check=(value,message)=>{if(!value)throw Error('Scene: '+message);};

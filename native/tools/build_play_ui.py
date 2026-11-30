@@ -48,6 +48,17 @@ def build(source,output):
     engine=engine.replace(pick,"(game.nativeBaseline?NativeBattleVisual.pick2D(game,p):"+pick+")",1)
     view='''
 class NativeBaselineView extends Render3D.View {
+ resize(width,height,dpr=1){
+  if(this.previewActive||SceneWorkspace.enabled)return super.resize(width,height,dpr);
+  if(!this.ready||this.lost||width<=0||height<=0)return false;
+  this.nativeResize=[width,height,dpr];this.lastDPR=dpr;const size=this.targetDimensions(width,height,dpr);
+  if(this.canvas.width!==size.w)this.canvas.width=size.w;if(this.canvas.height!==size.h)this.canvas.height=size.h;return true;
+ }
+ webDraw(game,visual){
+  this.nativeCameraSize=null;
+  if(this.nativeResize){super.resize(...this.nativeResize);if(this.target){if(this.canvas.width!==this.target.w)this.canvas.width=this.target.w;if(this.canvas.height!==this.target.h)this.canvas.height=this.target.h;}}
+  return super.draw(game,visual);
+ }
  prepareVisuals(game){super.prepareVisuals(game);NativeBattleVisual.webLinked(this,this.nativeRenderGame);}
  drawBridge(plan,time){NativeBattleVisual.skybox(this,this.nativeRenderGame);return super.drawBridge(plan,time);}
  drawFieldTopSelection(){return this.visualField?.nativeLinked?NativeBattleVisual.fieldSelection(this):super.drawFieldTopSelection();}
@@ -55,15 +66,16 @@ class NativeBaselineView extends Render3D.View {
  draw(game,visual){
   this.nativeReduced=!!visual.reduced;
   this.nativeRenderGame=game?.nativeBaseline&&(!visual.viewId||visual.viewId==='A')?game:null;
-  if(!game?.nativeBaseline){this.nativeVisualState=null;NativePreview.timing(this,'Source WebGL');return super.draw(game,visual);}
-  if(!this.nativeRenderGame||visual.materials?.forceVisualLOD){this.nativeKey='';this.nativeVisualState=null;NativePreview.timing(this,'Source WebGL');return super.draw(game,visual);}
+  if(!game?.nativeBaseline){this.nativeVisualState=null;NativePreview.timing(this,'Source WebGL');return this.webDraw(game,visual);}
+  if(!this.nativeRenderGame||visual.materials?.forceVisualLOD){this.nativeKey='';this.nativeVisualState=null;NativePreview.timing(this,'Source WebGL');return this.webDraw(game,visual);}
   const data=NativeBattleVisual.prepare(game,visual);
-  if(data.error||!NativeBattleVisual.lightingSupported(game)||visual.debugMode&&visual.debugMode!=='lit'||visual.materials?.customEffects||visual.bridge||visual.fieldSelection){this.nativeKey='';this.nativeVisualState=null;NativePreview.timing(this,'Source WebGL');return super.draw(game,visual);}
+  if(data.error||!NativeBattleVisual.lightingSupported(game)||visual.debugMode&&visual.debugMode!=='lit'||visual.materials?.customEffects||visual.bridge||visual.fieldSelection){this.nativeKey='';this.nativeVisualState=null;NativePreview.timing(this,'Source WebGL');return this.webDraw(game,visual);}
   NativePreview.timing(this,'Native OpenGL');
+  if(!this.rect||this.rect.height<=0){const rect=this.canvas.getBoundingClientRect();this.layout(rect.width>0&&rect.height>0?rect:{left:0,top:0,width:this.canvas.width,height:this.canvas.height},[]);}
   const scale=Math.min(1,1920/this.canvas.width,1080/this.canvas.height),width=Math.max(64,Math.floor(this.canvas.width*scale)),height=Math.max(64,Math.floor(this.canvas.height*scale));
-  this.nativeTransitionPacket=NativeViewTransition.sample(width,height);if(this.nativeTransitionPacket)visual={...visual,cameraTransition:this.nativeTransitionPacket};
-  const key=[width,height,data.key,game.nativeRevision,JSON.stringify(appliedGraphics),visual.background,!!visual.reduced,!!visual.snap,JSON.stringify(this.nativeTransitionPacket)].join('|');
-  if(this.nativeKey!==key){this.nativeFrame=nativeFrame(width,height,'3d',false,visual);this.nativeKey=key;}
+  this.nativeCameraSize=[width,height];this.prepareCamera(game,visual);
+  const key=[width,height,data.key,game.nativeRevision,JSON.stringify(appliedGraphics),visual.background,!!visual.reduced,!!visual.snap,JSON.stringify(this.nativeCamera)].join('|');
+  if(this.nativeKey!==key){this.nativeFrame=nativeFrame(width,height,'3d',false,{...visual,camera:this.nativeCamera,pixelDestination:this.nativeFrame?.pixels});this.nativeKey=key;}
   const frame=this.nativeFrame,gl=this.gl,read=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING),draw=gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING),active=gl.getParameter(gl.ACTIVE_TEXTURE),scissor=gl.isEnabled(gl.SCISSOR_TEST);
   gl.activeTexture(gl.TEXTURE0);const texture=gl.getParameter(gl.TEXTURE_BINDING_2D),pbo=gl.getParameter(gl.PIXEL_UNPACK_BUFFER_BINDING);
   const unpack=[gl.UNPACK_ALIGNMENT,gl.UNPACK_ROW_LENGTH,gl.UNPACK_SKIP_PIXELS,gl.UNPACK_SKIP_ROWS,gl.UNPACK_FLIP_Y_WEBGL,gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,gl.UNPACK_COLORSPACE_CONVERSION_WEBGL].map(key=>[key,gl.getParameter(key)]);
@@ -73,19 +85,21 @@ class NativeBaselineView extends Render3D.View {
    gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER,null);gl.bindTexture(gl.TEXTURE_2D,this.nativeTexture);gl.pixelStorei(gl.UNPACK_ALIGNMENT,4);
    for(const key of [gl.UNPACK_ROW_LENGTH,gl.UNPACK_SKIP_PIXELS,gl.UNPACK_SKIP_ROWS,gl.UNPACK_FLIP_Y_WEBGL,gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL])gl.pixelStorei(key,0);gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL,gl.NONE);
    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
-   if(this.nativeUploadedFrame!==frame){const size=width+'x'+height;if(this.nativeSize===size)gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,frame.pixels);else gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,width,height,0,gl.RGBA,gl.UNSIGNED_BYTE,frame.pixels);}
+   const uploadStart=performance.now();if(this.nativeUploadedFrame!==frame){const size=width+'x'+height;if(this.nativeSize===size)gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,frame.pixels);else gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,width,height,0,gl.RGBA,gl.UNSIGNED_BYTE,frame.pixels);}
+   const uploaded=performance.now();
    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,this.nativeBuffer);gl.framebufferTexture2D(gl.READ_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.nativeTexture,0);
    if(gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Native presentation target');
-   gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,null);gl.disable(gl.SCISSOR_TEST);
+   gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,null);gl.disable(gl.SCISSOR_TEST);NativePreview.initializeOutput(gl);
    gl.blitFramebuffer(0,height,width,0,0,0,this.canvas.width,this.canvas.height,gl.COLOR_BUFFER_BIT,gl.LINEAR);
    if(gl.getError()!==gl.NO_ERROR)throw Error('Native presentation failed');this.nativeSize=width+'x'+height;this.nativeUploadedFrame=frame;
+   this.nativeTimings={...frame.timings,uploadMs:uploaded-uploadStart,presentMs:performance.now()-uploaded};
+   this.gpuMs=frame.timings?.gpuMs??null;this.gpuStatus=this.gpuMs===null?'Native GPU 측정 대기':'Native OpenGL';
    this.view=new Float32Array(frame.view);this.projection=new Float32Array(frame.projection);this.vp=new Float32Array(frame.vp);this.invVP=new Float32Array(frame.invVP);this.eye=frame.eye;this.right=frame.right;this.up=frame.up;this.frustum=this.clipPlanes();
    this.debugMode=visual?.debugMode||null;this.wireColor=[.9,.95,.9];
    if(!NativeBattleVisual.install(this,game,frame,data)){game.pullNative();renderGame();return false;}
-   if(!this.rect||this.rect.height<=0){const rect=this.canvas.getBoundingClientRect();this.layout(rect.width>0&&rect.height>0?rect:{left:0,top:0,width:this.canvas.width,height:this.canvas.height},[]);}
    this.frameStats={vertices:frame.vertices||0,polygons:frame.polygons||0,drawCalls:frame.drawCalls||0};
    const geometry=this.buildGeometry(game,visual||{});gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,this.canvas.width,this.canvas.height);this.batch(geometry.aim,{depth:false});this.batch(geometry.status,{depth:false});this.batch(geometry.labels,{atlas:true,depth:false});
-   this.nativeFrameCount=(this.nativeFrameCount||0)+1;this.nativeHudVertices=geometry.status.length+geometry.aim.length+geometry.labels.length;this.cameraMoving=false;return true;
+   this.nativeFrameCount=(this.nativeFrameCount||0)+1;this.nativeHudVertices=geometry.status.length+geometry.aim.length+geometry.labels.length;return true;
   }finally{
    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,read);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,draw);gl.bindTexture(gl.TEXTURE_2D,texture);gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER,pbo);for(const [key,value]of unpack)gl.pixelStorei(key,value);gl.activeTexture(active);if(scissor)gl.enable(gl.SCISSOR_TEST);
   }

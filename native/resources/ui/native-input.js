@@ -16,15 +16,26 @@ const NativeInput={
       editor:showSetup||activeEditor!=='none'||!!window.SceneWorkspace?.enabled,
       runtimeFocused:activeTab===3&&!document.hidden};
   },
-  focus(active){this.keys.clear();NativeHost.call({op:'input-focus',active});},
+  focus(active){this.keys.clear();if(!active)this.warp=null;NativeHost.call({op:'input-focus',active});},
   centerTurn(){
     const actor=game?.actor();
+    if(!game?.nativeBaseline||!actor)return;
+    const key=[game.nativeGeneration,game.s.stage,game.s.round,game.s.cursor,actor.id].join('|');
+    if(this.observedTurn!==key){
+      this.observedTurn=key;this.warp=null;
+      // A turn first observed in 3D must not recenter later on a mid-turn return to 2D.
+      this.centeredTurn=rendererWanted==='2d'?null:key;
+    }
     if(activeTab!==3||showSetup||focusedDialog||activeEditor!=='none'||SceneWorkspace.enabled||editorIO.busy||NativeIO.pending||globalThis.NativeRecovery?.failed)return;
     if(!actor||rendererWanted!=='2d'||rendererMode!=='2d'||!game?.nativeBaseline||!canAim()||!document.hasFocus()||document.hidden||this.composing||editorTextTarget(document.activeElement))return;
-    const key=[game.nativeGeneration,game.s.stage,game.s.round,game.s.cursor,actor.id].join('|');
     if(this.centeredTurn===key)return;
     const result=NativeHost.call({op:'center-turn-cursor',generation:game.nativeGeneration,actor:actor.id,round:game.s.round,cursor:game.s.cursor});
-    if(result.centered)this.centeredTurn=key;
+    if(result.centered){this.centeredTurn=key;this.warp={key,x:innerWidth/2,y:innerHeight/2,expires:performance.now()+250};}
+  },
+  consumeWarp(event){
+    const warp=this.warp;if(!warp)return false;
+    this.warp=null;
+    return warp.key===this.observedTurn&&performance.now()<=warp.expires&&Math.abs(event.clientX-warp.x)<=2&&Math.abs(event.clientY-warp.y)<=2;
   },
   submit(game,kind,payload={}){
     if(typeof NativeIO!=='undefined'&&NativeIO.pending){if(kind==='Pause')NativeIO.pending.runtimeActive=false;return false;}
@@ -70,3 +81,4 @@ addEventListener('focus',()=>NativeInput.focus(!document.hidden));
 document.addEventListener('visibilitychange',()=>NativeInput.focus(!document.hidden&&document.hasFocus()));
 document.addEventListener('compositionstart',()=>{NativeInput.composing=true;NativeInput.focus(false);});
 document.addEventListener('compositionend',()=>{NativeInput.composing=false;NativeInput.focus(document.hasFocus());});
+canvas.addEventListener('pointermove',event=>{if(NativeInput.consumeWarp(event))event.stopImmediatePropagation();},true);

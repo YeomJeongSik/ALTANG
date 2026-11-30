@@ -1,9 +1,15 @@
 'use strict';
 const NativePreview={
   owner:0,unsupported:new WeakSet(),encoded:new WeakMap(),
+  initializeOutput(gl){
+    // WebView's discarded default buffer must be initialized before a frame-boundary blit.
+    const color=gl.getParameter(gl.COLOR_CLEAR_VALUE),mask=gl.getParameter(gl.COLOR_WRITEMASK);
+    gl.colorMask(true,true,true,true);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.clearColor(...color);gl.colorMask(...mask);
+  },
   supported:material=>['MM_Unlit','MM_StandardPBR'].includes(material?.masterId)&&material.bundle.sourceKind==='Graph'&&!NativePreview.unsupported.has(material),
   timing(view,backend){
-    if(view.nativeTimingBackend!==backend){view.resetGpuTiming();view.nativeTimingBackend=backend;}
+    if(view.nativeTimingBackend!==backend){view.resetGpuTiming();view.nativeTimings=null;view.nativeTimingBackend=backend;}
     if(backend==='Native OpenGL')view.gpuStatus='Native GPU 미측정';
   },
   encode(material){
@@ -28,10 +34,20 @@ const NativePreview={
       const size=frame.width+'x'+frame.height;if(view.nativePreviewSize===size)gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,frame.width,frame.height,gl.RGBA,gl.UNSIGNED_BYTE,frame.pixels);
       else gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,frame.width,frame.height,0,gl.RGBA,gl.UNSIGNED_BYTE,frame.pixels);
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER,view.nativePreviewBuffer);gl.framebufferTexture2D(gl.READ_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,view.nativePreviewTexture,0);if(gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Native Preview target');
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,view.outputFramebuffer||null);gl.disable(gl.SCISSOR_TEST);gl.blitFramebuffer(0,frame.height,frame.width,0,0,0,view.target.w,view.target.h,gl.COLOR_BUFFER_BIT,gl.LINEAR);if(gl.getError()!==gl.NO_ERROR)throw Error('Native Preview blit');view.nativePreviewSize=size;
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,view.outputFramebuffer||null);gl.disable(gl.SCISSOR_TEST);if(!view.outputFramebuffer)this.initializeOutput(gl);gl.blitFramebuffer(0,frame.height,frame.width,0,0,0,view.target.w,view.target.h,gl.COLOR_BUFFER_BIT,gl.LINEAR);if(gl.getError()!==gl.NO_ERROR)throw Error('Native Preview blit');view.nativePreviewSize=size;
     }finally{gl.bindFramebuffer(gl.READ_FRAMEBUFFER,read);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,draw);gl.bindTexture(gl.TEXTURE_2D,texture);gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER,pbo);for(const[k,v]of unpack)gl.pixelStorei(k,v);gl.activeTexture(active);if(scissor)gl.enable(gl.SCISSOR_TEST);}
   },
   release(view){if(view.nativePreviewTexture)view.gl.deleteTexture(view.nativePreviewTexture);if(view.nativePreviewBuffer)view.gl.deleteFramebuffer(view.nativePreviewBuffer);view.nativePreviewTexture=view.nativePreviewBuffer=view.nativePreviewFrame=null;view.nativePreviewSize='';}
+};
+const originalNativeDebugTiming=renderDebug;
+renderDebug=function(){
+  const before=debugPaintAt,result=originalNativeDebugTiming.apply(this,arguments),t=renderer3D?.nativeTimings;
+  if(debugPaintAt!==before&&debugEnabled&&t&&rendererMode==='3d'&&rendererWanted==='3d'&&activeEditor==='none'&&!SceneWorkspace.enabled&&renderer3D.nativeTimingBackend==='Native OpenGL'){
+    const ms=value=>Number.isFinite(value)?value.toFixed(2)+' ms':'측정 대기';
+    updateText('debug-timing','CPU 주 프레임 '+ms(frameCpuMs)+' · Native GPU '+ms(t.gpuMs));
+    $('debug-timing').title+=' Native: CPU 제출 '+ms(t.renderMs)+' / readback '+ms(t.readbackMs)+' / RPC 전체 '+ms(t.rpcMs)+' / 픽셀 복사 '+ms(t.copyMs)+' / 업로드 제출 '+ms(t.uploadMs)+' / 화면 복사 제출 '+ms(t.presentMs)+'. GPU 렌더 '+ms(t.gpuMs)+' (프레임 '+t.gpuSampleFrame+'/'+t.renderFrame+'). RPC는 CPU 제출·readback을 포함하며 합산하지 않습니다. 업로드·화면 복사는 GPU 완료 시간이 아닙니다.';
+  }
+  return result;
 };
 const originalNativePreviewDraw=Render3D.View.prototype.drawPreview,originalNativePreviewEnd=Render3D.View.prototype.endPreview,originalNativePreviewDispose=Render3D.View.prototype.dispose;
 Render3D.View.prototype.drawPreview=function(options={}){

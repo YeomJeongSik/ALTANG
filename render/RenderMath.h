@@ -16,6 +16,7 @@ struct SceneView {
 };
 std::pair<glm::mat4,glm::mat4> viewMatrices(const SceneView& view,int width,int height);
 SceneView topViewTransition(const SceneView& destination,int height,double scale,double progress);
+SceneView frameCamera(SceneView view,const Json& camera,int width,int height);
 glm::mat4 shadowMatrix();
 glm::mat4 sceneShadowMatrix(glm::vec3 direction,std::span<const std::array<glm::vec3,2>> receivers,std::span<const std::array<glm::vec3,2>> casters);
 ModelAsset sphereMesh(unsigned slices=36,unsigned stacks=12);

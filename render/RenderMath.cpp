@@ -38,6 +38,13 @@ std::pair<glm::mat4,glm::mat4> viewMatrices(const SceneView& v,int w,int h){
     if(!v.orthographic)projection[2][1]=v.offset;
     return {projection,glm::lookAt(v.eye,v.target,up)};
 }
+SceneView frameCamera(SceneView view,const Json& camera,int width,int height){
+    const auto vector=[&](const char* key){const auto& row=camera.at(key);if(!row.is_array()||row.size()!=3)throw std::runtime_error("CAMERA_VECTOR");glm::vec3 value;
+        for(int i=0;i<3;i++){const double n=row[i].get<double>();if(!std::isfinite(n)||std::abs(n)>100000)throw std::runtime_error("CAMERA_VECTOR");value[i]=float(n);}return value;};
+    view.eye=vector("eye");view.target=vector("target");view.cameraUp=vector("up");view.fov=camera.at("fov").get<float>();view.offset=camera.at("offset").get<float>();view.orthographic=false;
+    if(std::abs(view.offset)>2)throw std::runtime_error("CAMERA_OFFSET");
+    (void)viewMatrices(view,width,height);return view;
+}
 SceneView topViewTransition(const SceneView& destination,int height,double scale,double progress){
     if(height<1||!std::isfinite(scale)||scale<=0||scale>32||!std::isfinite(progress)||progress<0||progress>1)throw std::runtime_error("CAMERA_TRANSITION");
     if(progress==1)return destination;

@@ -12,9 +12,30 @@
 #include <set>
 #include <stdexcept>
 namespace altang {
-namespace {void require(bool value,const char* message){if(!value)throw std::runtime_error(message);}}
+namespace {
+void require(bool value,const char* message){if(!value)throw std::runtime_error(message);}
+// Timestamp pairs are polled only after availability; never wait on the GPU for telemetry.
+struct BattleGpuTimer {
+    struct Slot{GLuint query[2]{};std::uint64_t frame{};};std::array<Slot,3> slots{};
+    std::uint64_t serial{},sample{};std::optional<double> milliseconds;
+    ~BattleGpuTimer(){for(auto& slot:slots)if(slot.query[0])glDeleteQueries(2,slot.query);}
+    struct Scope{BattleGpuTimer* owner;Slot* slot;~Scope(){if(slot){glQueryCounter(slot->query[1],GL_TIMESTAMP);slot->frame=owner->serial;}}};
+    Scope measure(){
+        ++serial;Slot* available=nullptr;
+        for(auto& slot:slots){
+            if(slot.frame){GLint ready=0;glGetQueryObjectiv(slot.query[1],GL_QUERY_RESULT_AVAILABLE,&ready);if(!ready)continue;
+                GLuint64 start=0,end=0;glGetQueryObjectui64v(slot.query[0],GL_QUERY_RESULT,&start);glGetQueryObjectui64v(slot.query[1],GL_QUERY_RESULT,&end);
+                if(slot.frame>sample&&end>=start){sample=slot.frame;milliseconds=double(end-start)/1000000.;}slot.frame=0;}
+            if(!available)available=&slot;
+        }
+        if(available){if(!available->query[0])glGenQueries(2,available->query);glQueryCounter(available->query[0],GL_TIMESTAMP);}
+        return {this,available};
+    }
+};
+}
 struct BaselineScene::Impl {
     Renderer renderer;
+    BattleGpuTimer gpuTimer;
     std::filesystem::path resources;
     std::unique_ptr<RenderTarget> preview,editorTarget;std::uint64_t editorOwner{};std::map<std::string,std::shared_ptr<Mesh>> editorMeshes;std::map<std::string,std::shared_ptr<Texture>> editorImages;std::map<std::string,std::shared_ptr<const Json>> editorImageSources;std::size_t frameVertices{},framePolygons{};
     Json battleImageRows=Json::array();std::map<std::string,std::shared_ptr<Texture>> battleImages;
@@ -174,7 +195,7 @@ void BaselineScene::setBindings(const Json& definition,std::shared_ptr<const Env
     impl_->visualField.reset();impl_->visualStones.clear();impl_->visualMeshes.clear();impl_->geometryLods.clear();
 }
 Json BaselineScene::bindingInfo()const{return impl_->bindings;}
-Json BaselineScene::displayInfo()const{return {{"vertices",impl_->frameVertices},{"polygons",impl_->framePolygons},{"models",impl_->models},{"lods",impl_->lodsUsed},{"samples",impl_->target?impl_->target->samples():1},{"shadowSize",impl_->lastView.shadowSize},{"textureQuality",impl_->lastView.textureQuality},{"mipDistance",impl_->lastView.mipDistance},{"particleLimit",impl_->lastView.particleLimit},{"drawCalls",impl_->renderer.submissionStats().draws}};}
+Json BaselineScene::displayInfo()const{return {{"vertices",impl_->frameVertices},{"polygons",impl_->framePolygons},{"models",impl_->models},{"lods",impl_->lodsUsed},{"samples",impl_->target?impl_->target->samples():1},{"shadowSize",impl_->lastView.shadowSize},{"textureQuality",impl_->lastView.textureQuality},{"mipDistance",impl_->lastView.mipDistance},{"particleLimit",impl_->lastView.particleLimit},{"drawCalls",impl_->renderer.submissionStats().draws},{"gpuMs",impl_->gpuTimer.milliseconds?Json(*impl_->gpuTimer.milliseconds):Json(nullptr)},{"gpuSampleFrame",impl_->gpuTimer.sample},{"renderFrame",impl_->gpuTimer.serial}};}
 void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int width,int height,bool overlayOnly,const Json* state,const Json& options){
     require(width>=64&&height>=64&&width<=1920&&height<=1080&&(!overlayOnly||!threeD)&&stones.size()<=20,"BASELINE_SIZE");
     auto& p=*impl_;const BattleGraphics graphics(options.value("graphics",Json::object()),options.value("reduced",false));
@@ -190,7 +211,8 @@ void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int 
         const auto camera=p.camera.update(cameraState,std::max(0.0,clock-p.cameraClock),state->at("paused"),reset||options.value("snap",false),graphics.reduced,boss,double(width)/height);
         view.eye=camera.eye;view.target=camera.target;view.offset=camera.offset;p.cameraGeneration=generation;p.cameraClock=clock;
     }
-    if(threeD&&options.contains("cameraTransition")){const auto& transition=options.at("cameraTransition");view=topViewTransition(view,height,transition.at("scale").get<double>(),transition.at("progress").get<double>());}
+    if(threeD&&options.contains("camera"))view=frameCamera(view,options.at("camera"),width,height);
+    else if(threeD&&options.contains("cameraTransition")){const auto& transition=options.at("cameraTransition");if(!graphics.reduced)view=topViewTransition(view,height,transition.at("scale").get<double>(),transition.at("progress").get<double>());}
     view.time=state?float(state->value("clock",0.)):0.f;
     p.lastView=view;
     std::vector<RenderItem> items;
@@ -228,6 +250,7 @@ void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int 
         view.lightViewProjection=sceneShadowMatrix(view.direction,receivers,casters);
     }
     p.lastView=view;
+    const auto timing=p.gpuTimer.measure();
     p.renderer.render(*p.target,items,view,batches,false,threeD&&p.environment?&p.environmentView:nullptr);
 }
 void BaselineScene::present(int width,int height)const{require(bool(impl_->target),"BASELINE_NOT_RENDERED");impl_->renderer.present(*impl_->target,width,height);}
