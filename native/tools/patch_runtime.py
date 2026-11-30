@@ -25,7 +25,13 @@ def patch(text,source_sizes):
     start=text.index('<script id="engine-script">');end=text.index('</script>',start);engine=text[start:end]
     launch="async function launchSceneAlkkagi(project){\n const generation=editorDB.generation,revision=editorDB.revision;"
     if engine.count(launch)!=1:raise ValueError('SCENE_ENVIRONMENT_WARM_ANCHOR')
-    engine=engine.replace(launch,launch+"\n await NativeAssets.warmEnvironment(project,()=>{if(project!==editorDB.snapshot||generation!==editorDB.generation||revision!==editorDB.revision)throw Error('ASSET_IMPORT_STALE');});",1)
+    engine=engine.replace(launch,launch+"\n await EditorHDRI.warm(project,()=>{if(project!==editorDB.snapshot||generation!==editorDB.generation||revision!==editorDB.revision)throw Error('ASSET_IMPORT_STALE');});\n if(project!==editorDB.snapshot||generation!==editorDB.generation||revision!==editorDB.revision)throw Error('ASSET_IMPORT_STALE');",1)
+    reset="$('reset-experiment').addEventListener('click',()=>{"
+    if engine.count(reset)!=1:raise ValueError('RESET_ENVIRONMENT_ANCHOR')
+    engine=engine.replace(reset,"$('reset-experiment').addEventListener('click',async()=>{",1)
+    reset="if(source){const candidate=projectEngine.createRuntime('alkkagi',source);"
+    if engine.count(reset)!=1:raise ValueError('RESET_SOURCE_ANCHOR')
+    engine=engine.replace(reset,"if(source){const owner=game,generation=editorDB.generation,revision=editorDB.revision;try{await EditorHDRI.warm(source,()=>{if(game!==owner||editorDB.generation!==generation||editorDB.revision!==revision)throw Error('ASSET_IMPORT_STALE');});}catch(error){renderNotice('동일 장면 초기화 보류 · '+error.message,true);return;}if(game!==owner||editorDB.generation!==generation||editorDB.revision!==revision)return;const candidate=projectEngine.createRuntime('alkkagi',source);",1)
     # The Core does not expose attributable damage totals. Never present template zeros as measured totals.
     engine=engine.replace("s?s.stats[statsSide].toFixed(1):'0.0'","s?.nativeStatsUnavailable?'—':s?s.stats[statsSide].toFixed(1):'0.0'",1)
     engine=engine.replace("s?s.stats['stage'+statsSide].toFixed(1):'0.0'","s?.nativeStatsUnavailable?'—':s?s.stats['stage'+statsSide].toFixed(1):'0.0'",1)
@@ -48,4 +54,12 @@ def patch(text,source_sizes):
     anchor=" const draw=(item,depth=false)=>this.drawSceneBatch(item,depth);"
     if text.count('\n'+anchor)!=1:raise ValueError('NATIVE_SCENE_DRAW_ANCHOR')
     text=text.replace('\n'+anchor,"\n if(globalThis.NativeScene?.draw(this,project,{draws:visibleDraws,shadowDraws,entries,selected,wire,grid,camera,runtime,script,debugMode,fieldSelection,background})){this.lightVP=savedLight;this.pbrLights=null;this.materialModel=null;return true;}\n"+anchor,1)
+    start=text.index('<script id="render3d-script">');end=text.index('</script>',start);renderer=text[start:end]
+    anchor="   gl.bindFramebuffer(gl.FRAMEBUFFER,t.msaa||t.frame);gl.viewport(0,0,t.w,t.h);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);"
+    if renderer.count(anchor)!=1:raise ValueError('BATTLE_POINT_SHADOW_ANCHOR')
+    renderer=renderer.replace(anchor,"   globalThis.NativeBattleVisual?.webShadows(this,game);\n"+anchor,1)
+    anchor="if((!this.debugMode||this.debugMode==='lit')&&this.shadow&&this.shadowKey!==shadowKey)"
+    if renderer.count(anchor)!=1:raise ValueError('BATTLE_DIRECTIONAL_SHADOW_ANCHOR')
+    renderer=renderer.replace(anchor,"if(!game?.nativeVisualSource&&(!this.debugMode||this.debugMode==='lit')&&this.shadow&&this.shadowKey!==shadowKey)",1)
+    text=text[:start]+renderer+text[end:]
     return text

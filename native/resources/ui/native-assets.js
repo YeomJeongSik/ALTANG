@@ -1,7 +1,7 @@
 'use strict';
 const NativeAssets={
   models:new Map(),jobs:new Set(),epoch:0,
-  reset(){this.epoch++;for(const job of [...this.jobs])job.cancel();this.models.clear();this.previewError='';NativeHost.call({op:'asset-reset'});},
+  reset(project=null){this.epoch++;for(const job of [...this.jobs])job.cancel();this.models.clear();this.previewError='';NativeHost.call({op:'asset-reset',preserveEnvironment:this.environment(project)?.metadata.sourceSHA256||''});},
   scope:()=>({generation:String(editorDB.generation),revision:String(editorDB.revision)}),
   start(kind,bytes,name,options={}){
     const {flexibleRevision=false,...importOptions}=options,epoch=this.epoch;
@@ -13,16 +13,21 @@ const NativeAssets={
       }catch(error){finish();fail(error);}};timer=setTimeout(poll,0);
     });handle={promise,cancel:()=>{if(done)return;try{NativeHost.call({op:'asset-cancel',id:job.id});}catch{}finally{finish();fail(Error('ASSET_IMPORT_CANCELLED'));}}};this.jobs.add(handle);return handle;
   },
+  environment(project){
+    if(!project?.sceneObjects)return null;
+    for(const e of SceneProject.world(project).values())if(e.active&&e.visible&&e.collectionVisible!==false)for(const c of e.object.components)if(c.type==='Skybox')return project.assets.find(a=>a.id===c.environmentId)||null;
+    return null;
+  },
+  nativeEnvironment(asset){return !!asset&&asset.metadata.width<=2048;},
   async warmEnvironment(project,check=()=>{}){
-    let asset=null;
-    for(const e of SceneProject.world(project).values())if(e.active&&e.visible&&e.collectionVisible!==false)for(const c of e.object.components)if(c.type==='Skybox')asset=project.assets.find(a=>a.id===c.environmentId);
-    if(!asset)return;check();const hash=asset.metadata.sourceSHA256,epoch=this.epoch;
+    const asset=this.environment(project);
+    if(!this.nativeEnvironment(asset))return;check();const hash=asset.metadata.sourceSHA256,epoch=this.epoch;
     if(NativeHost.call({op:'environment-ready',hash}).ready)return;
     for(const job of [...this.jobs])if(job.optional)job.cancel();
     for(let attempt=0;;attempt++){
       check();if(epoch!==this.epoch)throw Error('ASSET_IMPORT_STALE');
-      try{const result=await this.start('environment',null,asset.metadata.sourceLabel,{asset,flexibleRevision:true}).promise;
-        check();if(epoch!==this.epoch||result.asset.metadata.sourceSHA256!==hash)throw Error('ASSET_IMPORT_STALE');return;
+      try{const result=await this.start('environment',null,asset.metadata.sourceLabel,{asset,referenceResult:true,flexibleRevision:true}).promise;
+        check();if(epoch!==this.epoch||result.environment.sourceSHA256!==hash)throw Error('ASSET_IMPORT_STALE');return;
       }catch(error){if(error.message!=='ASSET_IMPORT_BUSY'||attempt>=100)throw error;await new Promise(resolve=>setTimeout(resolve,20));}
     }
   },
@@ -32,16 +37,10 @@ const sourceNativeEnvironmentWarm=EditorHDRI.warm;
 EditorHDRI.warm=async function(project,check=()=>{},options={}){await sourceNativeEnvironmentWarm(project,check,options);await NativeAssets.warmEnvironment(project,check);};
 const sourceNativeEnvironmentImport=EditorHDRI.importAsync;
 EditorHDRI.importAsync=async(bytes,name,check=()=>{})=>{
-  check();const epoch=NativeAssets.epoch,optional=[...NativeAssets.jobs].filter(job=>job.optional),nativeBytes=optional.length?bytes.slice():bytes;for(const job of optional)job.cancel();
-  const prepare=async()=>{
-    for(let attempt=0;;attempt++){
-      check();if(epoch!==NativeAssets.epoch)throw Error('ASSET_IMPORT_STALE');
-      try{return await NativeAssets.start('environment',nativeBytes,name).promise;}
-      catch(error){if(!optional.length||error.message!=='ASSET_IMPORT_BUSY'||attempt>=100)throw error;await new Promise(resolve=>setTimeout(resolve,20));}
-    }
-  };
-  const [native,asset]=await Promise.all([prepare(),sourceNativeEnvironmentImport(bytes,name,check)]);check();if(epoch!==NativeAssets.epoch)throw Error('ASSET_IMPORT_STALE');
-  if(native.asset.metadata.sourceSHA256!==asset.metadata.sourceSHA256||native.asset.metadata.width!==asset.metadata.width||native.asset.metadata.height!==asset.metadata.height)throw Error('ENVIRONMENT_DECODER_MISMATCH');return asset;
+  const epoch=NativeAssets.epoch,asset=await sourceNativeEnvironmentImport(bytes,name,check);check();
+  if(epoch!==NativeAssets.epoch)throw Error('ASSET_IMPORT_STALE');
+  // Large EXR assets remain valid documents even when the Native display profile is smaller.
+  return asset;
 };
 const sourceNativeFBXStart=FBXWorkerClient.start;
 FBXWorkerClient.start=function(bytes,options={}){

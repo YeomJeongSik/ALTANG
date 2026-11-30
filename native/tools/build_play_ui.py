@@ -52,10 +52,11 @@ class NativeBaselineView extends Render3D.View {
  draw(game,visual){
   this.nativeReduced=!!visual.reduced;
   this.nativeRenderGame=game?.nativeBaseline&&(!visual.viewId||visual.viewId==='A')?game:null;
-  if(!game?.nativeBaseline){this.nativeVisualState=null;return super.draw(game,visual);}
-  if(!this.nativeRenderGame||visual.materials?.forceVisualLOD){this.nativeKey='';this.nativeVisualState=null;return super.draw(game,visual);}
+  if(!game?.nativeBaseline){this.nativeVisualState=null;NativePreview.timing(this,'Source WebGL');return super.draw(game,visual);}
+  if(!this.nativeRenderGame||visual.materials?.forceVisualLOD){this.nativeKey='';this.nativeVisualState=null;NativePreview.timing(this,'Source WebGL');return super.draw(game,visual);}
   const data=NativeBattleVisual.prepare(game,visual);
-  if(data.error||!NativeBattleVisual.lightingSupported(game)||visual.debugMode&&visual.debugMode!=='lit'||visual.materials?.customEffects||visual.bridge||visual.fieldSelection){this.nativeKey='';this.nativeVisualState=null;return super.draw(game,visual);}
+  if(data.error||!NativeBattleVisual.lightingSupported(game)||visual.debugMode&&visual.debugMode!=='lit'||visual.materials?.customEffects||visual.bridge||visual.fieldSelection){this.nativeKey='';this.nativeVisualState=null;NativePreview.timing(this,'Source WebGL');return super.draw(game,visual);}
+  NativePreview.timing(this,'Native OpenGL');
   const scale=Math.min(1,1920/this.canvas.width,1080/this.canvas.height),width=Math.max(64,Math.floor(this.canvas.width*scale)),height=Math.max(64,Math.floor(this.canvas.height*scale));
   const key=[width,height,data.key,game.nativeRevision,JSON.stringify(appliedGraphics),visual.background,!!visual.reduced,!!visual.snap].join('|');
   if(this.nativeKey!==key){this.nativeFrame=nativeFrame(width,height,'3d',false,visual);this.nativeKey=key;}

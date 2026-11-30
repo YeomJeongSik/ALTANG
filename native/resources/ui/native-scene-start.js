@@ -10,6 +10,18 @@ const NativeSceneStart={
     }
     return {row:{masterId:material.masterId,values,settings:material.bundle.renderSettings,graph:{...material.bundle.graph,layout:undefined}},images};
   },
+  lights(project){
+    const world=SceneProject.world(project);
+    const lights={ambient:[.18,.18,.18],direction:[4,9,6],directionColor:[2,1.88,1.66],points:[]};
+    let directional=false;
+    for(const entry of world.values())if(entry.active&&entry.collectionVisible!==false)for(const component of entry.object.components){
+      if(!['DirectionalLight','PointLight'].includes(component.type))continue;
+      const matrix=SceneProject.componentEntry(entry,component).matrix,color=component.color.map(c=>c*component.intensity);
+      if(component.type==='DirectionalLight'){if(!directional){const length=Math.hypot(matrix[4],matrix[5],matrix[6]);if(!length)throw Error('SCENE_LIGHT_DIRECTION');lights.direction=[matrix[4],matrix[5],matrix[6]].map(v=>v/length);lights.directionColor=color;directional=true;}}
+      else if(lights.points.length<4)lights.points.push({position:[matrix[12],matrix[13],matrix[14]],color,range:SceneProject.pointLightRange(entry,component),lightThrough:component.lightThrough!==false});
+    }
+    return lights;
+  },
   request(input){
     const project=Array.isArray(input?.sceneObjects),options=project?AlkkagiProject.options(input):input;
     if(project)AlkkagiProject.validate(AlkkagiProject.definition(input),input);
@@ -42,17 +54,12 @@ const NativeSceneStart={
     };
     const stones=[...(bindings?.stones||[])].map(([key,value])=>{const [side,number]=key.split(':');return {side,number:Number(number),...surface(value)};});
     const field=bindings?.field?surface(bindings.field):null;
-    const lights={ambient:[.18,.18,.18],direction:[4,9,6],directionColor:[2,1.88,1.66],points:[]};
-    let directional=false;
-    for(const entry of world.values())if(entry.active&&entry.collectionVisible!==false)for(const component of entry.object.components){
-      if(!['DirectionalLight','PointLight'].includes(component.type))continue;
-      const matrix=SceneProject.componentEntry(entry,component).matrix,color=component.color.map(c=>c*component.intensity);
-      if(component.type==='DirectionalLight'){if(!directional){const length=Math.hypot(matrix[4],matrix[5],matrix[6]);if(!length)throw Error('SCENE_LIGHT_DIRECTION');lights.direction=[matrix[4],matrix[5],matrix[6]].map(v=>v/length);lights.directionColor=color;directional=true;}}
-      else if(lights.points.length<4)lights.points.push({position:[matrix[12],matrix[13],matrix[14]],color,range:SceneProject.pointLightRange(entry,component),lightThrough:component.lightThrough!==false});
-    }
+    const lights=this.lights(input),asset=NativeAssets.environment(input);
     let environment=null;
-    for(const entry of world.values())if(entry.active&&entry.visible)for(const component of entry.object.components)if(component.type==='Skybox'){
-      const asset=input.assets.find(a=>a.id===component.environmentId);if(!asset)throw Error('ENVIRONMENT_REFERENCE');environment={asset,rotation:component.rotation||0,exposure:component.exposure||0};
+    if(NativeAssets.nativeEnvironment(asset)){
+      const object=[...world.values()].find(e=>e.active&&e.visible&&e.collectionVisible!==false&&e.object.components.some(c=>c.type==='Skybox'&&c.environmentId===asset.id)).object,component=object.components.find(c=>c.type==='Skybox');
+      const inverse=Render3D.inverse(SceneProject.matrix({...SceneProject.transform(),rotation:object.transform.rotation}));
+      environment={hash:asset.metadata.sourceSHA256,yaw:component.yaw,intensity:component.intensity,rotationMatrix:[inverse[0],inverse[1],inverse[2],inverse[4],inverse[5],inverse[6],inverse[8],inverse[9],inverse[10]]};
     }
     return {options,settings,placements,sceneBindings:{meshes:[...meshes.values()],stones,field,images:[...images.values()],lights,environment}};
   },

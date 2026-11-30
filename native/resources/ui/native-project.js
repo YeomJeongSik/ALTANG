@@ -39,7 +39,7 @@ const NativeIO={
         editorIO.busy=false;pending.loading=true;const accepted=await loadProjectCandidate(result.project,{preserveBackground:false});
         NativeHost.call({op:'file-accept',id:pending.id,accepted,loaded:true,generation:String(editorDB.generation)});
         if(!accepted)throw Error('프로젝트 준비 실패 · 기존 문서 유지');
-        NativeAssets.reset();NativeSceneGameBindings.reset();NativeRecovery.recoveredControls={};this.savedRecovery=null;
+        NativeAssets.reset(editorDB.snapshot);NativeSceneGameBindings.reset();NativeRecovery.recoveredControls={};this.savedRecovery=null;
         if(result.recoveryDrafts){NativeRecovery.restore(result.recoveryDrafts);this.savedRecovery=EditorContractCore.canonical(NativeRecovery.capture());}
         let environmentWarning='';const restored=editorDB.snapshot;editorIO.busy=true;
         try{await NativeAssets.warmEnvironment(restored,()=>{if(this.pending!==pending||editorDB.snapshot!==restored)throw Error('PROJECT_IO_STALE');});}catch(error){environmentWarning=' · 환경 준비 보류: '+error.message;}

@@ -16,7 +16,7 @@ namespace {void require(bool value,const char* message){if(!value)throw std::run
 struct BaselineScene::Impl {
     Renderer renderer;
     std::filesystem::path resources;
-    std::unique_ptr<RenderTarget> preview,editorTarget;std::uint64_t editorOwner{};std::map<std::string,std::shared_ptr<Mesh>> editorMeshes;std::map<std::string,std::shared_ptr<Texture>> editorImages;Json editorImageRows=Json::array();std::size_t frameVertices{},framePolygons{};
+    std::unique_ptr<RenderTarget> preview,editorTarget;std::uint64_t editorOwner{};std::map<std::string,std::shared_ptr<Mesh>> editorMeshes;std::map<std::string,std::shared_ptr<Texture>> editorImages;std::map<std::string,std::shared_ptr<const Json>> editorImageSources;std::size_t frameVertices{},framePolygons{};
     Json battleImageRows=Json::array();std::map<std::string,std::shared_ptr<Texture>> battleImages;
     Json previewImageRows=Json::array();std::map<std::string,std::shared_ptr<Texture>> previewImages;
     std::shared_ptr<Mesh> previewSphere,previewPlane,previewStone;
@@ -159,8 +159,13 @@ void BaselineScene::setBindings(const Json& definition,std::shared_ptr<const Env
     }
     std::shared_ptr<EnvironmentTexture> environment;EnvironmentView environmentView;
     if(definition.contains("environment")&&!definition.at("environment").is_null()){
-        const auto& row=definition.at("environment");if(!decoded)decoded=std::make_shared<EnvironmentData>(environmentFromAsset(row.at("asset")));
-        environment=impl_->sourceEnvironment&&impl_->sourceEnvironment->asset.at("metadata").at("sourceSHA256")==decoded->asset.at("metadata").at("sourceSHA256")?impl_->environment:std::make_shared<EnvironmentTexture>(*decoded);environmentView={environment.get(),row.value("rotation",0.f),row.value("exposure",0.f)};
+        const auto& row=definition.at("environment");if(!decoded){require(row.contains("asset"),"ENVIRONMENT_PREWARM_REQUIRED");decoded=std::make_shared<EnvironmentData>(environmentFromAsset(row.at("asset")));}
+        environment=impl_->sourceEnvironment&&impl_->sourceEnvironment->asset.at("metadata").at("sourceSHA256")==decoded->asset.at("metadata").at("sourceSHA256")?impl_->environment:std::make_shared<EnvironmentTexture>(*decoded);environmentView={environment.get(),-row.value("rotation",0.f),row.value("exposure",0.f)};
+        if(row.contains("intensity")){
+            environmentView.rotation=row.at("yaw");environmentView.exposure=0;environmentView.intensity=row.at("intensity");require(std::isfinite(environmentView.intensity)&&environmentView.intensity>=0&&environmentView.intensity<=100,"ENVIRONMENT_INTENSITY");
+            const auto& matrix=row.at("rotationMatrix");require(matrix.is_array()&&matrix.size()==9,"ENVIRONMENT_ROTATION");for(int i=0;i<9;i++){const float value=matrix[i];require(std::isfinite(value)&&std::abs(value)<=1.00001f,"ENVIRONMENT_ROTATION");glm::value_ptr(environmentView.rotationMatrix)[i]=value;}
+            const auto gram=glm::transpose(environmentView.rotationMatrix)*environmentView.rotationMatrix;for(int i=0;i<3;i++)for(int j=0;j<3;j++)require(std::abs(gram[i][j]-(i==j?1.f:0.f))<1e-4f,"ENVIRONMENT_ROTATION");require(glm::determinant(environmentView.rotationMatrix)>0,"ENVIRONMENT_ROTATION");
+        }
         require(std::isfinite(environmentView.rotation)&&std::abs(environmentView.rotation)<=360000&&std::isfinite(environmentView.exposure)&&std::abs(environmentView.exposure)<=16,"ENVIRONMENT_DISPLAY_RANGE");
     }
     Json info={{"environment",bool(environment)},{"field",bool(field)},{"roles",roles},{"meshes",meshes.size()},{"images",images.size()},{"backend","OpenGL PBR"},{"digest",sha256(canonical(definition))}};

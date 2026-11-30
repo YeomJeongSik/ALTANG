@@ -3,6 +3,7 @@
 #include "RenderMath.h"
 #include "Environment.h"
 #include <memory>
+#include <functional>
 
 namespace altang {
 struct DisplayStone { double x{}, y{}, radius{20}; bool enemy{}; std::size_t number{};bool boss{}; };
@@ -25,7 +26,7 @@ public:
     void resetPreview();
     void recover();
     Json board2D(Json state,const Json& request,std::span<std::uint8_t> output={});
-    Json editorScene(const Json& request,std::span<std::uint8_t> output={});
+    Json editorScene(const Json& request,std::span<std::uint8_t> output={},const std::function<std::shared_ptr<const Json>(const std::string&)>& imageSource={});
     Json rigPreview(std::shared_ptr<const ModelAsset> model,const Json& request,std::span<std::uint8_t> output={});
     void render(std::span<const DisplayStone> stones,bool threeD,int width,int height,bool overlayOnly=false,const Json* state=nullptr,const Json& options=Json::object());
     BaselineCamera camera(bool threeD,int width,int height)const;

@@ -80,7 +80,7 @@ class EnvironmentTexture {
 public:explicit EnvironmentTexture(const EnvironmentData& data);~EnvironmentTexture();EnvironmentTexture(const EnvironmentTexture&)=delete;EnvironmentTexture& operator=(const EnvironmentTexture&)=delete;GLuint id()const{return id_;}
 private:GLuint id_{};std::size_t bytes_{};
 };
-struct EnvironmentView{const EnvironmentTexture* texture{};float rotation{},exposure{};};
+struct EnvironmentView{const EnvironmentTexture* texture{};float rotation{},exposure{};glm::mat3 rotationMatrix{1};float intensity{1};};
 struct SurfaceParameter {std::string name;GLenum type{};GLint integer{};std::vector<float> value;std::shared_ptr<const Texture> image;bool normal{};};
 struct Surface {
     std::vector<SurfaceParameter> parameters;

@@ -291,18 +291,18 @@ struct State:std::enable_shared_from_this<State> {
         }
         if(op=="window-close"){closing=true;return {{"ok",true}};}
         if(op=="proof-asset"&&proof){const auto name=request.at("name").get<std::string>();if(name!="rig-two-bone.fbx"&&name!="environment-piz.exr")throw std::runtime_error("PROOF_ASSET");return {{"ok",true},{"bytes",base64(readFile(resources/"examples"/name,32ull*1024*1024))}};}
-        if(op=="environment-ready")return {{"ok",true},{"ready",assets.environmentReady(request.at("hash").get<std::string>())}};
+        if(op=="environment-ready"){const auto hash=request.at("hash").get<std::string>();return {{"ok",true},{"ready",assets.environmentReady(hash)||(activeEnvironment&&activeEnvironment->asset.at("metadata").at("sourceSHA256")==hash)||(parked&&parked->environment&&parked->environment->asset.at("metadata").at("sourceSHA256")==hash)}};}
         if(op=="asset-begin")return assets.begin(request);
         if(op=="asset-poll")return assets.poll(request);
         if(op=="asset-cancel"){assets.cancel(request.at("id").get<std::string>());return {{"ok",true}};}
-        if(op=="asset-reset"){transfer.reset();assets.reset();if(scene)scene->resetPreview();return {{"ok",true}};}
+        if(op=="asset-reset"){transfer.reset();assets.reset(request.value("preserveEnvironment",std::string()));if(scene)scene->resetPreview();return {{"ok",true}};}
         if(op=="pixel-init")return initPixels();
         if(op=="graphics-pause"||op=="graphics-recover"){
             if(ioPause.active())throw std::runtime_error("NATIVE_RECOVERY_BUSY");
             commands.take();if(battleStarted)applyBattleCommand(battle,BattleCommand::Pause);
             if(op=="graphics-recover"){ensureScene();scene->recover();}return snapshot();
         }
-        if(op=="scene-render"||op=="scene-close"){ensureScene();const auto output=op=="scene-render"?pixelDestination(request):std::span<std::uint8_t>{};auto reply=scene->editorScene(request,output);return op=="scene-render"?finishPixels(std::move(reply),output):reply;}
+        if(op=="scene-render"||op=="scene-close"){ensureScene();const auto output=op=="scene-render"?pixelDestination(request):std::span<std::uint8_t>{};auto reply=scene->editorScene(request,output,[&](const std::string& id){return transfer.image(id);});return op=="scene-render"?finishPixels(std::move(reply),output):reply;}
         if(op=="view-2d"){if(request.contains("generation")&&request.at("generation")!=commands.generation())throw std::runtime_error("BATTLE_VISUAL_STALE");ensureScene();const auto output=pixelDestination(request);auto frame=snapshot();auto reply=finishPixels(scene->board2D(frame,request,output),output);reply["battleFrame"]=std::move(frame);return reply;}
         if(op=="rig-preview"){auto model=assets.model(request.at("id").get<std::string>());if(request.contains("sourceSHA256")&&request.at("sourceSHA256")!=model->sourceSHA256)throw std::runtime_error("RIG_SOURCE_MISMATCH");ensureScene();const auto output=pixelDestination(request);return finishPixels(scene->rigPreview(std::move(model),request,output),output);}
         if(op=="battle-visual"){
@@ -387,7 +387,7 @@ struct State:std::enable_shared_from_this<State> {
             const auto mode=request.value("settings",Json::object()).value("mode",std::string("normal"));
             std::optional<ParkedBattle> suspended;if(mode=="material"&&request.value("preserveCurrent",false)&&battleStarted&&activeMode=="normal"){suspended=ParkedBattle{battle,commands.generation(),battleTicks,tickRemainder,confirmedRewardKey,activeBindings,activeEnvironment,presentation};suspended->battle.paused=true;}
             if(!scene&&(!bindings.at("meshes").empty()||!bindings.at("stones").empty()||!bindings.at("field").is_null()||(bindings.contains("environment")&&!bindings.at("environment").is_null())))ensureScene();
-            const auto environmentData=assets.environment(bindings);if(bindings.contains("environment")&&!bindings.at("environment").is_null()&&!environmentData)throw std::runtime_error("ENVIRONMENT_PREWARM_REQUIRED");if(scene)scene->setBindings(bindings,environmentData);
+            auto environmentData=assets.environment(bindings);const auto environmentHash=AssetJobs::hash(bindings);if(!environmentData&&activeEnvironment&&activeEnvironment->asset.at("metadata").at("sourceSHA256")==environmentHash)environmentData=activeEnvironment;if(!environmentData&&parked&&parked->environment&&parked->environment->asset.at("metadata").at("sourceSHA256")==environmentHash)environmentData=parked->environment;if(bindings.contains("environment")&&!bindings.at("environment").is_null()&&!environmentData)throw std::runtime_error("ENVIRONMENT_PREWARM_REQUIRED");if(scene)scene->setBindings(bindings,environmentData);
             activeBindings=bindings;activeEnvironment=environmentData;activeMode=mode;if(suspended)parked=std::move(suspended);else if(mode=="normal")parked.reset();
             beginBattle(std::move(next));
         }

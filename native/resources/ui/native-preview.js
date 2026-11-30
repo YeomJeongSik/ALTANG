@@ -2,6 +2,10 @@
 const NativePreview={
   owner:0,unsupported:new WeakSet(),encoded:new WeakMap(),
   supported:material=>['MM_Unlit','MM_StandardPBR'].includes(material?.masterId)&&material.bundle.sourceKind==='Graph'&&!NativePreview.unsupported.has(material),
+  timing(view,backend){
+    if(view.nativeTimingBackend!==backend){view.resetGpuTiming();view.nativeTimingBackend=backend;}
+    if(backend==='Native OpenGL')view.gpuStatus='Native GPU 미측정';
+  },
   encode(material){
     const key=JSON.stringify([editorDB.generation,editorDB.revision,material.values,material.bundle]),cached=this.encoded.get(material),assets=material.assets||editorDB.snapshot.assets;
     if(cached?.key===key&&cached.assets===assets)return cached.value;
@@ -31,8 +35,9 @@ const NativePreview={
 };
 const originalNativePreviewDraw=Render3D.View.prototype.drawPreview,originalNativePreviewEnd=Render3D.View.prototype.endPreview,originalNativePreviewDispose=Render3D.View.prototype.dispose;
 Render3D.View.prototype.drawPreview=function(options={}){
-  if(!NativePreview.supported(options.material))return originalNativePreviewDraw.call(this,options);
+  if(!NativePreview.supported(options.material)){NativePreview.timing(this,'Source WebGL');return originalNativePreviewDraw.call(this,options);}
   if(!this.previewActive||!this.target||this.lost)return false;
+  NativePreview.timing(this,'Native OpenGL');
   this.nativePreviewOwner??=++NativePreview.owner;
   const frame=NativePreview.request(options.material,{owner:this.nativePreviewOwner,width:this.target.w,height:this.target.h,shape:options.shape||'sphere',yaw:options.yaw??.6,elevation:options.elevation??.35,distance:options.distance??3.4,background:options.background||'#26382c',modelMatrix:options.modelMatrix?Array.from(options.modelMatrix):null});
   NativePreview.blit(this,frame);this.nativePreviewFrame=frame;this.nativePreviewBackend=frame.backend;this.frameStats={vertices:frame.vertices,polygons:frame.polygons,drawCalls:frame.drawCalls};return true;

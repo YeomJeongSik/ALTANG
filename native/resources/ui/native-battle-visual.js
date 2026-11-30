@@ -1,6 +1,6 @@
 'use strict';
 const NativeBattleVisual={
-  identities:new WeakMap(),serial:0,encoded:new WeakMap(),encoded2D:new WeakMap(),pickCache:new WeakMap(),skyboxes:new WeakMap(),key:'',current:null,
+  identities:new WeakMap(),serial:0,encoded:new WeakMap(),encoded2D:new WeakMap(),pickCache:new WeakMap(),skyboxes:new WeakMap(),baseBounds:new WeakMap(),key:'',current:null,
   identity(value){if(!value)return 0;if(!this.identities.has(value))this.identities.set(value,++this.serial);return this.identities.get(value);},
   material(material,unit={mat:'field'},native2D=false){
     if(material.masterId==='legacy'){
@@ -16,7 +16,8 @@ const NativeBattleVisual={
   },
   lightingSupported(game){
     const source=game?.nativeVisualSource;if(!source)return true;
-    return ![...SceneProject.world(source).values()].some(e=>e.active&&e.collectionVisible!==false&&e.object.components.some(c=>c.type==='PointLight'&&c.lightThrough===false&&c.intensity>0));
+    if(NativeAssets.environment(source)&&!NativeAssets.nativeEnvironment(NativeAssets.environment(source)))return false;
+    return ![...SceneProject.world(source).values()].some(e=>e.active&&e.collectionVisible!==false&&e.object.components.some(c=>c.type==='PointLight'&&c.lightThrough===false&&c.intensity>0&&c.color.some(v=>v>0)));
   },
   linked(game,materials){
     const source=game.nativeVisualSource;if(!source)return null;
@@ -74,6 +75,8 @@ const NativeBattleVisual={
   },
   webLinked(view,game){
     if(!game?.nativeBaseline)return;
+    const lights=game.nativeVisualSource?NativeSceneStart.lights(game.nativeVisualSource):null;
+    view.pbrLights=lights?{direction:lights.direction,color:lights.directionColor,points:lights.points}:null;view.scenePointSampling=false;
     const linked=this.linked(game,view.sceneMaterials);if(!linked)return;
     for(const unit of game.s.units){const source=linked.stone(unit);if(!source)continue;
       const move=Render3D.identity();move[12]=(unit.x-480)*.01;move[14]=(unit.y-300)*.01;
@@ -86,6 +89,31 @@ const NativeBattleVisual={
     if(linked.field){const source=linked.field;view.visualField={...source,nativeLinked:true,mainLOD:'High',shadowModel:source.mainModel,shadowMesh:source.mainMesh,normalMatrix:Render3D.normalMatrix(source.mainModel),
       mainBounds:SceneProject.bounds({matrix:source.mainModel},source.mainMesh.data.bounds),shadowBounds:SceneProject.bounds({matrix:source.mainModel},source.mainMesh.data.bounds)};}
     view.visualShadowKey+='|'+editorDB.revision+'|'+game.nativeRevision;
+  },
+  webShadows(view,game){
+    if(!game?.nativeVisualSource||!view.pbrLights)return;
+    const R=Render3D,draws=[];
+    const append=(descriptor,mesh,cpu,model,material,key)=>{
+      if(descriptor){mesh=view.sceneMesh(descriptor.shadowMesh);model=descriptor.shadowModel;cpu=mesh.cpu;}
+      let local=cpu&&this.baseBounds.get(cpu);if(!local){local={min:[Infinity,Infinity,Infinity],max:[-Infinity,-Infinity,-Infinity]};if(cpu)for(let i=0;i<cpu.data.length;i+=12)for(let j=0;j<3;j++){local.min[j]=Math.min(local.min[j],cpu.data[i+j]);local.max[j]=Math.max(local.max[j],cpu.data[i+j]);}else local={min:[-1,-1,-1],max:[1,1,1]};if(cpu)this.baseBounds.set(cpu,local);}
+      const bounds=descriptor?.shadowBounds||SceneProject.bounds({matrix:model},local);
+      const batches=cpu?.drawBatches||[{slotId:'Surface',indexCount:mesh.count,indexOffset:0,hasUV0:true,hasTangentFrame:true}];
+      for(const batch of batches){const m=descriptor?descriptor.bindings.find(b=>b.slot===batch.slotId).material:material;
+        draws.push({mesh:{...mesh,indexType:mesh.indexType||view.gl.UNSIGNED_SHORT,indexSize:mesh.indexSize||2},e:{matrix:model},batch,material:m,bounds,meshKey:descriptor?descriptor.shadowMesh.metadata.payloadSHA256:key});}
+    };
+    const field=R.identity();field[0]=4.32;field[5]=.18;field[10]=2.52;
+    append(view.visualField,view.field,view.resources.meshes?.field,field,view.sceneMaterials.field,'field');
+    for(const unit of game.s.units)append(view.visualDescriptors.get(unit.id),view.stone,view.stoneCPU,view.unitModels.get(unit),view.sceneMaterials.unit(unit),'stone:'+unit.id);
+    // Refit the directional projection too; a Web fallback must keep the authored light direction.
+    if(view.shadow&&(!view.debugMode||view.debugMode==='lit')){
+      const direction=view.pbrLights.direction,light=R.lookAt(direction,[0,0,0],Math.abs(direction[1])>.999?[0,0,1]:[0,1,0]);
+      const boxes=draws.map(d=>SceneProject.bounds({matrix:light},d.bounds)),lo=[0,1,2].map(i=>Math.min(...boxes.map(b=>b.min[i]))),hi=[0,1,2].map(i=>Math.max(...boxes.map(b=>b.max[i])));
+      light[14]=-hi[2]-1;view.lightVP=R.multiply(R.ortho(lo[0]-.01,hi[0]+.01,lo[1]-.01,hi[1]+.01,.01,Math.max(hi[2]-lo[2]+2,Math.hypot(hi[0]-lo[0],hi[1]-lo[1])*2+20)),light);
+      const key=JSON.stringify([view.contextGeneration,view.shadow.size,Array.from(view.lightVP),draws.map(d=>[d.meshKey,Array.from(d.e.matrix),view.shadowSignature(d.material)])]);
+      if(view.nativeWebShadowKey!==key){const gl=view.gl;gl.bindFramebuffer(gl.FRAMEBUFFER,view.shadow.frame);gl.viewport(0,0,view.shadow.size,view.shadow.size);gl.enable(gl.DEPTH_TEST);gl.depthMask(true);gl.disable(gl.BLEND);gl.clear(gl.DEPTH_BUFFER_BIT);for(const d of draws)if(d.material.bundle.extensions.alkkagiEditor.shadow.castShadow)view.drawSceneBatch(d,true);view.nativeWebShadowKey=key;}
+      view.shadowKey=key;
+    }
+    view.prepareScenePointShadows(draws,!!view.debugMode&&view.debugMode!=='lit');
   },
   fieldSelection(view){
     const d=view.visualField,cpu=d.mainCPU,data=[],tagged=view.tagEffects;view.tagEffects=false;
