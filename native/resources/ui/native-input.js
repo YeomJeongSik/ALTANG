@@ -10,19 +10,41 @@ const NativeInput={
   capture(event){
     const target=event.target||document.activeElement;
     return {modal:!!(focusedDialog||editorIO.busy||document.body.inert),
-      text:editorTextTarget(target)||this.key(event)!=='Save'&&target!==$('fire')&&['BUTTON','A','SUMMARY'].includes(target?.tagName),
+      text:editorTextTarget(target)||!['Save','SaveAs','Open'].includes(this.key(event))&&target!==$('fire')&&['BUTTON','A','SUMMARY'].includes(target?.tagName),
       ime:this.composing||event.isComposing||event.keyCode===229,
       gesture:!!(editorColumnDrag||editorPreview.drag||graphEditor.gesture||materialEditor.gesture),
       editor:showSetup||activeEditor!=='none'||!!window.SceneWorkspace?.enabled,
       runtimeFocused:activeTab===3&&!document.hidden};
   },
-  focus(active){this.keys.clear();NativeHost.call({op:'input-focus',active});},
+  focus(active){this.keys.clear();if(!active)this.warp=null;NativeHost.call({op:'input-focus',active});},
+  centerTurn(){
+    const actor=game?.actor();
+    if(!game?.nativeBaseline||!actor)return;
+    const key=[game.nativeGeneration,game.s.stage,game.s.round,game.s.cursor,actor.id].join('|');
+    if(this.observedTurn!==key){
+      this.observedTurn=key;this.warp=null;
+      // A turn first observed in 3D must not recenter later on a mid-turn return to 2D.
+      this.centeredTurn=rendererWanted==='2d'?null:key;
+    }
+    if(activeTab!==3||showSetup||focusedDialog||activeEditor!=='none'||SceneWorkspace.enabled||editorIO.busy||NativeIO.pending||globalThis.NativeRecovery?.failed)return;
+    if(!actor||rendererWanted!=='2d'||rendererMode!=='2d'||!game?.nativeBaseline||!canAim()||!document.hasFocus()||document.hidden||this.composing||editorTextTarget(document.activeElement))return;
+    if(this.centeredTurn===key)return;
+    const result=NativeHost.call({op:'center-turn-cursor',generation:game.nativeGeneration,actor:actor.id,round:game.s.round,cursor:game.s.cursor});
+    if(result.centered){this.centeredTurn=key;this.warp={key,x:innerWidth/2,y:innerHeight/2,expires:performance.now()+250};}
+  },
+  consumeWarp(event){
+    const warp=this.warp;if(!warp)return false;
+    this.warp=null;
+    return warp.key===this.observedTurn&&performance.now()<=warp.expires&&Math.abs(event.clientX-warp.x)<=2&&Math.abs(event.clientY-warp.y)<=2;
+  },
   submit(game,kind,payload={}){
-    if(typeof NativeIO!=='undefined'&&NativeIO.pending)return false;
+    if(typeof NativeIO!=='undefined'&&NativeIO.pending){if(kind==='Pause')NativeIO.pending.runtimeActive=false;return false;}
     if(!game?.nativeBaseline||game.nativeConnected===false)return false;
     if((kind==='Aim'||kind==='Fire')&&(!game.s.actorId||!canAim()))return false;
     const reply=NativeHost.call({op:'input-command',generation:game.nativeGeneration,id:++this.sequence,actor:game.s.actorId||0,kind,...payload});
-    game.lastNativeInput=reply;return reply.queued;
+    game.lastNativeInput=reply;
+    if(reply.queued&&kind==='Aim'){game.s.angle=payload.angle;game.s.phase='aim';}
+    return reply.queued;
   },
   point(event,mode){
     const surface=mode==='3d'?canvas3D:canvas,rect=surface.getBoundingClientRect();
@@ -35,15 +57,21 @@ const NativeInput={
     if(down)this.keys.set(code,key);else this.keys.delete(code);
     const capture=this.capture(event),intent=NativeHost.call({op:'input-key',key,down,repeat:!!event.repeat,capture}).intent;
     event.nativeInputIntent=intent;
-    if(!down||capture.text||capture.modal||capture.ime||capture.gesture)return;
-    if(capture.editor){return;}
-    const runtime=['Fire','Cancel','Pause','Left','Right','FocusRuntime'].includes(key)||key==='ToggleView'&&event.target===canvas;
-    if(!runtime)return;event.preventDefault();event.stopImmediatePropagation();if(!intent)return;
-    if(intent==='ToggleView'){setRendererMode(rendererWanted==='3d'?'2d':'3d');return;}
-    if(intent==='FocusRuntime'){canvas.focus({preventScroll:true});return;}
-    if(!game?.nativeBaseline)return;
-    if(intent==='AimLeft'||intent==='AimRight')this.submit(game,'Aim',{angle:((game.s.angle||0)+(intent==='AimLeft'?-1:1)+360)%360});
-    else this.submit(game,{Fire:'Fire',Cancel:game.s.phase==='aim'?'CancelAim':'Pause',Pause:game.s.paused?'Resume':'Pause'}[intent]);
+    if(!down||capture.text||capture.editor)return;
+    const modified=event.shiftKey||event.ctrlKey||event.altKey||event.metaKey;
+    const runtime=['Fire','Cancel','Pause','FocusRuntime'].includes(key)||
+      event.target===canvas&&(['Left','Right'].includes(key)||key==='ToggleView'&&!modified);
+    if(!runtime||capture.modal&&key==='Cancel')return;
+    // Accepted keys keep the original UI state checks and Tab/pointer-lock continuation.
+    // Rejected keys must not fall through into legacy handlers (notably IME Space).
+    if(capture.ime||capture.modal||capture.gesture||!intent){
+      if(!capture.ime)event.preventDefault();event.stopImmediatePropagation();return;
+    }
+    if(key==='Pause'||key==='FocusRuntime'){
+      if(modified)return;event.preventDefault();event.stopImmediatePropagation();
+      if(key==='FocusRuntime')canvas.focus({preventScroll:true});
+      else if(game?.nativeBaseline){if(game.s.paused)requestBattleResume();else pauseGame();}
+    }
   }
 };
 addEventListener('keydown',event=>NativeInput.handle(event,true),true);
@@ -53,3 +81,4 @@ addEventListener('focus',()=>NativeInput.focus(!document.hidden));
 document.addEventListener('visibilitychange',()=>NativeInput.focus(!document.hidden&&document.hasFocus()));
 document.addEventListener('compositionstart',()=>{NativeInput.composing=true;NativeInput.focus(false);});
 document.addEventListener('compositionend',()=>{NativeInput.composing=false;NativeInput.focus(document.hasFocus());});
+canvas.addEventListener('pointermove',event=>{if(NativeInput.consumeWarp(event))event.stopImmediatePropagation();},true);

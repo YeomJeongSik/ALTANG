@@ -256,6 +256,18 @@ void ProjectStore::load(std::string_view bytes) {
 void ProjectStore::setSourceEnvelope(Json envelope){
     std::string encoded;const auto events=envelope.is_null()?0:appendCanonical(encoded,envelope,1);validateSave(state_,encoded.size(),events);sourceEnvelope_.swap(envelope);envelopeBytes_=encoded.size();envelopeEvents_=events;
 }
+void ProjectStore::setRecoveryDrafts(Json drafts){
+    auto envelope=sourceEnvelope_;
+    if(envelope.is_object()&&envelope.value("format",Json(nullptr))=="altang-web-recovery"){
+        require(envelope.at("version")==1&&envelope.contains("sourceEnvelope")&&envelope.contains("drafts"),"UI_RECOVERY_VERSION");envelope=envelope.at("sourceEnvelope");
+    }
+    if(!drafts.is_null()){require(drafts.is_object()&&drafts.at("version")==1,"UI_RECOVERY_VERSION");envelope=Json{{"format","altang-web-recovery"},{"version",1},{"sourceEnvelope",std::move(envelope)},{"drafts",std::move(drafts)}};}
+    setSourceEnvelope(std::move(envelope));
+}
+Json ProjectStore::recoveryDrafts()const{
+    if(!sourceEnvelope_.is_object()||sourceEnvelope_.value("format",Json(nullptr))!="altang-web-recovery")return nullptr;
+    require(sourceEnvelope_.at("version")==1&&sourceEnvelope_.contains("sourceEnvelope")&&sourceEnvelope_.contains("drafts"),"UI_RECOVERY_VERSION");return sourceEnvelope_.at("drafts");
+}
 void ProjectStore::validateSave(std::stop_token cancellation)const{validateSave(state_,envelopeBytes_,envelopeEvents_,cancellation);}
 void ProjectStore::validateSave(const History& state,std::size_t envelopeBytes,std::size_t envelopeEvents,std::stop_token cancellation){
     require(!cancellation.stop_requested(),"JSON_CANCELLED");

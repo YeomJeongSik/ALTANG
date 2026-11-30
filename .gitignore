@@ -14,3 +14,4 @@
 /native/out/
 /out/
 /CMakeUserPresets.json
+/native/tools/__pycache__/

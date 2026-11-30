@@ -35,17 +35,22 @@ target_link_libraries(altang_player PRIVATE "${PROJECT_SOURCE_DIR}/native/third_
 set_target_properties(altang_player PROPERTIES WIN32_EXECUTABLE TRUE)
 target_link_options(altang_player PRIVATE /ENTRY:mainCRTStartup)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
-add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/resources/ui/native.html"
+file(GLOB altang_ui_modules CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/native/resources/ui/modules/*")
+add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/generated/ui/native.html"
+    BYPRODUCTS "${CMAKE_BINARY_DIR}/generated/ui/native-export-source.json" "${CMAKE_BINARY_DIR}/generated/ui/native-pretendard.woff" "${CMAKE_BINARY_DIR}/generated/ui/native-fbx-worker.js" "${CMAKE_BINARY_DIR}/generated/ui/native-hdri-worker.js"
     COMMAND ${Python3_EXECUTABLE} -B "${PROJECT_SOURCE_DIR}/native/tools/build_play_ui.py"
-        --source "${PROJECT_SOURCE_DIR}/reference/web/prototype.html" --output "${CMAKE_BINARY_DIR}/resources/ui/native.html"
-    DEPENDS "${PROJECT_SOURCE_DIR}/native/tools/build_play_ui.py" "${PROJECT_SOURCE_DIR}/native/tools/patch_scene_bindings.py" "${PROJECT_SOURCE_DIR}/reference/web/prototype.html"
+        --source "${PROJECT_SOURCE_DIR}/reference/web/prototype.html" --output "${CMAKE_BINARY_DIR}/generated/ui/native.html"
+    DEPENDS "${PROJECT_SOURCE_DIR}/native/resources/ui/native-startup.js" ${altang_ui_modules} "${PROJECT_SOURCE_DIR}/native/tools/build_play_ui.py" "${PROJECT_SOURCE_DIR}/native/tools/patch_native_render.py" "${PROJECT_SOURCE_DIR}/native/tools/patch_scene_bindings.py" "${PROJECT_SOURCE_DIR}/native/tools/patch_runtime.py" "${PROJECT_SOURCE_DIR}/native/tools/patch_play_shell.py" "${PROJECT_SOURCE_DIR}/native/resources/ui/native-rig-runtime.js" "${PROJECT_SOURCE_DIR}/native/resources/ui/native-code-recovery.txt" "${PROJECT_SOURCE_DIR}/reference/web/prototype.html"
     VERBATIM)
 add_custom_target(altang_web_resources
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_BINARY_DIR}/resources/ui" "$<TARGET_FILE_DIR:altang_player>/resources/ui"
-    DEPENDS "${CMAKE_BINARY_DIR}/resources/ui/native.html")
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_BINARY_DIR}/generated/ui" "$<TARGET_FILE_DIR:altang_player>/resources/ui"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_BINARY_DIR}/generated/ui" "${CMAKE_BINARY_DIR}/resources/ui"
+    DEPENDS "${CMAKE_BINARY_DIR}/generated/ui/native.html")
 add_dependencies(altang_web_resources altang_baseline_resources)
 add_dependencies(altang_player altang_web_resources)
 if(BUILD_TESTING)
+    add_test(NAME web_startup COMMAND altang_player --startup-check)
+    set_tests_properties(web_startup PROPERTIES TIMEOUT 75 RUN_SERIAL TRUE WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
     add_test(NAME web_play_ui COMMAND altang_player --web-ui-test)
     set_tests_properties(web_play_ui PROPERTIES TIMEOUT 75 RUN_SERIAL TRUE WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
 endif()

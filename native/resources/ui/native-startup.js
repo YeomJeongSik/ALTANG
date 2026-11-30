@@ -38,6 +38,7 @@ globalThis.runNativeProof=async()=>{
   report('keyboard-pointer-and-pause');
   startNormal();
   if(!game?.nativeBaseline||!game.nativeConnected||game.s.units.length!==6)throw Error('Native game adapter not connected');
+  await verifyNativePresentation();
   await setRendererMode('2d');
   canvas.focus({preventScroll:true});
   NativeInput.focus(true);
@@ -166,9 +167,9 @@ globalThis.runNativeProof=async()=>{
   const rigBytes=assetBytes('rig-two-bone.fbx');
   const imported=await NativeAssets.start('model',rigBytes,'rig-two-bone.fbx').promise;
   if(!imported.model.rig||imported.model.rig.bones.length<2)throw Error('Native Rig import missing');
-  const rest=NativeHost.call({op:'rig-preview',id:imported.id,width:96,height:96,deltas:{}}),bone=imported.model.rig.bones.at(-1).id;
+  const rest=NativeAssets.pixels(NativeHost.call({op:'rig-preview',id:imported.id,width:96,height:96,deltas:{}})),bone=imported.model.rig.bones.at(-1).id;
   const posed=NativeHost.call({op:'rig-preview',id:imported.id,width:96,height:96,deltas:{[bone]:{translation:[0,0,0],rotation:[0,0,45],scale:[1,1,1]}}});
-  if(rest.rgba===posed.rgba||!posed.backend.includes('GPU Rig'))throw Error('Native Rig pose did not change pixels');
+  const posedPixels=NativeAssets.pixels(posed);if(rest.every((value,i)=>value===posedPixels[i])||!posed.backend.includes('GPU Rig'))throw Error('Native Rig pose did not change pixels');
   const exrBytes=assetBytes('environment-piz.exr');
   const environment=await EditorHDRI.importAsync(exrBytes,'environment-piz.exr');
   if(environment.kind!=='Environment'||environment.metadata.width!==64||environment.metadata.height!==32)throw Error('Native EXR import differs');
@@ -242,7 +243,7 @@ globalThis.runNativeProof=async()=>{
     const material=EditorMaterials.material(editorDB.snapshot,previewRef);
     const frame=NativePreview.request(material,{width:96,height:96,shape:'sphere',yaw:.6,elevation:.35,distance:3.4});
     if(!frame.backend.includes('OpenGL')||frame.pixels?.length!==96*96*4)throw Error('Saved material preview did not render');
-    return frame.rgba;
+    return EditorImages.base64(frame.pixels);
   };
   editPreviewColor([.18,.52,.31,1]);
   const beforePreview=savedMaterialPreview();
@@ -273,6 +274,36 @@ globalThis.runNativeProof=async()=>{
   if(__nativeErrors.length)throw Error(__nativeErrors.join(' | '));
   chrome.webview.postMessage({kind:'proof',ok:true});
 };
+
+async function verifyNativePresentation(){
+  projectEngine.stop();
+  try{
+    NativeViewTransition.begin();await setRendererMode('3d');
+    for(let frame=0;frame<2;frame++)await new Promise((resolve,reject)=>requestAnimationFrame(()=>{
+      try{
+        boardDirty=true;if(!flushBoard(0))throw Error('Native RAF presentation absent');
+        const view=renderer3D,gl=view.gl,old=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING),pixels=new Uint8Array(64*64*4);
+        try{gl.bindFramebuffer(gl.READ_FRAMEBUFFER,null);gl.readPixels(Math.floor(view.canvas.width/2)-32,Math.floor(view.canvas.height/2)-32,64,64,gl.RGBA,gl.UNSIGNED_BYTE,pixels);}
+        finally{gl.bindFramebuffer(gl.READ_FRAMEBUFFER,old);}
+        let light=0;for(let i=0;i<pixels.length;i+=4)if(pixels[i]+pixels[i+1]+pixels[i+2]>30)light++;
+        if(gl.getError()!==gl.NO_ERROR||light<2048)throw Error('Native RAF output black at frame '+frame);
+        resolve();
+      }catch(error){reject(error);}
+    }));
+    const view=renderer3D,phase=game.s.phase,debug=debugEnabled;
+    try{
+      NativeViewTransition.cancel();game.s.phase='physics';view.prepareCamera(game,{snap:true});view.frustum=view.clipPlanes();
+      if(game.s.units.some(u=>!Number.isFinite(view.projectedDiameter(u))||view.uiLevel(u)===0))throw Error('Native HUD dimensions depend on Web target');
+      NativeViewTransition.begin();view.prepareCamera(game,{delta:.016});game.s.phase=phase;view.prepareCamera(game,{delta:.016});
+      for(let i=0;i<40;i++)view.prepareCamera(game,{delta:.016});
+      NativeViewTransition.pending.start=performance.now()-NativeViewTransition.duration-1;view.prepareCamera(game,{delta:.016});
+      const eye=[...view.eye];NativeViewTransition.cancel();view.prepareCamera(game,{delta:.016});
+      if(Math.hypot(...eye.map((n,i)=>n-view.eye[i]))>1e-4)throw Error('Native camera completion discontinuity');
+      debugEnabled=true;renderDebug();
+      if($('debug-counts').textContent.includes('—')||$('debug-render').textContent.startsWith('2D'))throw Error('Native diagnostics use Web target');
+    }finally{game.s.phase=phase;debugEnabled=debug;NativeViewTransition.cancel();renderGame();}
+  }finally{await setRendererMode('2d');projectEngine.start(animationFrame);}
+}
 
 async function runNativeSceneProof(){
   const check=(value,message)=>{if(!value)throw Error('Scene: '+message);};

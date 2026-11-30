@@ -32,10 +32,32 @@ std::pair<glm::mat4,glm::mat4> viewMatrices(const SceneView& v,int w,int h){
     if(w<=0||h<=0||!std::isfinite(v.span)||v.span<=0||glm::length(v.eye-v.target)<.001f||!std::isfinite(v.nearPlane)||!std::isfinite(v.farPlane)||v.nearPlane<=0||v.farPlane<=v.nearPlane||!std::isfinite(v.fov)||v.fov<=0||v.fov>=179||!std::isfinite(v.offset))throw std::runtime_error("CAMERA_INVALID");
     for(int i=0;i<3;i++)if(!std::isfinite(v.eye[i])||!std::isfinite(v.target[i]))throw std::runtime_error("CAMERA_NONFINITE");
     const float aspect=float(w)/float(h);const auto direction=glm::normalize(v.eye-v.target);
-    const glm::vec3 up=std::abs(direction.y)>.999f?glm::vec3(0,0,-1):glm::vec3(0,1,0);
+    const glm::vec3 up=v.cameraUp.value_or(std::abs(direction.y)>.999f?glm::vec3(0,0,-1):glm::vec3(0,1,0));
+    if(!std::isfinite(up.x)||!std::isfinite(up.y)||!std::isfinite(up.z)||glm::length(glm::cross(direction,up))<1e-5f)throw std::runtime_error("CAMERA_UP");
     auto projection=v.orthographic?glm::ortho(-v.span/2,v.span/2,-v.span/aspect/2,v.span/aspect/2,v.nearPlane,v.farPlane):glm::perspective(glm::radians(v.fov),aspect,v.nearPlane,v.farPlane);
     if(!v.orthographic)projection[2][1]=v.offset;
     return {projection,glm::lookAt(v.eye,v.target,up)};
+}
+SceneView frameCamera(SceneView view,const Json& camera,int width,int height){
+    const auto vector=[&](const char* key){const auto& row=camera.at(key);if(!row.is_array()||row.size()!=3)throw std::runtime_error("CAMERA_VECTOR");glm::vec3 value;
+        for(int i=0;i<3;i++){const double n=row[i].get<double>();if(!std::isfinite(n)||std::abs(n)>100000)throw std::runtime_error("CAMERA_VECTOR");value[i]=float(n);}return value;};
+    view.eye=vector("eye");view.target=vector("target");view.cameraUp=vector("up");view.fov=camera.at("fov").get<float>();view.offset=camera.at("offset").get<float>();view.orthographic=false;
+    if(std::abs(view.offset)>2)throw std::runtime_error("CAMERA_OFFSET");
+    (void)viewMatrices(view,width,height);return view;
+}
+SceneView topViewTransition(const SceneView& destination,int height,double scale,double progress){
+    if(height<1||!std::isfinite(scale)||scale<=0||scale>32||!std::isfinite(progress)||progress<0||progress>1)throw std::runtime_error("CAMERA_TRANSITION");
+    if(progress==1)return destination;
+    constexpr double pi=std::numbers::pi;
+    const auto direction=glm::dvec3(destination.eye-destination.target);const double distance=glm::length(direction);
+    if(distance<.001)throw std::runtime_error("CAMERA_TRANSITION_DISTANCE");
+    const double yaw=std::atan2(direction.z,direction.x),delta=std::remainder(yaw-pi/2,2*pi);
+    const double elevation=pi/2+(std::asin(std::clamp(direction.y/distance,-1.,1.))-pi/2)*progress,angle=pi/2+delta*progress;
+    const double topHeight=height/(200*scale*std::tan(glm::radians(double(destination.fov))*.5));
+    const auto eye=glm::mix(glm::dvec3(0,topHeight,0),glm::dvec3(destination.eye),progress);
+    const glm::dvec3 out{std::cos(angle)*std::cos(elevation),std::sin(elevation),std::sin(angle)*std::cos(elevation)};
+    SceneView result=destination;result.eye=glm::vec3(eye);result.target=glm::vec3(eye-out*(topHeight+(distance-topHeight)*progress));result.offset=float(destination.offset*progress);
+    result.cameraUp=glm::vec3(-std::sin(elevation)*std::cos(angle),std::cos(elevation),-std::sin(elevation)*std::sin(angle));return result;
 }
 ModelAsset sphereMesh(unsigned slices,unsigned stacks){
     if(slices<3||stacks<2||slices>256||stacks>256)throw std::runtime_error("SPHERE_TESSELLATION");ModelAsset m;m.hasUV0=true;m.hasTangentFrame=true;m.sourceName="native-unit-sphere";m.materials={"Surface"};constexpr float pi=std::numbers::pi_v<float>;

@@ -1,0 +1,65 @@
+"""Preserve the pinned UI while updating its recovery and derived Rig services."""
+from pathlib import Path
+
+def patch(text,source_sizes):
+    resources=Path(__file__).resolve().parents[1]/'resources/ui'
+    for name in ['contracts/rig/project.cjs','src/editor-hdri.js','src/enhanced-project.js','src/materials.js','src/persistence.js']:
+        tag='/* @export-module '+name+' */\n';begin=text.index('\n'+tag)+1;end=text.index('/* @export-end */',begin)
+        text=text[:begin]+tag+(resources/'modules'/Path(name).name).read_text(encoding='utf-8')+text[end:]
+    import json,re
+    text=re.sub(r'sourceSizes.set\(nativeStorageSource,\{[^}]+\}\);','sourceSizes.set(nativeStorageSource,'+json.dumps(source_sizes,separators=(',',':'))+');',text,count=1)
+    # CPU history preparation is independent of r12's old Native document protocol.
+    anchor="function bootEditorDatabase(){try{const source=EditorPersistence.scaffold($('editor-source').textContent);return new EditorMaterials.Database(EditorPersistence.project($('editor-project').textContent),EDITOR_DATA.schemas,p=>EditorPersistence.checkStorage(source,p));}"
+    if text.count('\n'+anchor)!=1:raise ValueError('NATIVE_STORAGE_ANCHOR')
+    text=text.replace('\n'+anchor,"\nfunction bootEditorDatabase(){try{return new EditorMaterials.Database(EditorPersistence.project($('editor-project').textContent),EDITOR_DATA.schemas,p=>EditorPersistence.checkNativeStorage(p));}",1)
+    # Replace only the executable module; keep the exported original document intact.
+    start=text.index('/* @export-module src/rig-runtime.js */',text.index('<script id="editor-contract-script">')) if '<script id="editor-contract-script">' in text else text.index('\n/* @export-module src/rig-runtime.js */')+1
+    end=text.index('/* @export-module src/scene-section-dock.js */',start)
+    text=text[:start]+'/* @export-module src/rig-runtime.js */\n'+(resources/'native-rig-runtime.js').read_text(encoding='utf-8')+text[end:]
+    anchor='return {enter,exit,open,create,flush,stash,reset,selectFinder,'
+    start=text.index('\nglobalThis.GameCodeEditor=');end=text.index('\n})();',start)
+    module=text[start:end]
+    if module.count(anchor)!=1:raise ValueError('CODE_RECOVERY_ANCHOR')
+    module=module.replace(anchor,(resources/'native-code-recovery.txt').read_text(encoding='utf-8')+'\nreturn {captureRecovery,validateRecovery,restoreRecovery,enter,exit,open,create,flush,stash,reset,selectFinder,',1)
+    text=text[:start]+module+text[end:]
+    start=text.index('<script id="engine-script">');end=text.index('</script>',start);engine=text[start:end]
+    launch="async function launchSceneAlkkagi(project){\n const generation=editorDB.generation,revision=editorDB.revision;"
+    if engine.count(launch)!=1:raise ValueError('SCENE_ENVIRONMENT_WARM_ANCHOR')
+    engine=engine.replace(launch,launch+"\n await EditorHDRI.warm(project,()=>{if(project!==editorDB.snapshot||generation!==editorDB.generation||revision!==editorDB.revision)throw Error('ASSET_IMPORT_STALE');},{native:true});\n if(project!==editorDB.snapshot||generation!==editorDB.generation||revision!==editorDB.revision)throw Error('ASSET_IMPORT_STALE');",1)
+    reset="$('reset-experiment').addEventListener('click',()=>{"
+    if engine.count(reset)!=1:raise ValueError('RESET_ENVIRONMENT_ANCHOR')
+    engine=engine.replace(reset,"$('reset-experiment').addEventListener('click',async()=>{",1)
+    reset="if(source){const candidate=projectEngine.createRuntime('alkkagi',source);"
+    if engine.count(reset)!=1:raise ValueError('RESET_SOURCE_ANCHOR')
+    engine=engine.replace(reset,"if(source){const owner=game,generation=editorDB.generation,revision=editorDB.revision;try{await EditorHDRI.warm(source,()=>{if(game!==owner||editorDB.generation!==generation||editorDB.revision!==revision)throw Error('ASSET_IMPORT_STALE');},{native:true});}catch(error){renderNotice('동일 장면 초기화 보류 · '+error.message,true);return;}if(game!==owner||editorDB.generation!==generation||editorDB.revision!==revision)return;const candidate=projectEngine.createRuntime('alkkagi',source);",1)
+    # The Core does not expose attributable damage totals. Never present template zeros as measured totals.
+    engine=engine.replace("s?s.stats[statsSide].toFixed(1):'0.0'","s?.nativeStatsUnavailable?'—':s?s.stats[statsSide].toFixed(1):'0.0'",1)
+    engine=engine.replace("s?s.stats['stage'+statsSide].toFixed(1):'0.0'","s?.nativeStatsUnavailable?'—':s?s.stats['stage'+statsSide].toFixed(1):'0.0'",1)
+    engine=engine.replace("const logHTML=s.log.map(","const logHTML=(s.nativeStatsUnavailable&&!s.log.length?['누적 피해는 집계되지 않습니다.']:s.log).map(",1)
+    begin=engine.index('function renderGame(){');finish=engine.index('\n}',begin)
+    hud=engine[begin:finish]
+    for value in ['s.stats.P.toFixed(1)','s.stats.E.toFixed(1)','s.stats.outP','s.stats.outE']:
+        hud=hud.replace(value,"(s.nativeStatsUnavailable?'—':"+value+")")
+    engine=engine[:begin]+hud+engine[finish:]
+    text=text[:start]+engine+text[end:]
+    hooks=[('if(accepted.materials)accepted.device.checkMaterials(accepted.materials);','accepted.cpu'),('pending.device.commitMaterials(pending.gpu);editorDB.commit(pending.cpu);','pending.cpu'),('if(gpu)renderer3D.commitGraphics(gpu);editorDB.commitHistory(ticket);','ticket'),('renderer3D.commitMaterials(d.materialGPU);renderer3D.commitScene(d.sceneGPU);','d.ticket'),('if(gpu)renderer3D.commitMaterials(gpu);if(sceneGPU)renderer3D.commitScene(sceneGPU);editorDB.commit(ticket);','ticket'),('if(t.materials)t.device.commitMaterials(t.materials);t.device.commitScene(t.scene);','t.cpu'),('if(gpu)renderer3D.commitMaterials(gpu);renderer3D.commitScene(sceneGPU);editorDB.commit(ticket);','ticket'),('committing=true;if(graphicsGPU)','t'),('committing=true;if(graphics)','ticket'),('renderer3D.commitMaterials(ticket);editorDB.commit(cpu);','cpu')]
+    blocks={name:re.search(r'(<script id="'+name+r'">)(.*?)(</script>)',text,re.S).group(2) for name in ['engine-script','scene-editor-script']}
+    for anchor,ticket in hooks:
+        if sum(block.count(anchor) for block in blocks.values())!=1:raise ValueError('PUBLICATION_ANCHOR: '+anchor)
+        blocks={name:block.replace(anchor,('if('+ticket+')editorDB.preparePublication('+ticket+');')+anchor,1) for name,block in blocks.items()}
+    anchor="if(p.gpu)p.device.commitMaterials(p.gpu);const db=p.owner"
+    if blocks['engine-script'].count(anchor)!=1:raise ValueError('MATERIAL_PUBLICATION_ANCHOR')
+    blocks['engine-script']=blocks['engine-script'].replace(anchor,"if(p.owner==='project')editorDB.preparePublication(p.cpu);"+anchor,1)
+    for name,block in blocks.items():text=re.sub(r'(<script id="'+name+r'">)(.*?)(</script>)',lambda m:m[1]+block+m[3],text,count=1,flags=re.S)
+    anchor=" const draw=(item,depth=false)=>this.drawSceneBatch(item,depth);"
+    if text.count('\n'+anchor)!=1:raise ValueError('NATIVE_SCENE_DRAW_ANCHOR')
+    text=text.replace('\n'+anchor,"\n if(globalThis.NativeScene?.draw(this,project,{draws:visibleDraws,shadowDraws,entries,selected,wire,grid,camera,runtime,script,debugMode,fieldSelection,background})){this.lightVP=savedLight;this.pbrLights=null;this.materialModel=null;return true;}\n"+anchor,1)
+    start=text.index('<script id="render3d-script">');end=text.index('</script>',start);renderer=text[start:end]
+    anchor="   gl.bindFramebuffer(gl.FRAMEBUFFER,t.msaa||t.frame);gl.viewport(0,0,t.w,t.h);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);"
+    if renderer.count(anchor)!=1:raise ValueError('BATTLE_POINT_SHADOW_ANCHOR')
+    renderer=renderer.replace(anchor,"   globalThis.NativeBattleVisual?.webShadows(this,game);\n"+anchor,1)
+    anchor="if((!this.debugMode||this.debugMode==='lit')&&this.shadow&&this.shadowKey!==shadowKey)"
+    if renderer.count(anchor)!=1:raise ValueError('BATTLE_DIRECTIONAL_SHADOW_ANCHOR')
+    renderer=renderer.replace(anchor,"if(!game?.nativeVisualSource&&(!this.debugMode||this.debugMode==='lit')&&this.shadow&&this.shadowKey!==shadowKey)",1)
+    text=text[:start]+renderer+text[end:]
+    return text

@@ -26,6 +26,7 @@ glm::vec3 vector3(const Json& data,float limit){
     for(int i=0;i<3;i++){v[i]=data.at(i).get<float>();require(std::isfinite(v[i])&&std::abs(v[i])<=limit,"RIG_SRT_RANGE");}return v;
 }
 glm::mat4 deltaMatrix(const Json& data){
+    if(data.is_array())return matrix(data); // Preserve the source editor's exact Euler/TRS composition.
     require(data.is_object()&&data.size()==3,"RIG_SRT_FIELDS");const auto t=vector3(data.at("translation"),1e6f),r=glm::radians(vector3(data.at("rotation"),360000.f)),s=vector3(data.at("scale"),1e4f);
     for(int i=0;i<3;i++)require(std::abs(s[i])>=1e-6f,"RIG_SCALE_ZERO");
     auto m=glm::translate(glm::mat4(1),t);m=glm::rotate(m,r.z,{0,0,1});m=glm::rotate(m,r.y,{0,1,0});m=glm::rotate(m,r.x,{1,0,0});m=glm::scale(m,s);invertible(m);return m;

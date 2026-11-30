@@ -1,0 +1,42 @@
+// Kept with BaselineScene::Impl to reuse material, image and readback services.
+Json BaselineScene::editorScene(const Json& request,std::span<std::uint8_t> output,const std::function<std::shared_ptr<const Json>(const std::string&)>& imageSource){
+    auto& p=*impl_;const auto owner=request.at("owner").get<std::uint64_t>();require(owner>0,"NATIVE_SCENE_OWNER");
+    if(request.at("op")=="scene-close"){if(owner==p.editorOwner){p.editorTarget.reset();p.editorMeshes.clear();p.editorImages.clear();p.editorImageSources.clear();p.editorOwner=0;}return {{"ok",true}};}
+    const int width=request.at("width"),height=request.at("height");require(width>=1&&height>=1&&width<=4096&&height<=4096&&std::uint64_t(width)*height<=8294400,"NATIVE_SCENE_SIZE");
+    const auto vector=[](const Json& row){require(row.is_array()&&row.size()==3,"NATIVE_SCENE_VECTOR");glm::vec3 v;for(int i=0;i<3;i++){v[i]=row[i].get<float>();require(std::isfinite(v[i])&&std::abs(v[i])<=1000000,"NATIVE_SCENE_VECTOR");}return v;};
+    const auto matrix=[](const Json& row){require(row.is_array()&&row.size()==16,"NATIVE_SCENE_MATRIX");glm::mat4 m;for(int i=0;i<16;i++){const double value=row[i].get<double>();require(std::isfinite(value)&&std::abs(value)<=1000000,"NATIVE_SCENE_MATRIX");glm::value_ptr(m)[i]=float(value);}require(std::abs(m[0][3])+std::abs(m[1][3])+std::abs(m[2][3])+std::abs(m[3][3]-1)<1e-5,"NATIVE_SCENE_MATRIX");validatedNormalMatrix(m);return m;};
+    SceneView view;view.orthographic=false;view.time=request.value("time",0.f);const auto& camera=request.at("camera");view.eye=vector(camera.at("eye"));view.target=vector(camera.at("target"));view.nearPlane=camera.at("near");view.farPlane=camera.at("far");view.fov=camera.at("fov");(void)viewMatrices(view,width,height);view.background=linearColor(request.at("background"));
+    const BattleGraphics graphics(request.at("graphics"));view.textureQuality=graphics.view.textureQuality;view.mipDistance=graphics.view.mipDistance;view.shadowSize=graphics.view.shadowSize;
+    const bool diagnostic=request.at("diagnostic");view.shadow=!diagnostic&&view.shadowSize>0;
+    const auto& lights=request.at("lights");view.direction=vector(lights.at("direction"));require(glm::length(view.direction)>1e-6,"NATIVE_SCENE_LIGHT");view.directionColor=vector(lights.at("color"));const auto& points=lights.at("points");require(points.is_array()&&points.size()<=4,"NATIVE_SCENE_LIGHTS");
+    for(std::size_t i=0;i<points.size();i++){view.pointPosition[i]=vector(points[i].at("position"));view.pointColor[i]=vector(points[i].at("color"));view.pointRange[i]=points[i].at("range");require(std::isfinite(view.pointRange[i])&&view.pointRange[i]>0,"NATIVE_SCENE_LIGHTS");}
+    const auto& meshRows=request.at("meshes");require(meshRows.is_array()&&meshRows.size()<=10000,"NATIVE_SCENE_MESH_LIMIT");std::map<std::string,std::shared_ptr<Mesh>> meshes;
+    for(const auto& row:meshRows){const auto id=row.at("id").get<std::string>();require(id.size()==64&&!meshes.contains(id),"NATIVE_SCENE_MESH_ID");const auto old=p.editorMeshes.find(id);
+        if(old!=p.editorMeshes.end()&&p.editorOwner==owner)meshes.emplace(id,old->second);
+        else{const auto& asset=row.at("asset");require(asset.at("metadata").at("payloadSHA256")==id,"NATIVE_SCENE_MESH_HASH");auto model=modelFromJson(sceneMeshModelJson(asset));require(!model.rig,"NATIVE_SCENE_STATIC_ONLY");meshes.emplace(id,std::make_shared<Mesh>(model,ResourceDomain::Editor));}}
+    const auto& imageRows=request.at("images");require(imageRows.is_array()&&imageRows.size()<=128,"NATIVE_SCENE_IMAGES");std::map<std::string,std::shared_ptr<Texture>> images;
+    std::map<std::string,std::shared_ptr<const Json>> sources;
+    for(const auto& row:imageRows){const auto id=row.at("id").get<std::string>();require(!images.contains(id),"NATIVE_SCENE_IMAGE_ID");
+        const auto old=p.editorImageSources.find(id);std::shared_ptr<const Json> source;
+        if(imageSource)source=imageSource(id);
+        else if(row.size()==1){require(old!=p.editorImageSources.end(),"NATIVE_REFERENCE_STALE");source=old->second;}
+        else source=std::make_shared<const Json>(row);
+        const bool reused=old!=p.editorImageSources.end()&&(source==old->second||*source==*old->second);
+        if(reused)source=old->second;const auto& value=*source;
+        images[id]=reused?p.editorImages.at(id):std::make_shared<Texture>(value.at("view"),value.at("sampler"),unbase64(value.at("pixelsBase64").get_ref<const std::string&>()));sources.emplace(id,std::move(source));}
+    const auto& rows=request.at("draws");require(rows.is_array()&&rows.size()<=20000,"NATIVE_SCENE_DRAW_LIMIT");std::vector<RenderItem> items;std::vector<std::shared_ptr<Program>> programs;std::vector<std::array<glm::vec3,2>> receivers,casters;std::size_t vertices=0,polygons=0;
+    for(const auto& row:rows){const auto found=meshes.find(row.at("mesh").get<std::string>());require(found!=meshes.end(),"NATIVE_SCENE_MESH_REFERENCE");const auto slot=row.at("slot").get<std::uint32_t>();require(slot<found->second->materialSlots(),"NATIVE_SCENE_SLOT");
+        Surface surface;std::shared_ptr<Program> program;
+        if(diagnostic){surface=readSurface({.72,.78,.74,1});if(row.at("blend"))surface.alpha=AlphaMode::Blend;}
+        else{const auto& material=row.at("material");const auto master=material.at("masterId").get<std::string>();if(master=="MM_StandardPBR")for(const auto& point:points)require(point.value("lightThrough",true)||!std::any_of(point.at("color").begin(),point.at("color").end(),[](const Json& v){return v.get<float>()>0;}),"NATIVE_SCENE_POINT_SHADOW_PROFILE");program=p.graphProgram(material.at("graph"),master);surface=master=="MM_StandardPBR"?pbrSurface(material.at("values"),material.at("settings"),images):readSurface(material.at("values").at("MM_Unlit_color"));if(master=="MM_Unlit")require(material.at("settings").at("mode")=="Opaque","NATIVE_SCENE_MATERIAL_PROFILE");}
+        surface.doubleSided=row.at("doubleSided");const bool visible=row.at("visible"),cast=row.at("castShadow");require(!cast||surface.alpha!=AlphaMode::Blend,"NATIVE_SCENE_BLEND_SHADOW");programs.push_back(program);RenderItem item{found->second.get(),matrix(row.at("model")),surface,program.get(),slot};item.visible=visible;item.castShadow=cast;items.push_back(item);
+        const auto& bounds=row.at("bounds");const std::array box={vector(bounds.at("min")),vector(bounds.at("max"))};if(visible){receivers.push_back(box);const auto count=found->second->slotTriangles(slot);polygons+=count;vertices+=count*3;}if(cast)casters.push_back(box);
+    }
+    const auto& wires=request.at("wires");require(wires.is_array()&&wires.size()<=10000,"NATIVE_SCENE_WIRES");for(const auto& row:wires){const auto found=meshes.find(row.at("mesh").get<std::string>());require(found!=meshes.end(),"NATIVE_SCENE_WIRE_REFERENCE");RenderItem item{found->second.get(),matrix(row.at("model")),readSurface(request.at("wireColor"))};item.wire=true;item.castShadow=false;items.push_back(item);vertices+=found->second->wireVertices();}
+    const auto& values=request.at("lines");require(values.is_array()&&values.size()%36==0&&values.size()<=2000000ull*12,"NATIVE_SCENE_LINES");std::vector<EffectVertex> lines;for(std::size_t i=0;i<values.size();i+=12){EffectVertex v;for(int j=0;j<3;j++)v.position[j]=values[i+j].get<float>();for(int j=0;j<4;j++)v.color[j]=values[i+8+j].get<float>();lines.push_back(v);}vertices+=lines.size();
+    if(view.shadow)view.lightViewProjection=sceneShadowMatrix(view.direction,receivers,casters);
+    GLint maximum=1;glGetIntegerv(GL_MAX_SAMPLES,&maximum);int samples=graphics.samples;while(samples>maximum&&samples>1)samples/=2;
+    auto candidate=p.editorTarget&&p.editorTarget->width()==width&&p.editorTarget->height()==height&&p.editorTarget->samples()==samples?nullptr:p.renderer.prepareTarget(width,height,ResourceDomain::Editor,samples);auto& target=candidate?*candidate:*p.editorTarget;
+    const std::array batches={EffectBatch{lines}};p.renderer.render(target,items,view,batches);Json reply={{"ok",true},{"width",width},{"height",height},{"backend",diagnostic?"Native OpenGL Wire Scene":"Native OpenGL Static Scene"},{"vertices",vertices},{"polygons",polygons},{"drawCalls",p.renderer.submissionStats().draws},{"gpuCompleteMs",nullptr}};p.readPreview(target,reply,output);
+    if(candidate)p.editorTarget=std::move(candidate);p.editorMeshes.swap(meshes);p.editorImages.swap(images);p.editorImageSources.swap(sources);p.editorOwner=owner;return reply;
+}

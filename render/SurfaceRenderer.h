@@ -7,6 +7,7 @@
 #include "Environment.h"
 #include <memory>
 #include <map>
+#include <cmath>
 
 namespace altang {
 enum class ResourceDomain{Game,Editor};
@@ -18,7 +19,7 @@ RenderStats renderStats();
 RenderPeaks renderPeaks();
 class Program {
 public:
-    Program(std::string_view vertex,std::string_view fragment,std::string_view layout="Surface");
+    Program(std::string_view vertex,std::string_view fragment,std::string_view layout="Surface",const Json& parameters=Json::object());
     ~Program();
     Program(const Program&)=delete; Program& operator=(const Program&)=delete;
     GLuint id() const {return id_;}
@@ -28,7 +29,7 @@ private:
     friend class Renderer;struct PendingLink{};
     Program(std::string_view vertex,std::string_view fragment,PendingLink);
     static std::unique_ptr<Program> prepare(std::string_view vertex,std::string_view fragment);
-    void finishLink(std::string_view layout);
+    void finishLink(std::string_view layout,const Json& parameters=Json::object());
     GLuint id_{};Json reflection_;std::map<std::string,GLint,std::less<>> uniforms_;
 };
 class Mesh {
@@ -45,10 +46,11 @@ public:
     std::size_t wireVertices()const;
     std::size_t triangles()const{return count_/3;}
     std::size_t materialSlots()const;
+    const std::array<glm::vec3,2>& bounds()const{return bounds_;}
     std::size_t slotTriangles(std::uint32_t slot)const;
     bool hasUV0()const{return hasUV0_;}bool hasTangentFrame()const{return hasTangentFrame_;}
 private:struct SkinSource;struct Topology;std::shared_ptr<SkinSource> skin_;std::shared_ptr<Topology> topology_;
-    int windingParity_{1};std::size_t vertexCount_{};GLuint vao_{},vbo_{};GLsizei count_{};std::size_t bytes_{};bool hasUV0_{},hasTangentFrame_{};ResourceDomain domain_;
+    std::array<glm::vec3,2> bounds_{glm::vec3(INFINITY),glm::vec3(-INFINITY)};int windingParity_{1};std::size_t vertexCount_{};GLuint vao_{},vbo_{};GLsizei count_{};std::size_t bytes_{};bool hasUV0_{},hasTangentFrame_{};ResourceDomain domain_;
 };
 class RenderTarget {
 public:
@@ -78,15 +80,17 @@ class EnvironmentTexture {
 public:explicit EnvironmentTexture(const EnvironmentData& data);~EnvironmentTexture();EnvironmentTexture(const EnvironmentTexture&)=delete;EnvironmentTexture& operator=(const EnvironmentTexture&)=delete;GLuint id()const{return id_;}
 private:GLuint id_{};std::size_t bytes_{};
 };
-struct EnvironmentView{const EnvironmentTexture* texture{};float rotation{},exposure{};};
+struct EnvironmentView{const EnvironmentTexture* texture{};float rotation{},exposure{};glm::mat3 rotationMatrix{1};float intensity{1};};
+struct SurfaceParameter {std::string name;GLenum type{};GLint integer{};std::vector<float> value;std::shared_ptr<const Texture> image;bool normal{};};
 struct Surface {
+    std::vector<SurfaceParameter> parameters;
     std::array<std::shared_ptr<const Texture>,7> images;
     glm::vec4 color{.35f,.65f,.85f,1};
     glm::vec3 emission{0};float metallic{},roughness{.5f},ao{1},normalStrength{1},heightScale{},heightBias{},cutoff{.5f};
     glm::vec2 tiling{1},offset{0};
-    AlphaMode alpha{AlphaMode::Opaque};bool pbr{true},checker{},mip{true},flipGreen{},doubleSided{true},legacy{},wood{};float specular{.32f},shininess{72},reflection{.16f};
+    AlphaMode alpha{AlphaMode::Opaque};bool generic{},pbr{true},checker{},mip{true},flipGreen{},doubleSided{true},legacy{},wood{};float specular{.32f},shininess{72},reflection{.16f};
 };
-struct EffectBatch{std::span<const EffectVertex> vertices;bool clipField{},additive{},depth{true},surfaceOffset{};};
+struct EffectBatch{std::span<const EffectVertex> vertices;bool clipField{},additive{},depth{true},surfaceOffset{},painterOrder{},beforeMeshes{};};
 struct RenderItem {const Mesh* mesh{};glm::mat4 model{1};Surface surface;const Program* program{};std::optional<std::uint32_t> materialSlot;const Mesh* shadowMesh{};bool visible{true},castShadow{true},wire{};std::optional<glm::mat3> normalMatrix;float modelParity{};std::optional<std::array<glm::vec3,2>> worldBounds;};
 struct SubmissionStats{std::size_t draws{},viewUpdates{},textureBinds{};};
 class Renderer {

@@ -67,7 +67,7 @@ def patch(generated):
      }
      const o=""")
     scene=scene.replace("function execute(c,{refresh=true,deferUI=false,preserveCandidates=false}={}){", "function execute(c,{refresh=true,deferUI=false,preserveCandidates=false}={}){if(NativeSceneGameBindings.pending.length&&c.action!=='native-alkkagi-binding')throw Error('연결 후보를 적용하거나 취소한 뒤 편집하세요.');",1)
-    replace_scene("function projectReplaced(){", "function projectReplaced(){NativeSceneGameBindings.reset();")
+    replace_scene("function projectReplaced(){", "function projectReplaced(){NativeSceneGameBindings.reset();if(typeof NativeAssets!=='undefined')NativeAssets.reset();")
     replace_scene("const inputs=replacementInputs(),discard=", "const inputs=replacementInputs(),discard=!!NativeSceneGameBindings.pending.length||")
     replace_scene("key:C.canonical([globalThis.GameCodeEditor?.inputKey||null,", "key:C.canonical([NativeSceneGameBindings.pending,globalThis.GameCodeEditor?.inputKey||null,")
 

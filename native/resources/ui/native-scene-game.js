@@ -134,7 +134,7 @@ const NativeSceneGameBindings={
       d.sceneBindings={version:3,fieldObjectId:field,stoneObjectIds:[...models]};
     }else delete d.sceneBindings;
     next={...next,gameSettings:settings};
-    try{AlkkagiProject.create(next,AlkkagiCore.Game,SceneProject.world(next));}catch(error){throw Error(error.message+' · 모드 밖 연결/위치 겹침을 확인하세요. 여러 역할은 모아 적용할 수 있습니다.');}
+    try{NativeSceneStart.validate(next);}catch(error){throw Error(error.message+' · 모드 밖 연결/위치 겹침을 확인하세요. 여러 역할은 모아 적용할 수 있습니다.');}
     if(checkModels)this.build(next);
     return next;
   },
@@ -149,7 +149,7 @@ const NativeSceneGameBindings={
       if(high?.kind!=='Mesh'||medium?.kind!=='Mesh'||EditorContractCore.canonical(high.data.slots.map(s=>s.id))!==EditorContractCore.canonical(medium.data.slots.map(s=>s.id)))throw Error('NATIVE_SCENE_BINDINGS_MESH_LAYOUT');
       const bindings=high.data.slots.map(s=>{
         const value=EditorMaterials.material(project,component.materialAssignments[s.id]||project.engineSettings.defaultMaterialRef);
-        if(value.bundle.sourceKind!=='Graph'||!['MM_Unlit','MM_StandardPBR'].includes(value.masterId)||value.masterId==='MM_Unlit'&&value.bundle.renderSettings.mode!=='Opaque')throw Error('NATIVE_SCENE_BINDINGS_MATERIAL_PROFILE · '+entry.object.name);
+        if(!(value.bundle.sourceKind==='Graph'&&['MM_Unlit','MM_StandardPBR'].includes(value.masterId)&&!(value.masterId==='MM_Unlit'&&value.bundle.renderSettings.mode!=='Opaque'))&&!NativeSurface.supported(value))throw Error('NATIVE_SCENE_BINDINGS_MATERIAL_PROFILE · '+entry.object.name);
         return {slot:s.id,material:value};
       });
       return {high,medium,model,bindings};

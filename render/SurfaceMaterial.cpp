@@ -1,7 +1,32 @@
 #include "SurfaceMaterial.h"
 #include <cmath>
 #include <stdexcept>
+#include <limits>
 namespace altang {
+namespace {
+GLenum parameterType(const std::string& type){
+    static const std::map<std::string,GLenum> types={{"Scalar",GL_FLOAT},{"Integer",GL_INT},{"Boolean",GL_BOOL},{"Vector2",GL_FLOAT_VEC2},{"Vector3",GL_FLOAT_VEC3},{"Vector4",GL_FLOAT_VEC4},{"Color",GL_FLOAT_VEC4},{"Matrix",GL_FLOAT_MAT4},{"Texture2D",GL_SAMPLER_2D},{"Normal",GL_SAMPLER_2D}};
+    const auto found=types.find(type);if(found==types.end())throw std::runtime_error("SURFACE_PARAMETER_TYPE");return found->second;
+}
+}
+Json surfaceParameterABI(const Json& parameters){
+    if(!parameters.is_array()||parameters.size()>256)throw std::runtime_error("SURFACE_PARAMETERS");Json types=Json::object();
+    for(const auto& row:parameters){const auto name=row.at("name").get<std::string>();if(name!=parameterUniform(row.at("id").get<std::string>())||types.contains(name))throw std::runtime_error("SURFACE_PARAMETER_NAME");types[name]=parameterType(row.at("type"));}return types;
+}
+Surface customSurface(const Json& parameters,const Json& settings,const std::map<std::string,std::shared_ptr<Texture>>& images){
+    (void)surfaceParameterABI(parameters);Surface surface;surface.pbr=false;surface.generic=true;
+    const auto mode=settings.at("mode").get<std::string>();if(mode!="Opaque"&&mode!="Mask"&&mode!="Blend")throw std::runtime_error("SURFACE_ALPHA_MODE");surface.alpha=mode=="Blend"?AlphaMode::Blend:mode=="Mask"?AlphaMode::Mask:AlphaMode::Opaque;surface.cutoff=settings.at("alphaCutoff");surface.doubleSided=settings.at("doubleSided");if(!std::isfinite(surface.cutoff)||surface.cutoff<0||surface.cutoff>1)throw std::runtime_error("SURFACE_ALPHA_CUTOFF");
+    std::size_t textures=0;
+    for(const auto& row:parameters){SurfaceParameter parameter;parameter.name=row.at("name");const auto type=row.at("type").get<std::string>();parameter.type=parameterType(type);parameter.normal=type=="Normal";const auto& value=row.at("value");
+        if(parameter.type==GL_SAMPLER_2D){if(++textures>15)throw std::runtime_error("SURFACE_TEXTURE_LIMIT");if(!value.is_null()){const auto found=images.find(value.get<std::string>());if(found==images.end())throw std::runtime_error("SURFACE_IMAGE_REFERENCE");if(parameter.normal&&found->second->role()!="Normal")throw std::runtime_error("SURFACE_IMAGE_ROLE");parameter.image=found->second;}}
+        else{const auto add=[&](const Json& v){if(!v.is_number())throw std::runtime_error("SURFACE_PARAMETER_VALUE");const double n=v.get<double>();if(!std::isfinite(n)||std::abs(n)>std::numeric_limits<float>::max())throw std::runtime_error("SURFACE_PARAMETER_VALUE");parameter.value.push_back(float(n));};
+            const std::size_t count=parameter.type==GL_FLOAT_VEC2?2:parameter.type==GL_FLOAT_VEC3?3:parameter.type==GL_FLOAT_VEC4?4:parameter.type==GL_FLOAT_MAT4?16:1;
+            if(parameter.type==GL_BOOL){if(!value.is_boolean())throw std::runtime_error("SURFACE_PARAMETER_VALUE");parameter.integer=value.get<bool>()?1:0;}
+            else if(parameter.type==GL_INT){if(!value.is_number_integer()||value.get<double>()<std::numeric_limits<GLint>::min()||value.get<double>()>std::numeric_limits<GLint>::max())throw std::runtime_error("SURFACE_PARAMETER_VALUE");parameter.integer=value.get<GLint>();}
+            else if(count==1)add(value);else{if(!value.is_array()||value.size()!=count)throw std::runtime_error("SURFACE_PARAMETER_VALUE");for(const auto& v:value)add(v);}
+        }surface.parameters.push_back(std::move(parameter));
+    }return surface;
+}
 Surface readSurface(const Json& color){
     if(!color.is_array()||color.size()!=4)throw std::runtime_error("NATIVE_UNLIT_COLOR");Surface surface;surface.pbr=false;
     for(int i=0;i<4;i++){surface.color[i]=color[i].get<float>();if(!std::isfinite(surface.color[i]))throw std::runtime_error("NATIVE_UNLIT_COLOR");}return surface;

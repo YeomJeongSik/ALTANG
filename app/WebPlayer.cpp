@@ -6,8 +6,11 @@
 #include "app/GameInput.h"
 #include "app/BattlePresentation.h"
 #include "app/BattleEffects.h"
+#include "app/BattleOptions.h"
 #include "app/AssetJobs.h"
 #include "app/DocumentFiles.h"
+#include "app/DocumentPause.h"
+#include "app/TransferCache.h"
 #include <glm/gtc/type_ptr.hpp>
 #include "platform/InputRouter.h"
 #include <algorithm>
@@ -26,7 +29,7 @@ namespace altang {
 namespace {
 using Microsoft::WRL::ComPtr;
 using Microsoft::WRL::Callback;
-void require(HRESULT result,const char* error){if(FAILED(result))throw std::runtime_error(error);}
+void require(HRESULT result,const char* error){if(FAILED(result))throw std::runtime_error(std::string(error)+" (HRESULT "+std::to_string(static_cast<long>(result))+")");}
 std::string utf8(std::wstring_view text){
     if(text.empty())return {};const int count=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text.data(),int(text.size()),nullptr,0,nullptr,nullptr);
     if(!count)throw std::runtime_error("WEB_UTF8");std::string result(count,'\0');WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text.data(),int(text.size()),result.data(),count,nullptr,nullptr);return result;
@@ -91,6 +94,7 @@ BattleState sceneBattle(const Json& request) {
     if (!startEditedBattle(Team::Player, settings, placements, battle)) {
         throw std::runtime_error("SCENE_BATTLE_REJECTED");
     }
+    BattleOptions{edited.value("randomPlacement",false),edited.value("customPriority",false)}.place(battle,placements);
     if (mode == "material") {
         battle.playerGrowth.activeCharges.fill(1);
         battle.roundStartGrowth = battle.playerGrowth;
@@ -114,11 +118,13 @@ private:
 };
 
 struct State:std::enable_shared_from_this<State> {
-    HWND window{};bool proof{},closing{},ready{},passed{};std::string error;
+    HWND window{};bool proof{},startupCheck{},closing{},ready{},passed{};std::string error;
     ComPtr<ICoreWebView2Environment> environment;
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> view;
     ComPtr<IDispatch> dispatch;
+    ComPtr<ICoreWebView2SharedBuffer> pixelBuffer;BYTE* pixelData{};
+    static constexpr std::size_t pixelCapacity=33177600;
     std::unique_ptr<Window> glWindow;
     std::unique_ptr<RenderDevice> device;
     std::unique_ptr<BaselineScene> scene;
@@ -127,16 +133,43 @@ struct State:std::enable_shared_from_this<State> {
     GameInput commands;
     BattlePresentation presentation;
     BattleEffects effects;
+    BattleOptions options;
     AssetJobs assets;
     DocumentFiles files;
-    bool ioActive{};
+    DocumentPause ioPause;TransferCache transfer;
     bool battleStarted{};
+    struct ParkedBattle{BattleState battle;std::uint64_t generation,ticks;double remainder;std::string reward;Json bindings;std::shared_ptr<const EnvironmentData> environment;BattlePresentation presentation;BattleOptions options;};
+    std::optional<ParkedBattle> parked;std::string activeMode="normal";
+    Json activeBindings={{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}};std::shared_ptr<const EnvironmentData> activeEnvironment;
     std::string confirmedRewardKey;
     std::uint64_t battleTicks{};
     double tickRemainder{};
     bool threeD{};unsigned initialCalls{},renderCalls{};
     const std::filesystem::path resources=runtimeResources();
     static constexpr const wchar_t* page=L"https://altang.local/native.html";
+    ~State(){if(pixelBuffer)pixelBuffer->Close();}
+    Json initPixels(){
+        if(pixelBuffer)return {{"ok",true},{"available",true}};
+        ComPtr<ICoreWebView2Environment12> sharedEnvironment;ComPtr<ICoreWebView2_17> sharedView;
+        if(FAILED(environment.As(&sharedEnvironment))||FAILED(view.As(&sharedView)))return {{"ok",true},{"available",false}};
+        ComPtr<ICoreWebView2SharedBuffer> candidate;BYTE* data{};
+        if(FAILED(sharedEnvironment->CreateSharedBuffer(pixelCapacity,&candidate)))return {{"ok",true},{"available",false}};
+        const auto metadata=wide(Json{{"kind","altang-rgba-v1"},{"id",1},{"bytes",pixelCapacity}}.dump());
+        if(FAILED(candidate->get_Buffer(&data))||FAILED(sharedView->PostSharedBufferToScript(candidate.Get(),COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY,metadata.c_str()))){candidate->Close();return {{"ok",true},{"available",false}};}
+        pixelBuffer=std::move(candidate);pixelData=data;return {{"ok",true},{"available",true}};
+    }
+    std::span<std::uint8_t> pixelDestination(const Json& request){
+        if(!request.contains("pixelBuffer"))return {};
+        if(!pixelBuffer||request.at("pixelBuffer")!=1)throw std::runtime_error("NATIVE_PIXEL_BUFFER");
+        const auto width=sceneInteger(request.at("width"),1,4096),height=sceneInteger(request.at("height"),1,4096);const auto bytes=std::size_t(width)*height*4;
+        if(bytes>pixelCapacity)throw std::runtime_error("NATIVE_PIXEL_SIZE");return {pixelData,bytes};
+    }
+    Json finishPixels(Json reply,std::span<std::uint8_t> output){
+        if(!output.empty()){
+            if(reply.at("pixelBytes")!=output.size())throw std::runtime_error("NATIVE_PIXEL_SIZE");
+            reply.erase("pixelBytes");reply["pixelBuffer"]={{"id",1},{"bytes",output.size()}};
+        }return reply;
+    }
 
     void fail(const std::exception& e){error=e.what();closing=true;}
     void resize(){if(controller){RECT bounds{};GetClientRect(window,&bounds);require(controller->put_Bounds(bounds),"WEB_BOUNDS");}}
@@ -148,6 +181,7 @@ struct State:std::enable_shared_from_this<State> {
         tickRemainder = 0.0;
         commands.begin();
         effects.begin(commands.generation());
+        options.observe(battle);
         input.focus(false);
         input.focus(true);
     }
@@ -156,10 +190,12 @@ struct State:std::enable_shared_from_this<State> {
         if (!battleStarted || ticks <= 0) {
             return;
         }
+        options.observe(battle);
         if(proof&&!battle.paused)effects.advance(ticks*motionStepSeconds);
         static constexpr BattleCommand actions[]{BattleCommand::Aim, BattleCommand::Fire,
             BattleCommand::CancelAim, BattleCommand::Pause, BattleCommand::Resume};
         for (const auto& command : commands.take()) {
+            if(options.ordering&&command.action!=HostAction::Pause)continue;
             applyBattleCommand(battle, actions[static_cast<unsigned>(command.action)],
                                static_cast<std::size_t>(command.actor), command.angle);
         }
@@ -167,6 +203,7 @@ struct State:std::enable_shared_from_this<State> {
              battle.phase != BattlePhase::Won && battle.phase != BattlePhase::Lost; ++tick) {
             effects.before(battle);
             stepBattleTick(battle);
+            options.observe(battle);
             effects.after(battle,static_cast<double>(battleTicks+1)*motionStepSeconds);
             ++battleTicks;
         }
@@ -196,6 +233,7 @@ struct State:std::enable_shared_from_this<State> {
         hud.tick = battleTicks;
         hud.rewardKey = confirmedRewardKey;
         hud.visual=effects.snapshot(battle,commands.generation(),hud.clock);
+        hud.visual["nativeOptions"]={{"randomPlacement",options.randomPlacement},{"customPriority",options.customPriority}};
         const auto gauge = getBattlePowerGauge(battle);
         hud.marker = gauge.marker;
         hud.center = gauge.center;
@@ -223,6 +261,7 @@ struct State:std::enable_shared_from_this<State> {
                 hud.actor = id;
             }
         }
+        if(options.ordering){hud.phase="order";hud.actor=0;hud.paused=true;}
         auto frame=presentation.update(battle,hud,commands.generation());
         frame["sceneBindings"]=scene?scene->bindingInfo():Json{{"field",false},{"roles",Json::array()},{"meshes",0}};
         return frame;
@@ -230,29 +269,67 @@ struct State:std::enable_shared_from_this<State> {
     Json call(Json request){
         if(!ready||closing)throw std::runtime_error("WEB_NOT_READY");
         const auto op=request.at("op").get<std::string>();
-        if(ioActive&&(op=="begin-game"||op=="restart-round"||op=="progress-command"))throw std::runtime_error("INPUT_BLOCKED_IO");
+        transfer.expand(request);
+        if(ioPause.active()&&(op=="begin-game"||op=="restart-round"||op=="progress-command"))throw std::runtime_error("INPUT_BLOCKED_IO");
+        if(op=="validate-battle"){(void)sceneBattle(request);return {{"ok",true}};}
         if(op=="file-begin"){
-            auto reply=files.begin(std::move(request));ioActive=true;(void)commands.take();
-            if(battleStarted)applyBattleCommand(battle,BattleCommand::Pause);if(!PostMessageW(window,DocumentFiles::message,0,0))throw std::runtime_error("PROJECT_IO_DISPATCH");return reply;
+            if(ioPause.active())throw std::runtime_error("PROJECT_IO_BUSY");
+            const bool runtimeActive=request.value("runtimeActive",false)&&request.value("generation",0ull)==commands.generation();
+            const auto projectToken=transfer.remember(request.at("project"));auto reply=files.begin(std::move(request));reply["projectToken"]=projectToken;const auto id=reply.at("id").get<std::string>();
+            // A queued editor pause must survive the IO command drain.
+            for(const auto& command:commands.take())if(command.action==HostAction::Pause&&battleStarted)applyBattleCommand(battle,BattleCommand::Pause);
+            ioPause.begin(id,commands.generation(),runtimeActive&&battleStarted&&!battle.paused);
+            if(battleStarted)applyBattleCommand(battle,BattleCommand::Pause);
+            if(!PostMessageW(window,DocumentFiles::message,0,0)){
+                files.finish(id);if(ioPause.finish(id,commands.generation(),runtimeActive)&&battleStarted)applyBattleCommand(battle,BattleCommand::Resume);
+                throw std::runtime_error("PROJECT_IO_DISPATCH");
+            }
+            return reply;
         }
         if(op=="file-ui-ready"){
-            ioActive=false;if(request.value("resume",false)&&request.at("generation")==commands.generation()&&battleStarted)applyBattleCommand(battle,BattleCommand::Resume);return snapshot();
+            const auto id=request.at("id").get<std::string>();ioPause.check(id);if(!files.finish(id))return {{"ok",true},{"pending",true}};
+            const bool active=request.value("runtimeActive",false)&&request.value("generation",0ull)==commands.generation();
+            if(ioPause.finish(id,commands.generation(),active)&&battleStarted)applyBattleCommand(battle,BattleCommand::Resume);return snapshot();
         }
         if(op=="file-poll")return files.poll(request.at("id").get<std::string>());
         if(op=="file-cancel"){files.cancel(request.at("id").get<std::string>());return {{"ok",true}};}
         if(op=="file-accept"){
             const bool accepted=request.at("accepted").get<bool>();files.accept(request.at("id").get<std::string>(),accepted,request.at("generation").get<std::string>());
-            if(accepted&&request.value("loaded",false)){battleStarted=false;commands.begin();effects.begin(commands.generation());confirmedRewardKey.clear();if(scene)scene->setBindings(Json{{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}});}
+            if(accepted&&request.value("loaded",false)){ioPause.replaced();battleStarted=false;commands.begin();effects.begin(commands.generation());confirmedRewardKey.clear();parked.reset();activeBindings={{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}};activeEnvironment.reset();if(scene)scene->setBindings(activeBindings);}
             return {{"ok",true}};
         }
         if(op=="window-close"){closing=true;return {{"ok",true}};}
         if(op=="proof-asset"&&proof){const auto name=request.at("name").get<std::string>();if(name!="rig-two-bone.fbx"&&name!="environment-piz.exr")throw std::runtime_error("PROOF_ASSET");return {{"ok",true},{"bytes",base64(readFile(resources/"examples"/name,32ull*1024*1024))}};}
+        if(op=="environment-ready"){const auto hash=request.at("hash").get<std::string>();return {{"ok",true},{"ready",assets.environmentReady(hash)||(activeEnvironment&&activeEnvironment->asset.at("metadata").at("sourceSHA256")==hash)||(parked&&parked->environment&&parked->environment->asset.at("metadata").at("sourceSHA256")==hash)}};}
         if(op=="asset-begin")return assets.begin(request);
         if(op=="asset-poll")return assets.poll(request);
         if(op=="asset-cancel"){assets.cancel(request.at("id").get<std::string>());return {{"ok",true}};}
-        if(op=="rig-preview"){ensureScene();return scene->rigPreview(assets.model(request.at("id").get<std::string>()),request);}
-        if(op=="validate-material"||op=="preview-material"||op=="preview-close"){ensureScene();return scene->materialCall(request);}
+        if(op=="asset-reset"){transfer.reset();assets.reset(request.value("preserveEnvironment",std::string()));if(scene)scene->resetPreview();return {{"ok",true}};}
+        if(op=="pixel-init")return initPixels();
+        if(op=="graphics-pause"||op=="graphics-recover"){
+            if(ioPause.active())throw std::runtime_error("NATIVE_RECOVERY_BUSY");
+            commands.take();if(battleStarted)applyBattleCommand(battle,BattleCommand::Pause);
+            if(op=="graphics-recover"){ensureScene();scene->recover();}return snapshot();
+        }
+        if(op=="scene-render"||op=="scene-close"){ensureScene();const auto output=op=="scene-render"?pixelDestination(request):std::span<std::uint8_t>{};auto reply=scene->editorScene(request,output,[&](const std::string& id){return transfer.image(id);});return op=="scene-render"?finishPixels(std::move(reply),output):reply;}
+        if(op=="view-2d"){if(request.contains("generation")&&request.at("generation")!=commands.generation())throw std::runtime_error("BATTLE_VISUAL_STALE");ensureScene();const auto output=pixelDestination(request);auto frame=snapshot();auto reply=finishPixels(scene->board2D(frame,request,output),output);reply["battleFrame"]=std::move(frame);return reply;}
+        if(op=="rig-preview"){auto model=assets.model(request.at("id").get<std::string>());if(request.contains("sourceSHA256")&&request.at("sourceSHA256")!=model->sourceSHA256)throw std::runtime_error("RIG_SOURCE_MISMATCH");ensureScene();const auto output=pixelDestination(request);return finishPixels(scene->rigPreview(std::move(model),request,output),output);}
+        if(op=="battle-visual"){
+            if(request.at("generation")!=commands.generation()||!battleStarted)throw std::runtime_error("BATTLE_VISUAL_STALE");
+            ensureScene();scene->setBindings(request.at("definition"),{},true);return {{"ok",true}};
+        }
+        if(op=="validate-material"||op=="preview-material"||op=="preview-close"){ensureScene();const auto output=op=="preview-material"?pixelDestination(request):std::span<std::uint8_t>{};return finishPixels(scene->materialCall(request,output),output);}
         if(op=="input-focus"){input.focus(request.at("active").get<bool>());return {{"ok",true}};}
+        if(op=="center-turn-cursor"){
+            const auto frame=snapshot();const auto actor=frame.at("actorId");
+            const auto found=std::find_if(frame.at("units").begin(),frame.at("units").end(),[&](const Json& unit){return unit.at("id")==actor&&unit.at("side")=="P";});
+            const bool eligible=request.at("generation")==frame.at("generation")&&request.at("actor")==actor&&request.at("round")==frame.at("round")&&request.at("cursor")==frame.at("cursor")&&
+                !frame.at("paused").get<bool>()&&(frame.at("phase")=="prepare"||frame.at("phase")=="aim")&&found!=frame.at("units").end();
+            if(!eligible||proof||startupCheck||!window||IsIconic(window)||GetAncestor(GetForegroundWindow(),GA_ROOT)!=window)return {{"ok",true},{"eligible",eligible},{"centered",false}};
+            RECT rect{};POINT point{};bool centered=false;
+            if(GetClientRect(window,&rect)&&rect.right>rect.left&&rect.bottom>rect.top){point={(rect.right+rect.left)/2,(rect.bottom+rect.top)/2};if(ClientToScreen(window,&point))centered=SetCursorPos(point.x,point.y)!=FALSE;}
+            return {{"ok",true},{"eligible",true},{"centered",centered}};
+        }
         if(op=="input-key"){
             static constexpr const char* keys[]={"Fire","Cancel","Pause","ToggleView","Left","Right","Save","SaveAs","Open","Undo","Redo","FocusRuntime"};
             const auto key=request.at("key").get<std::string>();std::size_t index=0;while(index<std::size(keys)&&key!=keys[index])++index;if(index==std::size(keys))throw std::runtime_error("INPUT_KEY");
@@ -270,7 +347,7 @@ struct State:std::enable_shared_from_this<State> {
             else throw std::runtime_error("INPUT_MODE");return {{"ok",true},{"point",point?Json(*point):Json(nullptr)}};
         }
         if(op=="input-command"){
-            if(ioActive)throw std::runtime_error("INPUT_BLOCKED_IO");
+            if(ioPause.active())throw std::runtime_error("INPUT_BLOCKED_IO");
             static constexpr const char* names[]={"Aim","Fire","CancelAim","Pause","Resume"};const auto kind=request.at("kind").get<std::string>();std::size_t action=0;while(action<std::size(names)&&kind!=names[action])++action;if(action==std::size(names))throw std::runtime_error("INPUT_COMMAND");
             HostCommand command{request.at("generation").get<std::uint64_t>(),request.at("id").get<std::uint64_t>(),request.value("actor",std::uint64_t{}),static_cast<HostAction>(action),request.value("angle",0.)};
             const auto result=commands.submit(command);if(result!=InputResult::Queued&&result!=InputResult::Duplicate)throw std::runtime_error("INPUT_REJECTED_"+std::to_string(static_cast<unsigned>(result)));
@@ -278,7 +355,7 @@ struct State:std::enable_shared_from_this<State> {
         }
         if (op == "progress-command") {
             const auto kind = request.at("kind").get<std::string>();
-            if (kind != "ConfirmReward" && kind != "NextStage" && kind != "UseActive") {
+            if (kind != "ConfirmReward" && kind != "NextStage" && kind != "UseActive" && kind != "SwapPriorities" && kind != "ConfirmPriorities") {
                 throw std::runtime_error("PROGRESSION_COMMAND");
             }
             const auto& expected = request.at("expected");
@@ -292,7 +369,15 @@ struct State:std::enable_shared_from_this<State> {
             }
             const auto& payload = request.at("payload");
             bool accepted = false;
-            if (kind == "ConfirmReward") {
+            if(kind=="SwapPriorities"||kind=="ConfirmPriorities"){
+                if(!commands.pending()&&battleStarted){
+                    if(kind=="SwapPriorities"){
+                        const auto id=[&](const char* key){const auto& value=payload.at(key);if(!value.is_number_integer()||value.get<double>()<1||value.get<double>()>9007199254740991.)throw std::runtime_error("ORDER_STONE_ID");return value.get<std::size_t>();};
+                        accepted=options.swap(battle,id("fromId"),id("toId"));
+                    }
+                    else accepted=options.confirm(battle);
+                }
+            } else if (kind == "ConfirmReward") {
                 const auto key = payload.at("key").get<std::string>();
                 const auto target = payload.value("targetId", std::uint64_t{});
                 accepted = confirmBattleReward(battle, battle.stage, key, static_cast<std::size_t>(target));
@@ -305,9 +390,12 @@ struct State:std::enable_shared_from_this<State> {
                 while (index < std::size(names) && type != names[index]) ++index;
                 if (index == std::size(names)) throw std::runtime_error("ACTIVE_TYPE");
                 if (!commands.pending()) accepted = useBattleActive(battle, static_cast<ActiveItem>(index), actor);
+                if(accepted)effects.sound(battle,actor,index==0?StoneMaterial::Water:StoneMaterial::Rock,static_cast<double>(battleTicks)*motionStepSeconds);
             } else {
-                accepted = advanceBattleStage(battle, battle.stage);
+                auto next=battle;
+                accepted = advanceBattleStage(next, next.stage);
                 if (accepted) {
+                    options.place(next);battle=std::move(next);options.observe(battle);
                     confirmedRewardKey.clear();
                     commands.begin();
                     battleTicks = 0;
@@ -324,17 +412,29 @@ struct State:std::enable_shared_from_this<State> {
         if (op == "begin-game") {
             auto next = request.contains("settings") || request.contains("placements") ?
                 sceneBattle(request) : baselineBattle(request.value("seed", defaultBattleSeed));
+            const auto settings=request.value("settings",Json::object());
+            BattleOptions nextOptions{settings.value("randomPlacement",false),settings.value("customPriority",false)};
             const Json bindings=request.value("sceneBindings",Json{{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}});
+            const auto mode=request.value("settings",Json::object()).value("mode",std::string("normal"));
+            std::optional<ParkedBattle> suspended;if(mode=="material"&&request.value("preserveCurrent",false)&&battleStarted&&activeMode=="normal"){suspended=ParkedBattle{battle,commands.generation(),battleTicks,tickRemainder,confirmedRewardKey,activeBindings,activeEnvironment,presentation,options};suspended->battle.paused=true;}
             if(!scene&&(!bindings.at("meshes").empty()||!bindings.at("stones").empty()||!bindings.at("field").is_null()||(bindings.contains("environment")&&!bindings.at("environment").is_null())))ensureScene();
-            if(scene)scene->setBindings(bindings,assets.environment(bindings));
-            beginBattle(std::move(next));
+            auto environmentData=assets.environment(bindings);const auto environmentHash=AssetJobs::hash(bindings);if(!environmentData&&activeEnvironment&&activeEnvironment->asset.at("metadata").at("sourceSHA256")==environmentHash)environmentData=activeEnvironment;if(!environmentData&&parked&&parked->environment&&parked->environment->asset.at("metadata").at("sourceSHA256")==environmentHash)environmentData=parked->environment;if(bindings.contains("environment")&&!bindings.at("environment").is_null()&&!environmentData)throw std::runtime_error("ENVIRONMENT_PREWARM_REQUIRED");if(scene)scene->setBindings(bindings,environmentData);
+            activeBindings=bindings;activeEnvironment=environmentData;activeMode=mode;if(suspended)parked=std::move(suspended);else if(mode=="normal")parked.reset();
+            options=nextOptions;beginBattle(std::move(next));
+        }
+        if(op=="activate-game"){
+            if(ioPause.active()||!parked||request.at("generation")!=parked->generation)throw std::runtime_error("BATTLE_CHECKPOINT_STALE");
+            if(scene)scene->setBindings(parked->bindings,parked->environment);
+            auto saved=std::move(*parked);parked.reset();options=saved.options;beginBattle(std::move(saved.battle));battleTicks=saved.ticks;tickRemainder=saved.remainder;confirmedRewardKey=std::move(saved.reward);activeBindings=std::move(saved.bindings);activeEnvironment=std::move(saved.environment);activeMode="normal";presentation=std::move(saved.presentation);presentation.restoreScope(commands.generation());effects.restore(commands.generation(),battle,double(battleTicks)*motionStepSeconds);return snapshot();
         }
         if (op == "restart-round") {
             if (!battleStarted || !restartBattleRound(battle)) {
                 throw std::runtime_error("BATTLE_RESTART");
             }
             confirmedRewardKey.clear();
-            commands.begin();
+            options.restart(battle);
+            presentation.restoreScope(commands.begin());
+            effects.restore(commands.generation(),battle,double(battleTicks)*motionStepSeconds);
             return snapshot();
         }
         if (op == "proof-ticks" && proof) {
@@ -384,12 +484,18 @@ struct State:std::enable_shared_from_this<State> {
             const int width=request.at("width").get<int>(),height=request.at("height").get<int>();
             if(width<64||height<64||width>1920||height>1080)throw std::runtime_error("WEB_VIEW_SIZE");
             ensureScene();
-            const auto frame=snapshot();const bool next=mode=="3d";auto stones=displayStones(battle);for(std::size_t i=0;i<stones.size();++i){stones[i].number=frame.at("units")[i].at("number");stones[i].boss=battle.stones[i].boss;}scene->render(stones,next,width,height,request.value("overlayOnly",false),&frame);const auto rgba=scene->pixels();
+            const auto frame=snapshot();const bool next=mode=="3d";auto stones=displayStones(battle);for(std::size_t i=0;i<stones.size();++i){stones[i].number=frame.at("units")[i].at("number");stones[i].boss=battle.stones[i].boss;}
+            const auto renderStart=std::chrono::steady_clock::now();scene->render(stones,next,width,height,request.value("overlayOnly",false),&frame,request);const auto renderEnd=std::chrono::steady_clock::now();const auto output=pixelDestination(request);
             threeD=next;++renderCalls;
             const auto camera=scene->camera(next,width,height);const auto vp=camera.projection*camera.view,inverse=glm::inverse(vp);
             const auto matrix=[](const glm::mat4& m){return std::vector<float>(glm::value_ptr(m),glm::value_ptr(m)+16);};
             const auto vector=[](const glm::vec3& v){return std::array{v.x,v.y,v.z};};
-            return {{"ok",true},{"mode",mode},{"width",width},{"height",height},{"generation",frame["generation"]},{"revision",frame["revision"]},{"view",matrix(camera.view)},{"projection",matrix(camera.projection)},{"vp",matrix(vp)},{"invVP",matrix(inverse)},{"eye",vector(camera.eye)},{"right",vector(camera.right)},{"up",vector(camera.up)},{"rgba",base64(std::string_view(reinterpret_cast<const char*>(rgba.data()),rgba.size()))}};
+            Json result={{"ok",true},{"mode",mode},{"width",width},{"height",height},{"generation",frame["generation"]},{"revision",frame["revision"]},{"view",matrix(camera.view)},{"projection",matrix(camera.projection)},{"vp",matrix(vp)},{"invVP",matrix(inverse)},{"eye",vector(camera.eye)},{"right",vector(camera.right)},{"up",vector(camera.up)}};
+            const auto readStart=std::chrono::steady_clock::now();
+            if(output.empty()){const auto rgba=scene->pixels();result["rgba"]=base64(std::string_view(reinterpret_cast<const char*>(rgba.data()),rgba.size()));}
+            else{scene->pixels(output);result["pixelBytes"]=output.size();}
+            const auto info=scene->displayInfo();result.update(info);result["timings"]={{"renderMs",std::chrono::duration<double,std::milli>(renderEnd-renderStart).count()},{"readbackMs",std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-readStart).count()},{"gpuMs",info.at("gpuMs")},{"gpuSampleFrame",info.at("gpuSampleFrame")},{"renderFrame",info.at("renderFrame")}};
+            return finishPixels(std::move(result),output);
         }
         throw std::runtime_error("WEB_COMMAND_UNSUPPORTED");
     }
@@ -406,6 +512,10 @@ struct State:std::enable_shared_from_this<State> {
             const auto self=weak.lock();if(!self)return S_OK;LPWSTR uri{};
             if(FAILED(args->get_Uri(&uri)))return E_FAIL;const bool allowed=std::wstring_view(uri)==page;CoTaskMemFree(uri);if(!allowed)args->put_Cancel(TRUE);return S_OK;
         }).Get(),&token),"WEB_NAVIGATION");
+        require(view->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>([weak](ICoreWebView2*,ICoreWebView2NavigationCompletedEventArgs* args){
+            const auto self=weak.lock();if(!self||self->closing||self->ready)return S_OK;
+            try{BOOL success{};require(args->get_IsSuccess(&success),"WEB_NAVIGATION_STATUS");if(!success){COREWEBVIEW2_WEB_ERROR_STATUS status{};require(args->get_WebErrorStatus(&status),"WEB_NAVIGATION_ERROR");throw std::runtime_error("WEB_NAVIGATION_FAILED_"+std::to_string(static_cast<int>(status)));}}catch(const std::exception& e){self->fail(e);}return S_OK;
+        }).Get(),&token),"WEB_NAVIGATION_COMPLETED");
         require(view->add_NewWindowRequested(Callback<ICoreWebView2NewWindowRequestedEventHandler>([](ICoreWebView2*,ICoreWebView2NewWindowRequestedEventArgs* args){return args->put_Handled(TRUE);}).Get(),&token),"WEB_NEW_WINDOW");
         require(view->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>([weak](ICoreWebView2*,ICoreWebView2WebMessageReceivedEventArgs* args){
             const auto self=weak.lock();if(!self)return S_OK;
@@ -414,9 +524,27 @@ struct State:std::enable_shared_from_this<State> {
                 LPWSTR raw{};require(args->get_WebMessageAsJson(&raw),"WEB_MESSAGE_JSON");const auto text=utf8(raw);CoTaskMemFree(raw);const auto message=parseJson(text,65536);
                 const auto kind=message.value("kind",std::string());
                 if(kind=="startup-ready"){
-                    self->ready=true;require(self->controller->put_IsVisible(TRUE),"WEB_VISIBLE");if(!self->proof)ShowWindow(self->window,SW_SHOW);
-                    else require(self->view->ExecuteScript(L"globalThis.runNativeProof().catch(e=>chrome.webview.postMessage({kind:'proof',ok:false,error:String(e.message||e)}))",nullptr),"WEB_PROOF_START");
+                    if(self->ready)return S_OK;
+                    self->ready=true;
+                    // Shared pixels are optional and cannot be requested before the bridge is ready.
+                    self->initPixels();
+                    require(self->controller->put_IsVisible(TRUE),"WEB_VISIBLE");if(!self->proof&&!self->startupCheck)ShowWindow(self->window,SW_SHOW);
+                    if(self->startupCheck){
+                        constexpr auto script=LR"JS((()=>{try{
+                            startNormal();renderGame();
+                            if(!game?.nativeBaseline||!game.nativeConnected||!game.s.units.length)throw Error('Native game startup failed');
+                            const frame=nativeFrame(64,64,'3d');
+                            if(frame.pixels.length!==64*64*4)throw Error('Native first frame missing');
+                            if(__nativeErrors.length)throw Error(__nativeErrors.join(' | '));
+                            chrome.webview.postMessage({kind:'startup-checked',ok:true});
+                        }catch(error){chrome.webview.postMessage({kind:'startup-checked',ok:false,error:String(error.stack||error.message||error)});}})())JS";
+                        require(self->view->ExecuteScript(script,nullptr),"WEB_STARTUP_CHECK");
+                    }else if(self->proof){const auto script=readFile(self->resources/"ui/native-proof.js")+"\nglobalThis.runNativeProof().catch(e=>chrome.webview.postMessage({kind:'proof',ok:false,error:String(e.message||e)}))";require(self->view->ExecuteScript(wide(script).c_str(),nullptr),"WEB_PROOF_START");}
                 }else if(kind=="proof-step"&&self->proof){std::cout<<"Proof step: "<<message.value("step",std::string())<<std::endl;}else if(kind=="startup-failed"){self->error=message.value("error",std::string("WEB_STARTUP"));self->closing=true;}
+                else if(kind=="startup-checked"&&self->startupCheck){
+                    self->passed=self->ready&&message.value("ok",false)&&self->renderCalls>0;
+                    if(!self->passed)self->error=message.value("error",std::string("WEB_STARTUP_CHECK"));self->closing=true;
+                }
                 else if(kind=="proof"&&self->proof){
                     self->passed=message.value("ok",false)&&self->initialCalls>0&&self->renderCalls>=2;
                     if(!self->passed)self->error=message.value("error",std::string("WEB_PROOF"));self->closing=true;
@@ -449,12 +577,12 @@ LRESULT CALLBACK procedure(HWND window,UINT message,WPARAM w,LPARAM l){
 }
 }
 
-int runWebPlayer(bool proof){
+int runWebPlayer(bool proof,bool startupCheck){
     require(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED),"WEB_COM");struct ComScope{~ComScope(){CoUninitialize();}}com;
     LPWSTR version{};const auto runtime=GetAvailableCoreWebView2BrowserVersionString(nullptr,&version);if(version)CoTaskMemFree(version);
     if(FAILED(runtime))throw std::runtime_error("Microsoft Edge WebView2 Runtime is required.");
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    auto state=std::make_shared<State>();state->proof=proof;
+    auto state=std::make_shared<State>();state->proof=proof;state->startupCheck=startupCheck;
     WNDCLASSW type{};type.hInstance=GetModuleHandleW(nullptr);type.lpszClassName=L"ALTANGWebPlayer";type.lpfnWndProc=procedure;type.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     if(!RegisterClassW(&type)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)throw std::runtime_error("WEB_WINDOW_CLASS");
     const auto dpi=GetDpiForSystem();RECT rect{0,0,MulDiv(1280,dpi,96),MulDiv(720,dpi,96)};
@@ -463,7 +591,7 @@ int runWebPlayer(bool proof){
     if(!state->window)throw std::runtime_error("WEB_WINDOW");
     struct WindowScope{std::shared_ptr<State> state;~WindowScope(){state->closing=true;if(state->controller)state->controller->Close();state->view.Reset();state->controller.Reset();state->dispatch.Reset();state->environment.Reset();state->scene.reset();state->device.reset();state->glWindow.reset();DestroyWindow(state->window);}}scope{state};
     wchar_t local[32768];const DWORD count=GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768);if(!count||count>=32768)throw std::runtime_error("WEB_CACHE_PATH");
-    const auto cache=proof?std::filesystem::temp_directory_path()/L"ALTANG-stage16a-proof":std::filesystem::path(local)/L"ALTANG/WebPlayer";
+    const auto cache=startupCheck?std::filesystem::temp_directory_path()/L"ALTANG-startup-check":proof?std::filesystem::temp_directory_path()/L"ALTANG-stage16a-proof":std::filesystem::path(local)/L"ALTANG/WebPlayer";
     const std::weak_ptr<State> weak=state;
     require(CreateCoreWebView2EnvironmentWithOptions(nullptr,cache.c_str(),nullptr,Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([weak](HRESULT result,ICoreWebView2Environment* environment){
         const auto self=weak.lock();if(!self||self->closing)return S_OK;
@@ -484,10 +612,11 @@ int runWebPlayer(bool proof){
             state->advanceClock(std::chrono::duration<double>(now - previous).count());
         }
         previous = now;
-        if((!state->ready||proof)&&now-start>std::chrono::seconds(60)){state->error="WEB_STARTUP_TIMEOUT";state->closing=true;}
+        if((!state->ready||proof||startupCheck)&&now-start>std::chrono::seconds(60)){state->error="WEB_STARTUP_TIMEOUT";state->closing=true;}
         if(!state->closing)MsgWaitForMultipleObjectsEx(0,nullptr,16,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
     }
     if(!state->error.empty())throw std::runtime_error(state->error);
+    if(startupCheck){if(!state->passed)throw std::runtime_error("WEB_STARTUP_CHECK");std::cout<<"Startup passed: Web UI, native game and OpenGL first frame.\n";}
     if(proof){if(!state->passed)throw std::runtime_error("WEB_PROOF");std::cout<<"Web UI passed: keyboard and pointer commands, native battle, AI, result and HUD.\n";}
     return 0;
 }
