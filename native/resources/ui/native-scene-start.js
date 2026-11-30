@@ -25,7 +25,7 @@ const NativeSceneStart={
   request(input){
     const project=Array.isArray(input?.sceneObjects),options=project?AlkkagiProject.options(input):input;
     if(project)AlkkagiProject.validate(AlkkagiProject.definition(input),input);
-    const settings={mode:options.mode||'normal',difficulty:options.difficulty||'medium'};
+    const settings={mode:options.mode||'normal',difficulty:options.difficulty||'medium',randomPlacement:!!options.randomPlacement,customPriority:!!options.customPriority};
     if(settings.mode==='material')Object.assign(settings,{material:options.material,level:options.level,playerCount:options.startCounts?.P,noise:options.noise,hp:options.hp,resistance:options.resistance,push:options.push,maxSpeed:options.config?.vmax,damping:options.config?.damping,restitution:options.config?.restitution});
     const world=project?SceneProject.world(input):null;
     const placements=project?(AlkkagiProject.definition(input).placements||[]).map(row=>{

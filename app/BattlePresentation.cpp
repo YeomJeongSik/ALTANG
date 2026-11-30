@@ -44,9 +44,12 @@ Json BattlePresentation::update(const BattleState& battle,const BattleHud& hud,s
     const bool replacement=generation!=generation_;
     auto numbers=replacement?std::map<std::size_t,std::size_t>{}:numbers_;
     auto counts=replacement?std::array<std::size_t,2>{}:counts_;
+    // UI numbers follow stable IDs even when the host orders the core's stone vector.
+    std::vector<const StoneState*> numbered;for(const auto& stone:battle.stones)numbered.push_back(&stone);
+    std::sort(numbered.begin(),numbered.end(),[](const auto* a,const auto* b){return a->id<b->id;});
+    for(const auto* stone:numbered)if(!numbers.contains(stone->id))numbers[stone->id]=++counts[stone->team==Team::Player?0:1];
     Json units=Json::array();std::size_t actor=hud.actor;
     for(const auto& stone:battle.stones){
-        if(!numbers.contains(stone.id))numbers[stone.id]=++counts[stone.team==Team::Player?0:1];
         const double maxHP=battleMaxHP(battle,stone);
         const auto material=static_cast<unsigned>(stone.material);
         if(!std::isfinite(maxHP)||maxHP<=0||material>=std::size(materialNames))throw std::runtime_error("PRESENTATION_GROWTH");

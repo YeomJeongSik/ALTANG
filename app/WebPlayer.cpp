@@ -6,6 +6,7 @@
 #include "app/GameInput.h"
 #include "app/BattlePresentation.h"
 #include "app/BattleEffects.h"
+#include "app/BattleOptions.h"
 #include "app/AssetJobs.h"
 #include "app/DocumentFiles.h"
 #include "app/DocumentPause.h"
@@ -93,6 +94,7 @@ BattleState sceneBattle(const Json& request) {
     if (!startEditedBattle(Team::Player, settings, placements, battle)) {
         throw std::runtime_error("SCENE_BATTLE_REJECTED");
     }
+    BattleOptions{edited.value("randomPlacement",false),edited.value("customPriority",false)}.place(battle,placements);
     if (mode == "material") {
         battle.playerGrowth.activeCharges.fill(1);
         battle.roundStartGrowth = battle.playerGrowth;
@@ -131,11 +133,12 @@ struct State:std::enable_shared_from_this<State> {
     GameInput commands;
     BattlePresentation presentation;
     BattleEffects effects;
+    BattleOptions options;
     AssetJobs assets;
     DocumentFiles files;
     DocumentPause ioPause;TransferCache transfer;
     bool battleStarted{};
-    struct ParkedBattle{BattleState battle;std::uint64_t generation,ticks;double remainder;std::string reward;Json bindings;std::shared_ptr<const EnvironmentData> environment;BattlePresentation presentation;};
+    struct ParkedBattle{BattleState battle;std::uint64_t generation,ticks;double remainder;std::string reward;Json bindings;std::shared_ptr<const EnvironmentData> environment;BattlePresentation presentation;BattleOptions options;};
     std::optional<ParkedBattle> parked;std::string activeMode="normal";
     Json activeBindings={{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}};std::shared_ptr<const EnvironmentData> activeEnvironment;
     std::string confirmedRewardKey;
@@ -178,6 +181,7 @@ struct State:std::enable_shared_from_this<State> {
         tickRemainder = 0.0;
         commands.begin();
         effects.begin(commands.generation());
+        options.observe(battle);
         input.focus(false);
         input.focus(true);
     }
@@ -186,10 +190,12 @@ struct State:std::enable_shared_from_this<State> {
         if (!battleStarted || ticks <= 0) {
             return;
         }
+        options.observe(battle);
         if(proof&&!battle.paused)effects.advance(ticks*motionStepSeconds);
         static constexpr BattleCommand actions[]{BattleCommand::Aim, BattleCommand::Fire,
             BattleCommand::CancelAim, BattleCommand::Pause, BattleCommand::Resume};
         for (const auto& command : commands.take()) {
+            if(options.ordering&&command.action!=HostAction::Pause)continue;
             applyBattleCommand(battle, actions[static_cast<unsigned>(command.action)],
                                static_cast<std::size_t>(command.actor), command.angle);
         }
@@ -197,6 +203,7 @@ struct State:std::enable_shared_from_this<State> {
              battle.phase != BattlePhase::Won && battle.phase != BattlePhase::Lost; ++tick) {
             effects.before(battle);
             stepBattleTick(battle);
+            options.observe(battle);
             effects.after(battle,static_cast<double>(battleTicks+1)*motionStepSeconds);
             ++battleTicks;
         }
@@ -226,6 +233,7 @@ struct State:std::enable_shared_from_this<State> {
         hud.tick = battleTicks;
         hud.rewardKey = confirmedRewardKey;
         hud.visual=effects.snapshot(battle,commands.generation(),hud.clock);
+        hud.visual["nativeOptions"]={{"randomPlacement",options.randomPlacement},{"customPriority",options.customPriority}};
         const auto gauge = getBattlePowerGauge(battle);
         hud.marker = gauge.marker;
         hud.center = gauge.center;
@@ -253,6 +261,7 @@ struct State:std::enable_shared_from_this<State> {
                 hud.actor = id;
             }
         }
+        if(options.ordering){hud.phase="order";hud.actor=0;hud.paused=true;}
         auto frame=presentation.update(battle,hud,commands.generation());
         frame["sceneBindings"]=scene?scene->bindingInfo():Json{{"field",false},{"roles",Json::array()},{"meshes",0}};
         return frame;
@@ -336,7 +345,7 @@ struct State:std::enable_shared_from_this<State> {
         }
         if (op == "progress-command") {
             const auto kind = request.at("kind").get<std::string>();
-            if (kind != "ConfirmReward" && kind != "NextStage" && kind != "UseActive") {
+            if (kind != "ConfirmReward" && kind != "NextStage" && kind != "UseActive" && kind != "SwapPriorities" && kind != "ConfirmPriorities") {
                 throw std::runtime_error("PROGRESSION_COMMAND");
             }
             const auto& expected = request.at("expected");
@@ -350,7 +359,15 @@ struct State:std::enable_shared_from_this<State> {
             }
             const auto& payload = request.at("payload");
             bool accepted = false;
-            if (kind == "ConfirmReward") {
+            if(kind=="SwapPriorities"||kind=="ConfirmPriorities"){
+                if(!commands.pending()&&battleStarted){
+                    if(kind=="SwapPriorities"){
+                        const auto id=[&](const char* key){const auto& value=payload.at(key);if(!value.is_number_integer()||value.get<double>()<1||value.get<double>()>9007199254740991.)throw std::runtime_error("ORDER_STONE_ID");return value.get<std::size_t>();};
+                        accepted=options.swap(battle,id("fromId"),id("toId"));
+                    }
+                    else accepted=options.confirm(battle);
+                }
+            } else if (kind == "ConfirmReward") {
                 const auto key = payload.at("key").get<std::string>();
                 const auto target = payload.value("targetId", std::uint64_t{});
                 accepted = confirmBattleReward(battle, battle.stage, key, static_cast<std::size_t>(target));
@@ -365,8 +382,10 @@ struct State:std::enable_shared_from_this<State> {
                 if (!commands.pending()) accepted = useBattleActive(battle, static_cast<ActiveItem>(index), actor);
                 if(accepted)effects.sound(battle,actor,index==0?StoneMaterial::Water:StoneMaterial::Rock,static_cast<double>(battleTicks)*motionStepSeconds);
             } else {
-                accepted = advanceBattleStage(battle, battle.stage);
+                auto next=battle;
+                accepted = advanceBattleStage(next, next.stage);
                 if (accepted) {
+                    options.place(next);battle=std::move(next);options.observe(battle);
                     confirmedRewardKey.clear();
                     commands.begin();
                     battleTicks = 0;
@@ -383,24 +402,27 @@ struct State:std::enable_shared_from_this<State> {
         if (op == "begin-game") {
             auto next = request.contains("settings") || request.contains("placements") ?
                 sceneBattle(request) : baselineBattle(request.value("seed", defaultBattleSeed));
+            const auto settings=request.value("settings",Json::object());
+            BattleOptions nextOptions{settings.value("randomPlacement",false),settings.value("customPriority",false)};
             const Json bindings=request.value("sceneBindings",Json{{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}});
             const auto mode=request.value("settings",Json::object()).value("mode",std::string("normal"));
-            std::optional<ParkedBattle> suspended;if(mode=="material"&&request.value("preserveCurrent",false)&&battleStarted&&activeMode=="normal"){suspended=ParkedBattle{battle,commands.generation(),battleTicks,tickRemainder,confirmedRewardKey,activeBindings,activeEnvironment,presentation};suspended->battle.paused=true;}
+            std::optional<ParkedBattle> suspended;if(mode=="material"&&request.value("preserveCurrent",false)&&battleStarted&&activeMode=="normal"){suspended=ParkedBattle{battle,commands.generation(),battleTicks,tickRemainder,confirmedRewardKey,activeBindings,activeEnvironment,presentation,options};suspended->battle.paused=true;}
             if(!scene&&(!bindings.at("meshes").empty()||!bindings.at("stones").empty()||!bindings.at("field").is_null()||(bindings.contains("environment")&&!bindings.at("environment").is_null())))ensureScene();
             auto environmentData=assets.environment(bindings);const auto environmentHash=AssetJobs::hash(bindings);if(!environmentData&&activeEnvironment&&activeEnvironment->asset.at("metadata").at("sourceSHA256")==environmentHash)environmentData=activeEnvironment;if(!environmentData&&parked&&parked->environment&&parked->environment->asset.at("metadata").at("sourceSHA256")==environmentHash)environmentData=parked->environment;if(bindings.contains("environment")&&!bindings.at("environment").is_null()&&!environmentData)throw std::runtime_error("ENVIRONMENT_PREWARM_REQUIRED");if(scene)scene->setBindings(bindings,environmentData);
             activeBindings=bindings;activeEnvironment=environmentData;activeMode=mode;if(suspended)parked=std::move(suspended);else if(mode=="normal")parked.reset();
-            beginBattle(std::move(next));
+            options=nextOptions;beginBattle(std::move(next));
         }
         if(op=="activate-game"){
             if(ioPause.active()||!parked||request.at("generation")!=parked->generation)throw std::runtime_error("BATTLE_CHECKPOINT_STALE");
             if(scene)scene->setBindings(parked->bindings,parked->environment);
-            auto saved=std::move(*parked);parked.reset();beginBattle(std::move(saved.battle));battleTicks=saved.ticks;tickRemainder=saved.remainder;confirmedRewardKey=std::move(saved.reward);activeBindings=std::move(saved.bindings);activeEnvironment=std::move(saved.environment);activeMode="normal";presentation=std::move(saved.presentation);presentation.restoreScope(commands.generation());effects.restore(commands.generation(),battle,double(battleTicks)*motionStepSeconds);return snapshot();
+            auto saved=std::move(*parked);parked.reset();options=saved.options;beginBattle(std::move(saved.battle));battleTicks=saved.ticks;tickRemainder=saved.remainder;confirmedRewardKey=std::move(saved.reward);activeBindings=std::move(saved.bindings);activeEnvironment=std::move(saved.environment);activeMode="normal";presentation=std::move(saved.presentation);presentation.restoreScope(commands.generation());effects.restore(commands.generation(),battle,double(battleTicks)*motionStepSeconds);return snapshot();
         }
         if (op == "restart-round") {
             if (!battleStarted || !restartBattleRound(battle)) {
                 throw std::runtime_error("BATTLE_RESTART");
             }
             confirmedRewardKey.clear();
+            options.restart(battle);
             presentation.restoreScope(commands.begin());
             effects.restore(commands.generation(),battle,double(battleTicks)*motionStepSeconds);
             return snapshot();

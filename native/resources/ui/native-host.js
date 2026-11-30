@@ -72,6 +72,7 @@ function nativeBaselineGame(input={}){
     if(reward.teams)view.s.teams=reward.teams;
     if(replacement){view.nativeRewardError='';NativeInput.sequence=0;}
     view.nativeUnits=next;view.s.units=units;Object.assign(view.s,{actorId:frame.actorId,firstSide:frame.first,phase:frame.phase,paused:frame.paused,angle:frame.angle,power:frame.power,clock:frame.clock,ticks:frame.tick,round:frame.round,queue:frame.queue,cursor:frame.cursor});
+    if(frame.nativeOptions)Object.assign(view.s.config,frame.nativeOptions);
     if(replacement)view.nativeEffects=new Map();
     const nextEffects=new Map();
     view.s.effects=(frame.effects||[]).map(effect=>{
@@ -94,17 +95,20 @@ function nativeBaselineGame(input={}){
     return view.applyNativeFrame(frame);
   };
   view.targets=card=>(view.s.nativeView.rewards.find(r=>r.key===card.key)?.targets||[]).map(t=>view.nativeUnits.get(t.id));
+  view.swapPriorities=(fromId,toId)=>view.progressionCommand('SwapPriorities',{fromId,toId});
+  view.confirmPriorities=()=>view.progressionCommand('ConfirmPriorities');
   view.progressionCommand=(kind,payload={})=>{
     try{
       const expected={generation:view.nativeGeneration,revision:view.nativeRevision};
       const frame=NativeHost.call({op:'progress-command',kind,payload,expected});
       if(typeof frame.accepted!=='boolean'||frame.accepted&&(frame.generation<expected.generation||frame.generation===expected.generation&&frame.revision<=expected.revision))throw Error('Native reward receipt');
       const changed=view.applyNativeFrame(frame);
-      view.nativeRewardError=frame.accepted?'':frame.reason==='PROGRESSION_UNAVAILABLE'?'현재 버전에서는 보상 진행을 사용할 수 없습니다.':'보상 요청이 적용되지 않았습니다. 현재 선택을 확인하세요.';
+      const order=kind==='SwapPriorities'||kind==='ConfirmPriorities';
+      view.nativeRewardError=frame.accepted?'':order?'순서 요청이 적용되지 않았습니다. 현재 순서 편집 상태를 확인하세요.':frame.reason==='PROGRESSION_UNAVAILABLE'?'현재 버전에서는 보상 진행을 사용할 수 없습니다.':'보상 요청이 적용되지 않았습니다. 현재 선택을 확인하세요.';
       if(!frame.accepted&&typeof renderRewards==='function')renderRewards();
       return frame.accepted&&changed;
     }catch(error){
-      view.nativeRewardError='보상 요청을 완료하지 못했습니다. 다시 시도하세요.';
+      view.nativeRewardError=(kind==='SwapPriorities'||kind==='ConfirmPriorities'?'순서':'보상')+' 요청을 완료하지 못했습니다. 다시 시도하세요.';
       if(typeof renderRewards==='function')renderRewards();
       return false;
     }
@@ -120,7 +124,7 @@ function nativeBaselineGame(input={}){
   view.useActive=type=>view.progressionCommand('UseActive',{type,actorId:view.s.actorId});
   view.restartStage=()=>false;
   view.step=()=>{};view.launch=()=>view.queueNative('Fire');view.launchTimed=view.launch;
-  view.pause=()=>{if(view.nativeGeneration!==NativeHost.generation){view.s.paused=true;return false;}return view.s.paused?false:view.queueNative('Pause');};view.resume=()=>view.s.paused?view.queueNative('Resume'):false;
+  view.pause=()=>{if(view.s.phase==='order')return false;if(view.nativeGeneration!==NativeHost.generation){view.s.paused=true;return false;}return view.s.paused?false:view.queueNative('Pause');};view.resume=()=>view.s.phase!=='order'&&view.s.paused?view.queueNative('Resume'):false;
   view.applyNativeFrame(initial);return view;
 }
 function nativeFrame(width,height,mode,overlayOnly=false,visual={}){
