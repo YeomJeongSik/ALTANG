@@ -28,7 +28,7 @@ namespace altang {
 namespace {
 using Microsoft::WRL::ComPtr;
 using Microsoft::WRL::Callback;
-void require(HRESULT result,const char* error){if(FAILED(result))throw std::runtime_error(error);}
+void require(HRESULT result,const char* error){if(FAILED(result))throw std::runtime_error(std::string(error)+" (HRESULT "+std::to_string(static_cast<long>(result))+")");}
 std::string utf8(std::wstring_view text){
     if(text.empty())return {};const int count=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text.data(),int(text.size()),nullptr,0,nullptr,nullptr);
     if(!count)throw std::runtime_error("WEB_UTF8");std::string result(count,'\0');WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text.data(),int(text.size()),result.data(),count,nullptr,nullptr);return result;
@@ -116,7 +116,7 @@ private:
 };
 
 struct State:std::enable_shared_from_this<State> {
-    HWND window{};bool proof{},closing{},ready{},passed{};std::string error;
+    HWND window{};bool proof{},startupCheck{},closing{},ready{},passed{};std::string error;
     ComPtr<ICoreWebView2Environment> environment;
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> view;
@@ -476,6 +476,10 @@ struct State:std::enable_shared_from_this<State> {
             const auto self=weak.lock();if(!self)return S_OK;LPWSTR uri{};
             if(FAILED(args->get_Uri(&uri)))return E_FAIL;const bool allowed=std::wstring_view(uri)==page;CoTaskMemFree(uri);if(!allowed)args->put_Cancel(TRUE);return S_OK;
         }).Get(),&token),"WEB_NAVIGATION");
+        require(view->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>([weak](ICoreWebView2*,ICoreWebView2NavigationCompletedEventArgs* args){
+            const auto self=weak.lock();if(!self||self->closing||self->ready)return S_OK;
+            try{BOOL success{};require(args->get_IsSuccess(&success),"WEB_NAVIGATION_STATUS");if(!success){COREWEBVIEW2_WEB_ERROR_STATUS status{};require(args->get_WebErrorStatus(&status),"WEB_NAVIGATION_ERROR");throw std::runtime_error("WEB_NAVIGATION_FAILED_"+std::to_string(static_cast<int>(status)));}}catch(const std::exception& e){self->fail(e);}return S_OK;
+        }).Get(),&token),"WEB_NAVIGATION_COMPLETED");
         require(view->add_NewWindowRequested(Callback<ICoreWebView2NewWindowRequestedEventHandler>([](ICoreWebView2*,ICoreWebView2NewWindowRequestedEventArgs* args){return args->put_Handled(TRUE);}).Get(),&token),"WEB_NEW_WINDOW");
         require(view->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>([weak](ICoreWebView2*,ICoreWebView2WebMessageReceivedEventArgs* args){
             const auto self=weak.lock();if(!self)return S_OK;
@@ -484,9 +488,27 @@ struct State:std::enable_shared_from_this<State> {
                 LPWSTR raw{};require(args->get_WebMessageAsJson(&raw),"WEB_MESSAGE_JSON");const auto text=utf8(raw);CoTaskMemFree(raw);const auto message=parseJson(text,65536);
                 const auto kind=message.value("kind",std::string());
                 if(kind=="startup-ready"){
-                    self->ready=true;require(self->controller->put_IsVisible(TRUE),"WEB_VISIBLE");if(!self->proof)ShowWindow(self->window,SW_SHOW);
-                    else{const auto script=readFile(self->resources/"ui/native-proof.js")+"\nglobalThis.runNativeProof().catch(e=>chrome.webview.postMessage({kind:'proof',ok:false,error:String(e.message||e)}))";require(self->view->ExecuteScript(wide(script).c_str(),nullptr),"WEB_PROOF_START");}
+                    if(self->ready)return S_OK;
+                    self->ready=true;
+                    // Shared pixels are optional and cannot be requested before the bridge is ready.
+                    self->initPixels();
+                    require(self->controller->put_IsVisible(TRUE),"WEB_VISIBLE");if(!self->proof&&!self->startupCheck)ShowWindow(self->window,SW_SHOW);
+                    if(self->startupCheck){
+                        constexpr auto script=LR"JS((()=>{try{
+                            startNormal();renderGame();
+                            if(!game?.nativeBaseline||!game.nativeConnected||!game.s.units.length)throw Error('Native game startup failed');
+                            const frame=nativeFrame(64,64,'3d');
+                            if(frame.pixels.length!==64*64*4)throw Error('Native first frame missing');
+                            if(__nativeErrors.length)throw Error(__nativeErrors.join(' | '));
+                            chrome.webview.postMessage({kind:'startup-checked',ok:true});
+                        }catch(error){chrome.webview.postMessage({kind:'startup-checked',ok:false,error:String(error.stack||error.message||error)});}})())JS";
+                        require(self->view->ExecuteScript(script,nullptr),"WEB_STARTUP_CHECK");
+                    }else if(self->proof){const auto script=readFile(self->resources/"ui/native-proof.js")+"\nglobalThis.runNativeProof().catch(e=>chrome.webview.postMessage({kind:'proof',ok:false,error:String(e.message||e)}))";require(self->view->ExecuteScript(wide(script).c_str(),nullptr),"WEB_PROOF_START");}
                 }else if(kind=="proof-step"&&self->proof){std::cout<<"Proof step: "<<message.value("step",std::string())<<std::endl;}else if(kind=="startup-failed"){self->error=message.value("error",std::string("WEB_STARTUP"));self->closing=true;}
+                else if(kind=="startup-checked"&&self->startupCheck){
+                    self->passed=self->ready&&message.value("ok",false)&&self->renderCalls>0;
+                    if(!self->passed)self->error=message.value("error",std::string("WEB_STARTUP_CHECK"));self->closing=true;
+                }
                 else if(kind=="proof"&&self->proof){
                     self->passed=message.value("ok",false)&&self->initialCalls>0&&self->renderCalls>=2;
                     if(!self->passed)self->error=message.value("error",std::string("WEB_PROOF"));self->closing=true;
@@ -519,12 +541,12 @@ LRESULT CALLBACK procedure(HWND window,UINT message,WPARAM w,LPARAM l){
 }
 }
 
-int runWebPlayer(bool proof){
+int runWebPlayer(bool proof,bool startupCheck){
     require(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED),"WEB_COM");struct ComScope{~ComScope(){CoUninitialize();}}com;
     LPWSTR version{};const auto runtime=GetAvailableCoreWebView2BrowserVersionString(nullptr,&version);if(version)CoTaskMemFree(version);
     if(FAILED(runtime))throw std::runtime_error("Microsoft Edge WebView2 Runtime is required.");
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    auto state=std::make_shared<State>();state->proof=proof;
+    auto state=std::make_shared<State>();state->proof=proof;state->startupCheck=startupCheck;
     WNDCLASSW type{};type.hInstance=GetModuleHandleW(nullptr);type.lpszClassName=L"ALTANGWebPlayer";type.lpfnWndProc=procedure;type.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     if(!RegisterClassW(&type)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)throw std::runtime_error("WEB_WINDOW_CLASS");
     const auto dpi=GetDpiForSystem();RECT rect{0,0,MulDiv(1280,dpi,96),MulDiv(720,dpi,96)};
@@ -533,7 +555,7 @@ int runWebPlayer(bool proof){
     if(!state->window)throw std::runtime_error("WEB_WINDOW");
     struct WindowScope{std::shared_ptr<State> state;~WindowScope(){state->closing=true;if(state->controller)state->controller->Close();state->view.Reset();state->controller.Reset();state->dispatch.Reset();state->environment.Reset();state->scene.reset();state->device.reset();state->glWindow.reset();DestroyWindow(state->window);}}scope{state};
     wchar_t local[32768];const DWORD count=GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768);if(!count||count>=32768)throw std::runtime_error("WEB_CACHE_PATH");
-    const auto cache=proof?std::filesystem::temp_directory_path()/L"ALTANG-stage16a-proof":std::filesystem::path(local)/L"ALTANG/WebPlayer";
+    const auto cache=startupCheck?std::filesystem::temp_directory_path()/L"ALTANG-startup-check":proof?std::filesystem::temp_directory_path()/L"ALTANG-stage16a-proof":std::filesystem::path(local)/L"ALTANG/WebPlayer";
     const std::weak_ptr<State> weak=state;
     require(CreateCoreWebView2EnvironmentWithOptions(nullptr,cache.c_str(),nullptr,Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([weak](HRESULT result,ICoreWebView2Environment* environment){
         const auto self=weak.lock();if(!self||self->closing)return S_OK;
@@ -554,10 +576,11 @@ int runWebPlayer(bool proof){
             state->advanceClock(std::chrono::duration<double>(now - previous).count());
         }
         previous = now;
-        if((!state->ready||proof)&&now-start>std::chrono::seconds(60)){state->error="WEB_STARTUP_TIMEOUT";state->closing=true;}
+        if((!state->ready||proof||startupCheck)&&now-start>std::chrono::seconds(60)){state->error="WEB_STARTUP_TIMEOUT";state->closing=true;}
         if(!state->closing)MsgWaitForMultipleObjectsEx(0,nullptr,16,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
     }
     if(!state->error.empty())throw std::runtime_error(state->error);
+    if(startupCheck){if(!state->passed)throw std::runtime_error("WEB_STARTUP_CHECK");std::cout<<"Startup passed: Web UI, native game and OpenGL first frame.\n";}
     if(proof){if(!state->passed)throw std::runtime_error("WEB_PROOF");std::cout<<"Web UI passed: keyboard and pointer commands, native battle, AI, result and HUD.\n";}
     return 0;
 }

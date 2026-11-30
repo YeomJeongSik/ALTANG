@@ -1,7 +1,7 @@
 'use strict';
 globalThis.__nativeErrors=[];
-addEventListener('error',e=>__nativeErrors.push(String(e.message)));
-addEventListener('unhandledrejection',e=>__nativeErrors.push(String(e.reason?.message||e.reason)));
+addEventListener('error',e=>__nativeErrors.push(String(e.error?.stack||e.message||('Resource load failed: '+(e.target?.src||e.target?.href||'unknown')))),true);
+addEventListener('unhandledrejection',e=>__nativeErrors.push(String(e.reason?.stack||e.reason?.message||e.reason)));
 const NativeHost={call(request){
   if(['view','view-2d','scene-render','preview-material','rig-preview'].includes(request.op)&&NativePixels.buffer)request={...request,pixelBuffer:NativePixels.id};
   const invoke=value=>JSON.parse(chrome.webview.hostObjects.sync.altang.request(JSON.stringify(value)));
@@ -9,7 +9,6 @@ const NativeHost={call(request){
   try{reply=invoke(NativeTransfer.prepare(request));if(!reply.ok&&reply.error==='NATIVE_REFERENCE_STALE'){NativeTransfer.reset();reply=invoke(request);}if(!reply.ok)throw Error(reply.error||'Native request failed');NativeTransfer.accepted(request,reply);if(Number.isSafeInteger(reply.generation))this.generation=reply.generation;return reply;}
   finally{this.timings??={};this.timings[request.op]=performance.now()-start;}
 }};
-NativeHost.call({op:'pixel-init'});
 // Presentation fields follow Project-ALTANG's NativeGame reward snapshot.
 function nativeRewardState(frame){
   const p=frame.progression;

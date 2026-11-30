@@ -48,6 +48,8 @@ add_custom_target(altang_web_resources
 add_dependencies(altang_web_resources altang_baseline_resources)
 add_dependencies(altang_player altang_web_resources)
 if(BUILD_TESTING)
+    add_test(NAME web_startup COMMAND altang_player --startup-check)
+    set_tests_properties(web_startup PROPERTIES TIMEOUT 75 RUN_SERIAL TRUE WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
     add_test(NAME web_play_ui COMMAND altang_player --web-ui-test)
     set_tests_properties(web_play_ui PROPERTIES TIMEOUT 75 RUN_SERIAL TRUE WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
 endif()
