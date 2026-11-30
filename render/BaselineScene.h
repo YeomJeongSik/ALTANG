@@ -25,6 +25,7 @@ public:
     void resetPreview();
     void recover();
     Json board2D(Json state,const Json& request,std::span<std::uint8_t> output={});
+    Json editorScene(const Json& request,std::span<std::uint8_t> output={});
     Json rigPreview(std::shared_ptr<const ModelAsset> model,const Json& request,std::span<std::uint8_t> output={});
     void render(std::span<const DisplayStone> stones,bool threeD,int width,int height,bool overlayOnly=false,const Json* state=nullptr,const Json& options=Json::object());
     BaselineCamera camera(bool threeD,int width,int height)const;

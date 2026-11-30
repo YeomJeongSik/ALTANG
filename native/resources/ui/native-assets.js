@@ -5,7 +5,7 @@ const NativeAssets={
   scope:()=>({generation:String(editorDB.generation),revision:String(editorDB.revision)}),
   start(kind,bytes,name,options={}){
     const {flexibleRevision=false,...importOptions}=options,epoch=this.epoch;
-    const scope=this.scope(),job=NativeHost.call({op:'asset-begin',kind,name,bytes:EditorImages.base64(bytes),scope,...importOptions});let done=false,timer,fail,handle;
+    const scope=this.scope(),job=NativeHost.call({op:'asset-begin',kind,name,...(bytes?{bytes:EditorImages.base64(bytes)}:{}),scope,...importOptions});let done=false,timer,fail,handle;
     const finish=()=>{clearTimeout(timer);this.jobs.delete(handle);};
     const promise=new Promise((resolve,reject)=>{fail=error=>{if(done)return;done=true;clearTimeout(timer);reject(error);};
       const poll=()=>{if(done)return;try{const current=this.scope();if(epoch!==this.epoch||current.generation!==scope.generation||!flexibleRevision&&current.revision!==scope.revision){NativeHost.call({op:'asset-cancel',id:job.id});throw Error('ASSET_IMPORT_STALE');}
@@ -13,8 +13,23 @@ const NativeAssets={
       }catch(error){finish();fail(error);}};timer=setTimeout(poll,0);
     });handle={promise,cancel:()=>{if(done)return;try{NativeHost.call({op:'asset-cancel',id:job.id});}catch{}finally{finish();fail(Error('ASSET_IMPORT_CANCELLED'));}}};this.jobs.add(handle);return handle;
   },
+  async warmEnvironment(project,check=()=>{}){
+    let asset=null;
+    for(const e of SceneProject.world(project).values())if(e.active&&e.visible&&e.collectionVisible!==false)for(const c of e.object.components)if(c.type==='Skybox')asset=project.assets.find(a=>a.id===c.environmentId);
+    if(!asset)return;check();const hash=asset.metadata.sourceSHA256,epoch=this.epoch;
+    if(NativeHost.call({op:'environment-ready',hash}).ready)return;
+    for(const job of [...this.jobs])if(job.optional)job.cancel();
+    for(let attempt=0;;attempt++){
+      check();if(epoch!==this.epoch)throw Error('ASSET_IMPORT_STALE');
+      try{const result=await this.start('environment',null,asset.metadata.sourceLabel,{asset,flexibleRevision:true}).promise;
+        check();if(epoch!==this.epoch||result.asset.metadata.sourceSHA256!==hash)throw Error('ASSET_IMPORT_STALE');return;
+      }catch(error){if(error.message!=='ASSET_IMPORT_BUSY'||attempt>=100)throw error;await new Promise(resolve=>setTimeout(resolve,20));}
+    }
+  },
   pixels(frame){return NativePixels.read(frame);}
 };
+const sourceNativeEnvironmentWarm=EditorHDRI.warm;
+EditorHDRI.warm=async function(project,check=()=>{},options={}){await sourceNativeEnvironmentWarm(project,check,options);await NativeAssets.warmEnvironment(project,check);};
 const sourceNativeEnvironmentImport=EditorHDRI.importAsync;
 EditorHDRI.importAsync=async(bytes,name,check=()=>{})=>{
   check();const epoch=NativeAssets.epoch,optional=[...NativeAssets.jobs].filter(job=>job.optional),nativeBytes=optional.length?bytes.slice():bytes;for(const job of optional)job.cancel();
@@ -89,10 +104,10 @@ FinderPreview.createGPU=function(main,description){
       if(candidate.epoch!==NativeAssets.epoch)throw Error('Stale Native Rig asset');
       const deltas={};for(const bone of candidate.model.rig.bones){const source=byName.get(bone.name);if(arm.poseDeltas[source.id])deltas[bone.id]=Array.from(RigMath.trs(arm.poseDeltas[source.id]));}
       const camera=options.camera||current.camera||{};
-      const frame=NativeHost.call({op:'rig-preview',id:candidate.id,owner,sourceSHA256:candidate.model.sourceSHA256,deltas,width,height,modelMatrix:model,
+      const start=performance.now(),frame=NativeHost.call({op:'rig-preview',id:candidate.id,owner,sourceSHA256:candidate.model.sourceSHA256,deltas,width,height,modelMatrix:model,
         yaw:camera.yaw??.65,pitch:camera.pitch??.35,distance:camera.distance,target:camera.target,near:camera.near,far:camera.far,fov:camera.fov,
         background:options.background||'#c8c8c8',materials:encoded,images:[...images.values()]});
-      pending={width,height,pixels:NativeAssets.pixels(frame)};api.view.nativePreviewBackend=frame.backend;api.submissions++;api.readbacks++;return true;
+      pending={width,height,pixels:NativeAssets.pixels(frame)};api.cpuMs=performance.now()-start;api.timings={rpcAndCopy:api.cpuMs,gpuComplete:null};api.view.nativePreviewBackend=frame.backend;api.submissions++;api.readbacks++;return true;
     }catch(error){api.view.nativePreviewError=error.message;return web().draw(width,height,options);}
   };
   api.poll=()=>{valid();if(fallback)return fallback.poll();const result=pending;pending=null;return result;};

@@ -42,6 +42,8 @@ cmake --build --preset cpu
 
 A·B의 작업 경계와 게임 데이터는 [공통 개발 규격](document/공통_개발_규격.md)을 참고합니다.
 
+최신 배치·조명·선택·EXR/Rig·문서 확정·Native Scene 지원은 [039i 대응표](document/039i_B_연결_성능_보완.md)를 따릅니다. 이전 단계 문서의 잔여 목록은 해당 시점 기록입니다.
+
 최신 Scene·사용자 Surface의 Native 2D 지원은 [039h 기록](document/039h_Scene_재질_Native2D_보완.md), 모드·피해 집계는 [A API 연결 잔여](document/A_API_연결_잔여.md)를 참고합니다.
 
 039g의 복구·HUD·Rig·2D·전송 지원과 잔여 범위는 [039g 기록](document/039g_복구_HUD_Rig_전송_보완.md)을 참고합니다.

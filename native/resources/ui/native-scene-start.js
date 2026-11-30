@@ -10,24 +10,23 @@ const NativeSceneStart={
     }
     return {row:{masterId:material.masterId,values,settings:material.bundle.renderSettings,graph:{...material.bundle.graph,layout:undefined}},images};
   },
-  build(input){
-    if(!Array.isArray(input?.sceneObjects)){
-      const settings={mode:input.mode||'normal',difficulty:input.difficulty||'medium'};
-      if(settings.mode==='material')Object.assign(settings,{material:input.material,level:input.level,playerCount:input.startCounts?.P,noise:input.noise,hp:input.hp,resistance:input.resistance,push:input.push,maxSpeed:input.config?.vmax,damping:input.config?.damping,restitution:input.config?.restitution});
-      return {options:input,settings,placements:[],sceneBindings:{meshes:[],stones:[],field:null}};
-    }
-    const options=AlkkagiProject.options(input),definition=AlkkagiProject.definition(input),world=SceneProject.world(input);
-    AlkkagiProject.validate(definition,input);
-    const placements=(definition.placements||[]).map(row=>{
+  request(input){
+    const project=Array.isArray(input?.sceneObjects),options=project?AlkkagiProject.options(input):input;
+    if(project)AlkkagiProject.validate(AlkkagiProject.definition(input),input);
+    const settings={mode:options.mode||'normal',difficulty:options.difficulty||'medium'};
+    if(settings.mode==='material')Object.assign(settings,{material:options.material,level:options.level,playerCount:options.startCounts?.P,noise:options.noise,hp:options.hp,resistance:options.resistance,push:options.push,maxSpeed:options.config?.vmax,damping:options.config?.damping,restitution:options.config?.restitution});
+    const world=project?SceneProject.world(input):null;
+    const placements=project?(AlkkagiProject.definition(input).placements||[]).map(row=>{
       const entry=world.get(row.objectId);if(!entry?.active)throw Error('ALKKAGI_PLACEMENT_TARGET');
       return {side:row.side,number:row.number,x:480+100*entry.matrix[12],y:300+100*entry.matrix[14]};
-    });
-    const settings={mode:options.mode,difficulty:options.difficulty};
-    if(options.mode==='material')Object.assign(settings,{
-      material:options.material,level:options.level,playerCount:options.startCounts.P,noise:options.noise,
-      hp:options.hp,resistance:options.resistance,push:options.push,maxSpeed:options.config.vmax,
-      damping:options.config.damping,restitution:options.config.restitution
-    });
+    }):[];
+    return {options,settings,placements,seed:options.seed};
+  },
+  validate(input){const request=this.request(input);NativeModes.validate(request.options);return NativeHost.call({...request,options:undefined,op:'validate-battle'});},
+  build(input){
+    const {options,settings,placements}=this.request(input);
+    if(!Array.isArray(input?.sceneObjects))return {options,settings,placements,sceneBindings:{meshes:[],stones:[],field:null}};
+    const world=SceneProject.world(input);
     const bindings=NativeSceneGameBindings.build(input),meshes=new Map(),images=new Map();
     const surface=value=>{
       const asset=value.mainMesh,hash=asset.metadata.payloadSHA256;meshes.set(hash,asset);
@@ -44,11 +43,12 @@ const NativeSceneStart={
     const stones=[...(bindings?.stones||[])].map(([key,value])=>{const [side,number]=key.split(':');return {side,number:Number(number),...surface(value)};});
     const field=bindings?.field?surface(bindings.field):null;
     const lights={ambient:[.18,.18,.18],direction:[4,9,6],directionColor:[2,1.88,1.66],points:[]};
-    for(const entry of world.values())if(entry.active&&entry.visible)for(const component of entry.object.components){
+    let directional=false;
+    for(const entry of world.values())if(entry.active&&entry.collectionVisible!==false)for(const component of entry.object.components){
       if(!['DirectionalLight','PointLight'].includes(component.type))continue;
       const matrix=SceneProject.componentEntry(entry,component).matrix,color=component.color.map(c=>c*component.intensity);
-      if(component.type==='DirectionalLight'){lights.direction=[matrix[8],matrix[9],matrix[10]];lights.directionColor=color;}
-      else if(lights.points.length<4)lights.points.push({position:[matrix[12],matrix[13],matrix[14]],color,range:component.range});
+      if(component.type==='DirectionalLight'){if(!directional){const length=Math.hypot(matrix[4],matrix[5],matrix[6]);if(!length)throw Error('SCENE_LIGHT_DIRECTION');lights.direction=[matrix[4],matrix[5],matrix[6]].map(v=>v/length);lights.directionColor=color;directional=true;}}
+      else if(lights.points.length<4)lights.points.push({position:[matrix[12],matrix[13],matrix[14]],color,range:SceneProject.pointLightRange(entry,component),lightThrough:component.lightThrough!==false});
     }
     let environment=null;
     for(const entry of world.values())if(entry.active&&entry.visible)for(const component of entry.object.components)if(component.type==='Skybox'){

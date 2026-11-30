@@ -7,6 +7,7 @@
 #include "Environment.h"
 #include <memory>
 #include <map>
+#include <cmath>
 
 namespace altang {
 enum class ResourceDomain{Game,Editor};
@@ -45,10 +46,11 @@ public:
     std::size_t wireVertices()const;
     std::size_t triangles()const{return count_/3;}
     std::size_t materialSlots()const;
+    const std::array<glm::vec3,2>& bounds()const{return bounds_;}
     std::size_t slotTriangles(std::uint32_t slot)const;
     bool hasUV0()const{return hasUV0_;}bool hasTangentFrame()const{return hasTangentFrame_;}
 private:struct SkinSource;struct Topology;std::shared_ptr<SkinSource> skin_;std::shared_ptr<Topology> topology_;
-    int windingParity_{1};std::size_t vertexCount_{};GLuint vao_{},vbo_{};GLsizei count_{};std::size_t bytes_{};bool hasUV0_{},hasTangentFrame_{};ResourceDomain domain_;
+    std::array<glm::vec3,2> bounds_{glm::vec3(INFINITY),glm::vec3(-INFINITY)};int windingParity_{1};std::size_t vertexCount_{};GLuint vao_{},vbo_{};GLsizei count_{};std::size_t bytes_{};bool hasUV0_{},hasTangentFrame_{};ResourceDomain domain_;
 };
 class RenderTarget {
 public:

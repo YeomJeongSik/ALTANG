@@ -21,15 +21,17 @@ const NativeBoard={
     NativeSceneStart.overlaySuppressed=false;this.rejected="";
     NativeSceneStart.frame=frame;NativeSceneStart.visual=data;
     if(!this.image||this.image.width!==width||this.image.height!==height)this.image=new ImageData(width,height);NativePixels.read(frame,this.image.data);
+    if(w===width&&h===height){ctx.setTransform(1,0,0,1,0,0);ctx.putImageData(this.image,0,0);this.last=frame;return;}
     this.canvas??=document.createElement('canvas');if(this.canvas.width!==width||this.canvas.height!==height){this.canvas.width=width;this.canvas.height=height;}this.canvas.getContext('2d').putImageData(this.image,0,0);
     ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,w,h);ctx.drawImage(this.canvas,0,0,w,h);this.last=frame;
   }
 };
 drawBoard2D=function(){
-  if(!game?.nativeBaseline||globalThis.NativeRecovery?.failed)return sourceNativeBoardDraw();
-  const materials=sceneMaterials(),scope=[game.nativeGeneration,editorDB.generation,editorDB.revision,editorRuntime.revision,canvas.width,canvas.height,devicePixelRatio,NativeBattleVisual.identity(materials),game.s.units.map(u=>u.id+':'+u.mat+':'+u.number).join(',')].join('|');
-  if(NativeBoard.rejected===scope)return sourceNativeBoardDraw();
+  const fallback=()=>{NativeSceneStart.frame=NativeSceneStart.visual=null;NativeSceneStart.key='';return sourceNativeBoardDraw();};
+  if(!game?.nativeBaseline||globalThis.NativeRecovery?.failed)return fallback();
+  const materials=sceneMaterials(),scope=[game.nativeGeneration,editorDB.generation,editorDB.revision,editorRuntime.revision,canvas.width,canvas.height,devicePixelRatio,JSON.stringify(appliedGraphics),NativeBattleVisual.identity(materials),game.s.units.map(u=>u.id+':'+u.mat+':'+u.number).join(',')].join('|');
+  if(NativeBoard.rejected===scope)return fallback();
   NativeSceneStart.overlaySuppressed=false;
-  if(materials.customEffects)return sourceNativeBoardDraw();
-  try{return NativeBoard.draw(game,materials);}catch(error){NativeBoard.error=error.message;NativeBoard.rejected=scope;NativeSceneStart.overlaySuppressed=true;NativeSceneStart.frame=NativeSceneStart.visual=null;renderNotice('Native 2D 대체 표시 · '+error.message,true);return sourceNativeBoardDraw();}
+  if(materials.customEffects)return fallback();
+  try{return NativeBoard.draw(game,materials);}catch(error){NativeBoard.error=error.message;NativeBoard.rejected=scope;NativeSceneStart.overlaySuppressed=true;NativeSceneStart.frame=NativeSceneStart.visual=null;renderNotice('Native 2D 대체 표시 · '+error.message,true);return fallback();}
 };

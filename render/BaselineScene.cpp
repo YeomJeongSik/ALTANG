@@ -16,7 +16,7 @@ namespace {void require(bool value,const char* message){if(!value)throw std::run
 struct BaselineScene::Impl {
     Renderer renderer;
     std::filesystem::path resources;
-    std::unique_ptr<RenderTarget> preview;
+    std::unique_ptr<RenderTarget> preview,editorTarget;std::uint64_t editorOwner{};std::map<std::string,std::shared_ptr<Mesh>> editorMeshes;std::map<std::string,std::shared_ptr<Texture>> editorImages;Json editorImageRows=Json::array();std::size_t frameVertices{},framePolygons{};
     Json battleImageRows=Json::array();std::map<std::string,std::shared_ptr<Texture>> battleImages;
     Json previewImageRows=Json::array();std::map<std::string,std::shared_ptr<Texture>> previewImages;
     std::shared_ptr<Mesh> previewSphere,previewPlane,previewStone;
@@ -160,7 +160,7 @@ void BaselineScene::setBindings(const Json& definition,std::shared_ptr<const Env
     std::shared_ptr<EnvironmentTexture> environment;EnvironmentView environmentView;
     if(definition.contains("environment")&&!definition.at("environment").is_null()){
         const auto& row=definition.at("environment");if(!decoded)decoded=std::make_shared<EnvironmentData>(environmentFromAsset(row.at("asset")));
-        environment=std::make_shared<EnvironmentTexture>(*decoded);environmentView={environment.get(),row.value("rotation",0.f),row.value("exposure",0.f)};
+        environment=impl_->sourceEnvironment&&impl_->sourceEnvironment->asset.at("metadata").at("sourceSHA256")==decoded->asset.at("metadata").at("sourceSHA256")?impl_->environment:std::make_shared<EnvironmentTexture>(*decoded);environmentView={environment.get(),row.value("rotation",0.f),row.value("exposure",0.f)};
         require(std::isfinite(environmentView.rotation)&&std::abs(environmentView.rotation)<=360000&&std::isfinite(environmentView.exposure)&&std::abs(environmentView.exposure)<=16,"ENVIRONMENT_DISPLAY_RANGE");
     }
     Json info={{"environment",bool(environment)},{"field",bool(field)},{"roles",roles},{"meshes",meshes.size()},{"images",images.size()},{"backend","OpenGL PBR"},{"digest",sha256(canonical(definition))}};
@@ -168,7 +168,7 @@ void BaselineScene::setBindings(const Json& definition,std::shared_ptr<const Env
     impl_->visualField.reset();impl_->visualStones.clear();impl_->visualMeshes.clear();impl_->geometryLods.clear();
 }
 Json BaselineScene::bindingInfo()const{return impl_->bindings;}
-Json BaselineScene::displayInfo()const{return {{"models",impl_->models},{"lods",impl_->lodsUsed},{"samples",impl_->target?impl_->target->samples():1},{"shadowSize",impl_->lastView.shadowSize},{"textureQuality",impl_->lastView.textureQuality},{"mipDistance",impl_->lastView.mipDistance},{"particleLimit",impl_->lastView.particleLimit}};}
+Json BaselineScene::displayInfo()const{return {{"vertices",impl_->frameVertices},{"polygons",impl_->framePolygons},{"models",impl_->models},{"lods",impl_->lodsUsed},{"samples",impl_->target?impl_->target->samples():1},{"shadowSize",impl_->lastView.shadowSize},{"textureQuality",impl_->lastView.textureQuality},{"mipDistance",impl_->lastView.mipDistance},{"particleLimit",impl_->lastView.particleLimit},{"drawCalls",impl_->renderer.submissionStats().draws}};}
 void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int width,int height,bool overlayOnly,const Json* state,const Json& options){
     require(width>=64&&height>=64&&width<=1920&&height<=1080&&(!overlayOnly||!threeD)&&stones.size()<=20,"BASELINE_SIZE");
     auto& p=*impl_;const BattleGraphics graphics(options.value("graphics",Json::object()),options.value("reduced",false));
@@ -184,6 +184,7 @@ void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int 
         const auto camera=p.camera.update(cameraState,std::max(0.0,clock-p.cameraClock),state->at("paused"),reset||options.value("snap",false),graphics.reduced,boss,double(width)/height);
         view.eye=camera.eye;view.target=camera.target;view.offset=camera.offset;p.cameraGeneration=generation;p.cameraClock=clock;
     }
+    view.time=state?float(state->value("clock",0.)):0.f;
     p.lastView=view;
     std::vector<RenderItem> items;
     const auto append=[&](const Impl::Bound& bound,const glm::mat4& model,const Mesh* shadow=nullptr){for(std::size_t slot=0;slot<bound.surfaces.size();++slot){RenderItem item{bound.mesh.get(),model,bound.surfaces[slot],bound.programs[slot].get(),static_cast<std::uint32_t>(slot)};item.castShadow=bound.castShadow[slot];item.shadowMesh=shadow;items.push_back(std::move(item));}};
@@ -213,6 +214,13 @@ void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int 
         static const auto falling=stoneMesh(true);geometry=buildEffects(visual,samples,view,width,height,falling,p.lods,state->at("presentation").value("active",false));
         batches={{geometry.ground,false,false,true,true},{geometry.particles,false,false,true},{geometry.additive,false,true,true},{geometry.outside,false,false,false},{geometry.outsideAdditive,false,true,false}};
     }
+    p.frameVertices=p.framePolygons=0;for(const auto& item:items){const auto count=item.materialSlot?item.mesh->slotTriangles(*item.materialSlot):item.mesh->triangles();p.frameVertices+=count*3;p.framePolygons+=count;}for(const auto& batch:batches){p.frameVertices+=batch.vertices.size();p.framePolygons+=batch.vertices.size()/3;}
+    if(view.shadow){std::vector<std::array<glm::vec3,2>> receivers,casters;
+        for(const auto& item:items){const auto local=(item.shadowMesh?item.shadowMesh:item.mesh)->bounds();std::array<glm::vec3,2> box{glm::vec3(INFINITY),glm::vec3(-INFINITY)};
+            for(int mask=0;mask<8;mask++){const auto point=glm::vec3(item.model*glm::vec4(local[mask&1].x,local[(mask>>1)&1].y,local[(mask>>2)&1].z,1));box[0]=glm::min(box[0],point);box[1]=glm::max(box[1],point);}receivers.push_back(box);if(item.castShadow)casters.push_back(box);}
+        view.lightViewProjection=sceneShadowMatrix(view.direction,receivers,casters);
+    }
+    p.lastView=view;
     p.renderer.render(*p.target,items,view,batches,false,threeD&&p.environment?&p.environmentView:nullptr);
 }
 void BaselineScene::present(int width,int height)const{require(bool(impl_->target),"BASELINE_NOT_RENDERED");impl_->renderer.present(*impl_->target,width,height);}
@@ -323,10 +331,14 @@ Json BaselineScene::board2D(Json state,const Json& request,std::span<std::uint8_
     GLint maximum=1;glGetIntegerv(GL_MAX_SAMPLES,&maximum);int samples=graphics.samples;while(samples>maximum&&samples>1)samples/=2;
     if(!p.boardTarget||p.boardTarget->width()!=width||p.boardTarget->height()!=height||p.boardTarget->samples()!=samples)p.boardTarget=p.renderer.prepareTarget(width,height,ResourceDomain::Game,samples);
     const auto geometry=Clock::now();const std::span<const EffectVertex> vertices(p.boardGeometry);const auto background=game2DBackgroundVertices();
-    const std::array<EffectBatch,2> batches{{{vertices.first(background),false,false,false,false,true,true},{vertices.subspan(background),false,false,false,false,true,false}}};p.renderer.render(*p.boardTarget,items,view,batches);
+    const std::array<EffectBatch,2> batches{{{vertices.first(background),false,false,false,false,true,true},{vertices.subspan(background),false,false,false,false,true,false}}};p.renderer.render(*p.boardTarget,items,view,batches,true);
     if(!p.boardText)p.boardText=std::make_unique<NativeText2D>(p.resources/"fonts/Pretendard-Regular.otf");
     auto text=p.boardText->prepare(request.at("labels"),p.boardAtlas);p.renderer.composeUI(*p.boardTarget,view,text.vertices,text.key,text.height,text.pixels,text.patch.baseKey.empty()?nullptr:&text.patch);p.boardAtlas=text.key;
     const auto drawn=Clock::now();Json reply={{"ok",true},{"width",width},{"height",height},{"backend","OpenGL 2D / DirectWrite"},{"atlasPatch",!text.patch.baseKey.empty()},{"vertices",p.boardGeometry.size()},{"models",p.models},{"lods",p.lodsUsed},{"generation",state.at("generation")},{"revision",state.at("revision")},{"surfaceCount",rendered},{"samples",samples}};p.readPreview(*p.boardTarget,reply,output);
     const auto end=Clock::now();auto ms=[](auto duration){return std::chrono::duration<double,std::milli>(duration).count();};reply["timings"]={{"geometry",ms(geometry-start)},{"drawAndText",ms(drawn-geometry)},{"readback",ms(end-drawn)}};return reply;
 }
+}
+
+namespace altang {
+#include "EditorScene.inl"
 }

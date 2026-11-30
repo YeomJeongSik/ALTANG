@@ -14,6 +14,10 @@ const NativeBattleVisual={
     let value=this.encoded.get(material);if(!value){value=NativeSceneStart.material(material);this.encoded.set(material,value);}
     return {...value.row,castShadow:material.bundle.extensions.alkkagiEditor.shadow.castShadow};
   },
+  lightingSupported(game){
+    const source=game?.nativeVisualSource;if(!source)return true;
+    return ![...SceneProject.world(source).values()].some(e=>e.active&&e.collectionVisible!==false&&e.object.components.some(c=>c.type==='PointLight'&&c.lightThrough===false&&c.intensity>0));
+  },
   linked(game,materials){
     const source=game.nativeVisualSource;if(!source)return null;
     const bindings=NativeSceneGameBindings.build(source);if(!bindings)return null;

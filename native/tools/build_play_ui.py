@@ -3,6 +3,14 @@ from pathlib import Path
 import argparse,hashlib,json
 
 SOURCE_SHA='c8613f7c0af2a62b6a5f4863fc278013ab90da2e9319e2161773539016daef97'
+def source_sizes(text):
+    tag='<script id="editor-source" type="application/json">';start=text.index(tag)+len(tag)
+    source=json.loads(text[start:text.index('</script>',start)])
+    safe=lambda v:json.dumps(v,ensure_ascii=False,separators=(',',':')).replace('<','\\u003c').replace('\u2028','\\u2028').replace('\u2029','\\u2029')
+    src=safe(source);shell=source['prefix']+tag+src+'</script>\n<script id="editor-project" type="application/json"></script>\n'+source['suffix']
+    units=lambda v:len(v.encode('utf-16-le'))//2
+    return {'chars':units(shell),'bytes':len(shell.encode('utf-8')),'work':2*(units(src)+units(source['prefix'])+units(source['suffix']))}
+
 def build(source,output):
     data=source.read_bytes()
     if hashlib.sha256(data).hexdigest()!=SOURCE_SHA:raise ValueError('PROTOTYPE_SOURCE_HASH')
@@ -47,7 +55,7 @@ class NativeBaselineView extends Render3D.View {
   if(!game?.nativeBaseline){this.nativeVisualState=null;return super.draw(game,visual);}
   if(!this.nativeRenderGame||visual.materials?.forceVisualLOD){this.nativeKey='';this.nativeVisualState=null;return super.draw(game,visual);}
   const data=NativeBattleVisual.prepare(game,visual);
-  if(data.error||visual.debugMode&&visual.debugMode!=='lit'||visual.materials?.customEffects||visual.bridge||visual.fieldSelection){this.nativeKey='';this.nativeVisualState=null;return super.draw(game,visual);}
+  if(data.error||!NativeBattleVisual.lightingSupported(game)||visual.debugMode&&visual.debugMode!=='lit'||visual.materials?.customEffects||visual.bridge||visual.fieldSelection){this.nativeKey='';this.nativeVisualState=null;return super.draw(game,visual);}
   const scale=Math.min(1,1920/this.canvas.width,1080/this.canvas.height),width=Math.max(64,Math.floor(this.canvas.width*scale)),height=Math.max(64,Math.floor(this.canvas.height*scale));
   const key=[width,height,data.key,game.nativeRevision,JSON.stringify(appliedGraphics),visual.background,!!visual.reduced,!!visual.snap].join('|');
   if(this.nativeKey!==key){this.nativeFrame=nativeFrame(width,height,'3d',false,visual);this.nativeKey=key;}
@@ -70,7 +78,7 @@ class NativeBaselineView extends Render3D.View {
    this.debugMode=visual?.debugMode||null;this.wireColor=[.9,.95,.9];
    if(!NativeBattleVisual.install(this,game,frame,data)){game.pullNative();renderGame();return false;}
    if(!this.rect||this.rect.height<=0){const rect=this.canvas.getBoundingClientRect();this.layout(rect.width>0&&rect.height>0?rect:{left:0,top:0,width:this.canvas.width,height:this.canvas.height},[]);}
-   this.frameStats={vertices:0,polygons:0,drawCalls:0};
+   this.frameStats={vertices:frame.vertices||0,polygons:frame.polygons||0,drawCalls:frame.drawCalls||0};
    const geometry=this.buildGeometry(game,visual||{});gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,this.canvas.width,this.canvas.height);this.batch(geometry.aim,{depth:false});this.batch(geometry.status,{depth:false});this.batch(geometry.labels,{atlas:true,depth:false});
    this.nativeFrameCount=(this.nativeFrameCount||0)+1;this.nativeHudVertices=geometry.status.length+geometry.aim.length+geometry.labels.length;this.cameraMoving=false;return true;
   }finally{
@@ -98,10 +106,14 @@ class NativeBaselineView extends Render3D.View {
     from patch_scene_bindings import patch
     text=patch(text)
     from patch_runtime import patch as patch_runtime
-    text=patch_runtime(text)
+    text=patch_runtime(text,source_sizes(data.decode("utf-8")))
     text=text.replace('</head>','<script>document.documentElement.classList.add("native-starting");</script><link rel="stylesheet" href="native-play.css">\n</head>',1)
-    text=text.replace('</body>','<script src="native-play.js"></script><script src="native-input.js"></script><script src="native-preview.js"></script><script src="native-assets.js"></script><script src="native-project.js"></script><script src="native-recovery.js"></script><script src="native-audio.js"></script><script src="native-board.js"></script><script src="native-atlas.js"></script><script src="native-startup.js"></script>\n</body>',1)
+    text=text.replace('</body>','<script src="native-play.js"></script><script src="native-input.js"></script><script src="native-preview.js"></script><script src="native-assets.js"></script><script src="native-scene.js"></script><script src="native-project.js"></script><script src="native-recovery.js"></script><script src="native-audio.js"></script><script src="native-board.js"></script><script src="native-atlas.js"></script><script src="native-startup.js"></script>\n</body>',1)
     output.parent.mkdir(parents=True,exist_ok=True);encoded=text.encode('utf-8');output.write_bytes(encoded)
+    startup=(Path(__file__).resolve().parents[1]/'resources/ui/native-startup.js').read_text(encoding='utf-8')
+    split=startup.index('globalThis.runNativeProof=')
+    (output.parent/'native-startup.js').write_text(startup[:split].rstrip()+'\n',encoding='utf-8')
+    (output.parent/'native-proof.js').write_text(startup[split:],encoding='utf-8')
     (output.parent/'native-ui-manifest.json').write_text(json.dumps({'sourceSHA256':SOURCE_SHA,'nativeUISHA256':hashlib.sha256(encoded).hexdigest(),'scope':'Play/settings/HUD/Scene/material/node UI','backend':'WebView2 UI; native battle rules and OpenGL view','runtimeRequiresPrototypeSource':False},indent=2)+'\n',encoding='utf-8')
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--source',type=Path,required=True);p.add_argument('--output',type=Path,required=True);a=p.parse_args();build(a.source,a.output)

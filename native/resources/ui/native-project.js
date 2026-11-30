@@ -41,7 +41,9 @@ const NativeIO={
         if(!accepted)throw Error('프로젝트 준비 실패 · 기존 문서 유지');
         NativeAssets.reset();NativeSceneGameBindings.reset();NativeRecovery.recoveredControls={};this.savedRecovery=null;
         if(result.recoveryDrafts){NativeRecovery.restore(result.recoveryDrafts);this.savedRecovery=EditorContractCore.canonical(NativeRecovery.capture());}
-        this.savedSnapshot=editorDB.snapshot;projectStatus('Native 프로젝트 복원 완료'+(result.recoveryDrafts?' · 미적용 입력 복원 · 적용/취소 후 Play':'')+' · 전투와 Undo 제외');return {loaded:true};
+        let environmentWarning='';const restored=editorDB.snapshot;editorIO.busy=true;
+        try{await NativeAssets.warmEnvironment(restored,()=>{if(this.pending!==pending||editorDB.snapshot!==restored)throw Error('PROJECT_IO_STALE');});}catch(error){environmentWarning=' · 환경 준비 보류: '+error.message;}
+        this.savedSnapshot=restored;projectStatus('Native 프로젝트 복원 완료'+(result.recoveryDrafts?' · 미적용 입력 복원 · 적용/취소 후 Play':'')+' · 전투와 Undo 제외'+environmentWarning);return {loaded:true};
       }
       const current=NativeAssets.scope(),sameDocument=current.generation===pending.scope.generation;
       NativeHost.call({op:'file-accept',id:pending.id,accepted:sameDocument,loaded:false,generation:current.generation});
