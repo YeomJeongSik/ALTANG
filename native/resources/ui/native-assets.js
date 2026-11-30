@@ -34,7 +34,7 @@ const NativeAssets={
   pixels(frame){return NativePixels.read(frame);}
 };
 const sourceNativeEnvironmentWarm=EditorHDRI.warm;
-EditorHDRI.warm=async function(project,check=()=>{},options={}){await sourceNativeEnvironmentWarm(project,check,options);await NativeAssets.warmEnvironment(project,check);};
+EditorHDRI.warm=async function(project,check=()=>{},options={}){await sourceNativeEnvironmentWarm(project,check,options);if(options.native)await NativeAssets.warmEnvironment(project,check);};
 const sourceNativeEnvironmentImport=EditorHDRI.importAsync;
 EditorHDRI.importAsync=async(bytes,name,check=()=>{})=>{
   const epoch=NativeAssets.epoch,asset=await sourceNativeEnvironmentImport(bytes,name,check);check();

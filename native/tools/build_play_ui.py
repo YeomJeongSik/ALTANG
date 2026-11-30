@@ -109,8 +109,11 @@ class NativeBaselineView extends Render3D.View {
     from patch_runtime import patch as patch_runtime
     text=patch_runtime(text,source_sizes(data.decode("utf-8")))
     text=text.replace('</head>','<script>document.documentElement.classList.add("native-starting");</script><link rel="stylesheet" href="native-play.css">\n</head>',1)
-    text=text.replace('</body>','<script src="native-play.js"></script><script src="native-input.js"></script><script src="native-preview.js"></script><script src="native-assets.js"></script><script src="native-scene.js"></script><script src="native-project.js"></script><script src="native-recovery.js"></script><script src="native-audio.js"></script><script src="native-board.js"></script><script src="native-atlas.js"></script><script src="native-startup.js"></script>\n</body>',1)
-    output.parent.mkdir(parents=True,exist_ok=True);encoded=text.encode('utf-8');output.write_bytes(encoded)
+    text=text.replace('</body>','<script src="native-play.js"></script><script src="native-input.js"></script><script src="native-preview.js"></script><script src="native-assets.js"></script><script src="native-scene.js"></script><script src="native-render-cache.js"></script><script src="native-project.js"></script><script src="native-recovery.js"></script><script src="native-audio.js"></script><script src="native-board.js"></script><script src="native-atlas.js"></script><script src="native-export-source.js"></script><script src="native-startup.js"></script>\n</body>',1)
+    output.parent.mkdir(parents=True,exist_ok=True)
+    from patch_play_shell import patch as patch_play_shell
+    text=patch_play_shell(text,output.parent)
+    encoded=text.encode('utf-8');output.write_bytes(encoded)
     startup=(Path(__file__).resolve().parents[1]/'resources/ui/native-startup.js').read_text(encoding='utf-8')
     split=startup.index('globalThis.runNativeProof=')
     (output.parent/'native-startup.js').write_text(startup[:split].rstrip()+'\n',encoding='utf-8')
