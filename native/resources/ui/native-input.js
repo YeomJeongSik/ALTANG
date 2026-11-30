@@ -17,6 +17,15 @@ const NativeInput={
       runtimeFocused:activeTab===3&&!document.hidden};
   },
   focus(active){this.keys.clear();NativeHost.call({op:'input-focus',active});},
+  centerTurn(){
+    const actor=game?.actor();
+    if(activeTab!==3||showSetup||focusedDialog||activeEditor!=='none'||SceneWorkspace.enabled||editorIO.busy||NativeIO.pending||globalThis.NativeRecovery?.failed)return;
+    if(!actor||rendererWanted!=='2d'||rendererMode!=='2d'||!game?.nativeBaseline||!canAim()||!document.hasFocus()||document.hidden||this.composing||editorTextTarget(document.activeElement))return;
+    const key=[game.nativeGeneration,game.s.stage,game.s.round,game.s.cursor,actor.id].join('|');
+    if(this.centeredTurn===key)return;
+    const result=NativeHost.call({op:'center-turn-cursor',generation:game.nativeGeneration,actor:actor.id,round:game.s.round,cursor:game.s.cursor});
+    if(result.centered)this.centeredTurn=key;
+  },
   submit(game,kind,payload={}){
     if(typeof NativeIO!=='undefined'&&NativeIO.pending){if(kind==='Pause')NativeIO.pending.runtimeActive=false;return false;}
     if(!game?.nativeBaseline||game.nativeConnected===false)return false;

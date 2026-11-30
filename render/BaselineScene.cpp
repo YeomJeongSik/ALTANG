@@ -81,7 +81,8 @@ struct BaselineScene::Impl {
         const auto model=importModel(std::as_bytes(std::span(bytes.data(),bytes.size())),"provided-static-7400.fbx");
         glm::vec3 low(INFINITY),high(-INFINITY);for(const auto& v:model.vertices){const glm::vec3 p(v.position[0],v.position[1],v.position[2]);low=glm::min(low,p);high=glm::max(high,p);}
         const auto extent=high-low;require(extent.x>0&&extent.y>0&&extent.z>0,"BASELINE_FIELD_BOUNDS");
-        fieldFit=glm::scale(glm::mat4(1),glm::vec3(9.6f,.18f,6.f)/extent)*glm::translate(glm::mat4(1),glm::vec3(-(low.x+high.x)/2,-high.y,-(low.z+high.z)/2));
+        // Match the 2D field (48..912, 48..552) in the shared 100 logical units/metre space.
+        fieldFit=glm::scale(glm::mat4(1),glm::vec3(8.64f,.18f,5.04f)/extent)*glm::translate(glm::mat4(1),glm::vec3(-(low.x+high.x)/2,-high.y,-(low.z+high.z)/2));
         field=std::make_shared<Mesh>(model);
     }
 };
@@ -189,6 +190,7 @@ void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int 
         const auto camera=p.camera.update(cameraState,std::max(0.0,clock-p.cameraClock),state->at("paused"),reset||options.value("snap",false),graphics.reduced,boss,double(width)/height);
         view.eye=camera.eye;view.target=camera.target;view.offset=camera.offset;p.cameraGeneration=generation;p.cameraClock=clock;
     }
+    if(threeD&&options.contains("cameraTransition")){const auto& transition=options.at("cameraTransition");view=topViewTransition(view,height,transition.at("scale").get<double>(),transition.at("progress").get<double>());}
     view.time=state?float(state->value("clock",0.)):0.f;
     p.lastView=view;
     std::vector<RenderItem> items;

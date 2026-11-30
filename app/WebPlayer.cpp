@@ -320,6 +320,16 @@ struct State:std::enable_shared_from_this<State> {
         }
         if(op=="validate-material"||op=="preview-material"||op=="preview-close"){ensureScene();const auto output=op=="preview-material"?pixelDestination(request):std::span<std::uint8_t>{};return finishPixels(scene->materialCall(request,output),output);}
         if(op=="input-focus"){input.focus(request.at("active").get<bool>());return {{"ok",true}};}
+        if(op=="center-turn-cursor"){
+            const auto frame=snapshot();const auto actor=frame.at("actorId");
+            const auto found=std::find_if(frame.at("units").begin(),frame.at("units").end(),[&](const Json& unit){return unit.at("id")==actor&&unit.at("side")=="P";});
+            const bool eligible=request.at("generation")==frame.at("generation")&&request.at("actor")==actor&&request.at("round")==frame.at("round")&&request.at("cursor")==frame.at("cursor")&&
+                !frame.at("paused").get<bool>()&&(frame.at("phase")=="prepare"||frame.at("phase")=="aim")&&found!=frame.at("units").end();
+            if(!eligible||proof||startupCheck||!window||IsIconic(window)||GetAncestor(GetForegroundWindow(),GA_ROOT)!=window)return {{"ok",true},{"eligible",eligible},{"centered",false}};
+            RECT rect{};POINT point{};bool centered=false;
+            if(GetClientRect(window,&rect)&&rect.right>rect.left&&rect.bottom>rect.top){point={(rect.right+rect.left)/2,(rect.bottom+rect.top)/2};if(ClientToScreen(window,&point))centered=SetCursorPos(point.x,point.y)!=FALSE;}
+            return {{"ok",true},{"eligible",true},{"centered",centered}};
+        }
         if(op=="input-key"){
             static constexpr const char* keys[]={"Fire","Cancel","Pause","ToggleView","Left","Right","Save","SaveAs","Open","Undo","Redo","FocusRuntime"};
             const auto key=request.at("key").get<std::string>();std::size_t index=0;while(index<std::size(keys)&&key!=keys[index])++index;if(index==std::size(keys))throw std::runtime_error("INPUT_KEY");

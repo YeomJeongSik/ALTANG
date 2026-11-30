@@ -28,7 +28,10 @@ def build(source,output):
     if engine.count(activate)!=1:raise ValueError('EXPERIMENT_RETURN_ANCHOR')
     engine=engine.replace(activate,"cancelAim();if(savedNormal.nativeBaseline)savedNormal.applyNativeFrame(NativeHost.call({op:'activate-game',generation:savedNormal.nativeGeneration}),{force:true});game=savedNormal;savedNormal=null;resetUI();",1)
     tick_start=engine.index('function tickAlkkagi(time,delta){');tick_end=engine.index('\n}',tick_start)+2
-    engine=engine[:tick_start]+"function tickAlkkagi(time,delta){if(game?.nativeBaseline&&activeTab===3&&!document.hidden&&!showSetup&&activeEditor==='none'&&!window.SceneWorkspace?.enabled&&game.pullNative()){boardDirty=true;updateSounds();NativeUI.refresh(game);}NativeBattleAudio.sync(game);return false;}"+engine[tick_end:]
+    engine=engine[:tick_start]+"function tickAlkkagi(time,delta){if(game?.nativeBaseline&&activeTab===3&&!document.hidden&&!showSetup&&activeEditor==='none'&&!window.SceneWorkspace?.enabled&&game.pullNative()){boardDirty=true;updateSounds();NativeUI.refresh(game);}NativeBattleAudio.sync(game);NativeInput.centerTurn();return false;}"+engine[tick_end:]
+    toggle="setRendererMode(rendererWanted==='3d'?'2d':'3d').then"
+    if engine.count(toggle)!=1:raise ValueError('VIEW_TRANSITION_ANCHOR')
+    engine=engine.replace(toggle,"if(rendererWanted==='2d')NativeViewTransition.begin();"+toggle,1)
     speed='<div>속력<strong>'
     if engine.count(speed)!=1:raise ValueError('ACTOR_SPEED_ANCHOR')
     engine=engine.replace(speed,'<div>속력<strong id="native-actor-speed">',1)
@@ -58,7 +61,8 @@ class NativeBaselineView extends Render3D.View {
   if(data.error||!NativeBattleVisual.lightingSupported(game)||visual.debugMode&&visual.debugMode!=='lit'||visual.materials?.customEffects||visual.bridge||visual.fieldSelection){this.nativeKey='';this.nativeVisualState=null;NativePreview.timing(this,'Source WebGL');return super.draw(game,visual);}
   NativePreview.timing(this,'Native OpenGL');
   const scale=Math.min(1,1920/this.canvas.width,1080/this.canvas.height),width=Math.max(64,Math.floor(this.canvas.width*scale)),height=Math.max(64,Math.floor(this.canvas.height*scale));
-  const key=[width,height,data.key,game.nativeRevision,JSON.stringify(appliedGraphics),visual.background,!!visual.reduced,!!visual.snap].join('|');
+  this.nativeTransitionPacket=NativeViewTransition.sample(width,height);if(this.nativeTransitionPacket)visual={...visual,cameraTransition:this.nativeTransitionPacket};
+  const key=[width,height,data.key,game.nativeRevision,JSON.stringify(appliedGraphics),visual.background,!!visual.reduced,!!visual.snap,JSON.stringify(this.nativeTransitionPacket)].join('|');
   if(this.nativeKey!==key){this.nativeFrame=nativeFrame(width,height,'3d',false,visual);this.nativeKey=key;}
   const frame=this.nativeFrame,gl=this.gl,read=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING),draw=gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING),active=gl.getParameter(gl.ACTIVE_TEXTURE),scissor=gl.isEnabled(gl.SCISSOR_TEST);
   gl.activeTexture(gl.TEXTURE0);const texture=gl.getParameter(gl.TEXTURE_BINDING_2D),pbo=gl.getParameter(gl.PIXEL_UNPACK_BUFFER_BINDING);
@@ -109,7 +113,7 @@ class NativeBaselineView extends Render3D.View {
     from patch_runtime import patch as patch_runtime
     text=patch_runtime(text,source_sizes(data.decode("utf-8")))
     text=text.replace('</head>','<script>document.documentElement.classList.add("native-starting");</script><link rel="stylesheet" href="native-play.css">\n</head>',1)
-    text=text.replace('</body>','<script src="native-play.js"></script><script src="native-input.js"></script><script src="native-preview.js"></script><script src="native-assets.js"></script><script src="native-scene.js"></script><script src="native-render-cache.js"></script><script src="native-project.js"></script><script src="native-recovery.js"></script><script src="native-audio.js"></script><script src="native-board.js"></script><script src="native-atlas.js"></script><script src="native-export-source.js"></script><script src="native-startup.js"></script>\n</body>',1)
+    text=text.replace('</body>','<script src="native-play.js"></script><script src="native-input.js"></script><script src="native-preview.js"></script><script src="native-assets.js"></script><script src="native-scene.js"></script><script src="native-render-cache.js"></script><script src="native-project.js"></script><script src="native-recovery.js"></script><script src="native-audio.js"></script><script src="native-board.js"></script><script src="native-atlas.js"></script><script src="native-export-source.js"></script><script src="native-view-transition.js"></script><script src="native-startup.js"></script>\n</body>',1)
     output.parent.mkdir(parents=True,exist_ok=True)
     from patch_play_shell import patch as patch_play_shell
     text=patch_play_shell(text,output.parent)

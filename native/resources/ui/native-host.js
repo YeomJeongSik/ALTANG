@@ -128,5 +128,5 @@ function nativeBaselineGame(input={}){
   view.applyNativeFrame(initial);return view;
 }
 function nativeFrame(width,height,mode,overlayOnly=false,visual={}){
-  const frame=NativeHost.call({op:'view',mode,width,height,overlayOnly,graphics:appliedGraphics,background:visual.background||editorDB.initialSettings.presentation.background,reduced:!!visual.reduced,snap:!!visual.snap});frame.pixels=NativePixels.read(frame);return frame;
+  const frame=NativeHost.call({op:'view',mode,width,height,overlayOnly,graphics:appliedGraphics,background:visual.background||editorDB.initialSettings.presentation.background,reduced:!!visual.reduced,snap:!!visual.snap,...(visual.cameraTransition?{cameraTransition:visual.cameraTransition}:{})});frame.pixels=NativePixels.read(frame);return frame;
 }

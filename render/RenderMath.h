@@ -12,8 +12,10 @@ struct SceneView {
     int textureQuality{2},shadowSize{2048};float mipDistance{1};std::size_t particleLimit{512};
     bool orthographic{true},shadow{true};float span{11},time{},nearPlane{.05f},farPlane{100},fov{45},offset{};glm::vec4 background{.025f,.035f,.055f,1};
     std::optional<glm::mat4> lightViewProjection;
+    std::optional<glm::vec3> cameraUp;
 };
 std::pair<glm::mat4,glm::mat4> viewMatrices(const SceneView& view,int width,int height);
+SceneView topViewTransition(const SceneView& destination,int height,double scale,double progress);
 glm::mat4 shadowMatrix();
 glm::mat4 sceneShadowMatrix(glm::vec3 direction,std::span<const std::array<glm::vec3,2>> receivers,std::span<const std::array<glm::vec3,2>> casters);
 ModelAsset sphereMesh(unsigned slices=36,unsigned stacks=12);

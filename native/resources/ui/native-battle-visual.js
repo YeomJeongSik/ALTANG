@@ -36,7 +36,7 @@ const NativeBattleVisual={
     if(this.key===key)return this.current;
     const linked=this.linked(game,materials),plan=materials.visualPlan,meshes=new Map(),images=new Map(),descriptors=new Map();
     const encode=(descriptor,material,unit,medium=false)=>{
-      const model=descriptor?Array.from(descriptor.mainModel):Render3D.identity();
+      const model=Array.from(descriptor?descriptor.mainModel:Render3D.identity());
       if(!descriptor&&unit.mat==='field'){model[0]=4.32;model[5]=.18;model[10]=2.52;}
       const bindings=descriptor?.bindings||[{slot:'Surface',material}],rows=bindings.map(binding=>{
         const row=this.material(binding.material,unit,visual.native2D),encoded=(visual.native2D?this.encoded2D:this.encoded).get(binding.material);for(const image of encoded?.images||[])images.set(image.id,image);return row;
