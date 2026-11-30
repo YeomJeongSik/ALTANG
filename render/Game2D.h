@@ -9,4 +9,5 @@ BoardViewport visibleBoardViewport(double width,double height,double dockHeight=
 std::vector<EffectVertex> game2DGeometry(const Json& state,std::span<const EffectSample> events,bool reduced,bool cinematic,std::vector<EffectVertex> reuse={},double pixelScale=1);
 SceneView game2DView(int width,int height,double scale,double x,double y,glm::vec4 background);
 std::vector<EffectVertex> gameHandSprite();
+std::size_t game2DBackgroundVertices();
 }

@@ -1,6 +1,7 @@
 'use strict';
 const NativeSceneStart={
   material(material,assets=editorDB.snapshot.assets){
+    if(!["MM_Unlit","MM_StandardPBR"].includes(material.masterId)||material.bundle.sourceKind!=="Graph")return NativeSurface.encode(material,assets);
     const values=structuredClone(material.values),images=[];
     if(material.masterId==='MM_StandardPBR')for(const name of ['base_map','metallic_map','roughness_map','ao_map','emissive_map','normal_map','height_map']){
       const key='MM_StandardPBR_'+name,b=values[key];if(!b)continue;
@@ -31,12 +32,12 @@ const NativeSceneStart={
     const surface=value=>{
       const asset=value.mainMesh,hash=asset.metadata.payloadSHA256;meshes.set(hash,asset);
       const colors=value.bindings.map(binding=>{
-        const m=binding.material,color=m.masterId==='MM_Unlit'?m.values.MM_Unlit_color:m.values.MM_StandardPBR_color;
+        const m=binding.material,color=m.masterId==='MM_Unlit'?m.values.MM_Unlit_color:m.values.MM_StandardPBR_color||[1,1,1,1];
         if(!Array.isArray(color)||color.length!==4||color.some(c=>!Number.isFinite(c)||c<0||c>1))throw Error('SCENE_SLOT_COLOR');
         return color.slice(0,3);
       });
       const materials=value.bindings.map(binding=>{
-        const encoded=NativeSceneStart.material(binding.material,input.assets);for(const image of encoded.images)images.set(image.id,image);return encoded.row;
+        const encoded=NativeSurface.supported(binding.material)?NativeSurface.encode(binding.material,input.assets):NativeSceneStart.material(binding.material,input.assets);for(const image of encoded.images)images.set(image.id,image);return encoded.row;
       });
       return {mesh:hash,model:value.mainModel,colors,materials};
     };
@@ -57,7 +58,9 @@ const NativeSceneStart={
   },
   image:null,key:'',
   overlay(game){
-    const prepared=NativeBattleVisual.prepare(game,{},true);if(prepared.error)throw prepared.error;
+    if(this.overlaySuppressed)return false;
+    try{
+    const prepared=NativeBattleVisual.prepare(game,{native2D:true},true);if(prepared.error)throw prepared.error;
     const visual={reduced:window.matchMedia('(prefers-reduced-motion: reduce)').matches};
     const key=prepared.key+'|'+game.nativeRevision+'|'+JSON.stringify(appliedGraphics)+'|'+visual.reduced+'|'+game.s.units.map(u=>[u.id,u.x,u.y,u.r].join(',')).join(';');
     if(this.key!==key){
@@ -66,7 +69,8 @@ const NativeSceneStart={
       this.image??=document.createElement('canvas');this.image.width=960;this.image.height=600;
       this.image.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(frame.pixels.buffer),960,600),0,0);this.key=key;
     }
-    ctx.drawImage(this.image,0,0,960,600);
+    ctx.drawImage(this.image,0,0,960,600);return true;
+    }catch(error){this.overlaySuppressed=true;this.frame=this.visual=null;renderNotice("Native 외형 대체 표시 · "+error.message,true);return false;}
   },
-  linked(game,unit){return !unit.boss&&game.nativeScene?.roles?.includes(unit.side+':'+unit.number);}
+  linked(game,unit){return !this.overlaySuppressed&&!unit.boss&&game.nativeScene?.roles?.includes(unit.side+':'+unit.number);}
 };

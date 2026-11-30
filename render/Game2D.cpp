@@ -204,9 +204,7 @@ SceneView game2DView(int width,int height,double scale,double x,double y,glm::ve
     if(width<1||height<1||!std::isfinite(scale)||scale<=0||scale>64||!std::isfinite(x)||!std::isfinite(y)||std::abs(x)>100000||std::abs(y)>100000)throw std::runtime_error("NATIVE_2D_VIEWPORT");
     SceneView view;view.span=float(width/scale*.01);view.target=glm::vec3(world({(width*.5-x)/scale,(height*.5-y)/scale}));view.eye=view.target+glm::vec3(0,15,0);view.shadow=false;view.background=background;return view;
 }
-std::vector<EffectVertex> game2DGeometry(const Json& state,std::span<const EffectSample> events,bool reduced,bool cinematic,std::vector<EffectVertex> reuse,double pixelScale){
-    if(!std::isfinite(pixelScale)||pixelScale<=0)throw std::runtime_error("NATIVE_2D_PIXEL_SCALE");
-    Canvas c;c.pixelScale=pixelScale;c.vertices=std::move(reuse);c.vertices.clear();c.vertices.reserve(150000);
+namespace {const std::vector<EffectVertex>& boardBackground(){
     static const auto board=[](){Canvas fixed;
         fixed.rect({48,48},{912,552},color("#d3bc9c"));
     for(const auto& edge:std::array<std::pair<Point,Point>,4>{{{{48,48},{912,48}},{{912,48},{912,552}},{{912,552},{48,552}},{{48,552},{48,48}}}})fixed.line(edge.first,edge.second,color("#9e8466"),2);
@@ -214,7 +212,13 @@ std::vector<EffectVertex> game2DGeometry(const Json& state,std::span<const Effec
     for(int x=48;x<912;x+=17)fixed.line({x,300},{std::min(x+8,912),300},color("#8e775b",112.0/255));
         return std::move(fixed.vertices);
     }();
-    c.vertices.insert(c.vertices.end(),board.begin(),board.end());
+    return board;
+}}
+std::size_t game2DBackgroundVertices(){return boardBackground().size();}
+std::vector<EffectVertex> game2DGeometry(const Json& state,std::span<const EffectSample> events,bool reduced,bool cinematic,std::vector<EffectVertex> reuse,double pixelScale){
+    if(!std::isfinite(pixelScale)||pixelScale<=0)throw std::runtime_error("NATIVE_2D_PIXEL_SCALE");
+    Canvas c;c.pixelScale=pixelScale;c.vertices=std::move(reuse);c.vertices.clear();c.vertices.reserve(150000);
+    const auto& board=boardBackground();c.vertices.insert(c.vertices.end(),board.begin(),board.end());
     const auto& units=state.at("units");const Json* actor=nullptr;
     auto find=[&](const Json& id)->const Json*{for(const auto& u:units)if(u.at("id")==id)return &u;return nullptr;};
     if(!state.at("actorId").is_null())actor=find(state.at("actorId"));
@@ -249,8 +253,8 @@ std::vector<EffectVertex> game2DGeometry(const Json& state,std::span<const Effec
     for(const auto& u:units){
         const auto p=point(u);const double radius=u.at("r"),ring=radius+std::max(9.0,radius*.35);
         // shortcut: Concentric geometry approximates Canvas shadow blur until a shared Native blur pass exists.
-        for(int i=7;i>=0;i--)c.disk(p+Point(0,8),radius+i,color("#192018",.025));
-        c.stone(p,radius,u,1,!reduced);const double width=u.at("id")==state.at("actorId")?5:3;
+        if(!u.value("nativeSurface",false))for(int i=7;i>=0;i--)c.disk(p+Point(0,8),radius+i,color("#192018",.025));
+        if(!u.value("nativeSurface",false))c.stone(p,radius,u,1,!reduced);const double width=u.at("id")==state.at("actorId")?5:3;
         c.arc(p,ring,color("#edf4e5",102.0/255),width,-pi/2,pi*1.5);
         c.arc(p,ring,color(team(u),209.0/255),width,-pi/2,-pi/2+2*pi*std::clamp(u.at("hp").get<double>()/u.at("maxHP").get<double>(),0.0,1.0));
         if(!u.at("shock").is_null())c.arc(p,ring+9,color("#f2cc4d"),2,0,2*pi,2,4);

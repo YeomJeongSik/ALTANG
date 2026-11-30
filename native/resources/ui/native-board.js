@@ -9,19 +9,27 @@ const NativeBoard={
     const actor=game.actor(),radius=actor?game.abilityRadius(actor):0;if(radius&&!bossDirector&&['prepare','aim','ai'].includes(game.s.phase))text('현재 위치 기준 종료 범위 '+radius,actor.x,actor.y-radius-10,11,actor.mat==='water'?'#176d92':actor.mat==='ice'?'#87dcee':'#a54426');
     return rows;
   },
-  draw(game){
+  draw(game,materials=sceneMaterials()){
+    const data=NativeBattleVisual.prepare(game,{materials,native2D:true});if(data.error)throw data.error;
+    const surfaceIds=game.s.units.filter(u=>data.descriptors.get(u.id)?.high||materials.unit(u).masterId!=="legacy").map(u=>u.id),fieldSurface=!!data.field||materials.field.masterId!=="legacy";
     const rect=canvas.getBoundingClientRect(),ratio=devicePixelRatio||1,w=Math.max(64,Math.round(rect.width*ratio)),h=Math.max(64,Math.round(rect.height*ratio)),scale=Math.min(1,1920/w,1080/h),width=Math.max(64,Math.floor(w*scale)),height=Math.max(64,Math.floor(h*scale));
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
     const actor=game.actor(),viewport=visibleBoardViewport(width,height,ratio*scale);
     const aim=actor&&!bossDirector&&['prepare','aim','ai'].includes(game.s.phase)?aimUncertainty(game,actor,game.s.power):null;
-    const frame=NativeHost.call({op:'view-2d',width,height,viewport,labels:this.labels(game),background:playBackground(),reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,presentation:{magneticFields:game.magneticFields(),aim,abilityRadius:actor?game.abilityRadius(actor):0}});
+    const frame=NativeHost.call({op:'view-2d',generation:game.nativeGeneration,surfaceIds,fieldSurface,graphics:appliedGraphics,width,height,viewport,labels:this.labels(game),background:playBackground(),reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,presentation:{magneticFields:game.magneticFields(),aim,abilityRadius:actor?game.abilityRadius(actor):0}});
+    if(frame.battleFrame&&game.applyNativeFrame(frame.battleFrame)){updateSounds();NativeBattleAudio.sync(game);NativeUI.refresh(game);}
+    NativeSceneStart.overlaySuppressed=false;this.rejected="";
+    NativeSceneStart.frame=frame;NativeSceneStart.visual=data;
     if(!this.image||this.image.width!==width||this.image.height!==height)this.image=new ImageData(width,height);NativePixels.read(frame,this.image.data);
     this.canvas??=document.createElement('canvas');if(this.canvas.width!==width||this.canvas.height!==height){this.canvas.width=width;this.canvas.height=height;}this.canvas.getContext('2d').putImageData(this.image,0,0);
     ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,w,h);ctx.drawImage(this.canvas,0,0,w,h);this.last=frame;
   }
 };
 drawBoard2D=function(){
-  if(!game?.nativeBaseline||globalThis.NativeRecovery?.failed||game.nativeScene?.field||game.nativeScene?.roles?.length)return sourceNativeBoardDraw();
-  const materials=sceneMaterials();if(materials.visualPlan||materials.customEffects||!game.s.units.every(u=>materials.unit(u).masterId==='legacy')||materials.field.masterId!=='legacy')return sourceNativeBoardDraw();
-  try{return NativeBoard.draw(game);}catch(error){NativeBoard.error=error.message;return sourceNativeBoardDraw();}
+  if(!game?.nativeBaseline||globalThis.NativeRecovery?.failed)return sourceNativeBoardDraw();
+  const materials=sceneMaterials(),scope=[game.nativeGeneration,editorDB.generation,editorDB.revision,editorRuntime.revision,canvas.width,canvas.height,devicePixelRatio,NativeBattleVisual.identity(materials),game.s.units.map(u=>u.id+':'+u.mat+':'+u.number).join(',')].join('|');
+  if(NativeBoard.rejected===scope)return sourceNativeBoardDraw();
+  NativeSceneStart.overlaySuppressed=false;
+  if(materials.customEffects)return sourceNativeBoardDraw();
+  try{return NativeBoard.draw(game,materials);}catch(error){NativeBoard.error=error.message;NativeBoard.rejected=scope;NativeSceneStart.overlaySuppressed=true;NativeSceneStart.frame=NativeSceneStart.visual=null;renderNotice('Native 2D 대체 표시 · '+error.message,true);return sourceNativeBoardDraw();}
 };

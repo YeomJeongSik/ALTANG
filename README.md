@@ -42,6 +42,8 @@ cmake --build --preset cpu
 
 A·B의 작업 경계와 게임 데이터는 [공통 개발 규격](document/공통_개발_규격.md)을 참고합니다.
 
+최신 Scene·사용자 Surface의 Native 2D 지원은 [039h 기록](document/039h_Scene_재질_Native2D_보완.md), 모드·피해 집계는 [A API 연결 잔여](document/A_API_연결_잔여.md)를 참고합니다.
+
 039g의 복구·HUD·Rig·2D·전송 지원과 잔여 범위는 [039g 기록](document/039g_복구_HUD_Rig_전송_보완.md)을 참고합니다.
 
 현재 Web UI와 Native 연결의 지원 범위는 [039f 대응표](document/039f_복구_모드_예제_39a_대응.md)를 참고합니다. 일반 게임은 쉬움·보통·어려움, 재질 실험은 아군 1~10개와 적군 2개를 지원합니다. 재질 실험에서 보관한 일반 전투로 돌아오면 일시정지 상태로 복원합니다.

@@ -149,7 +149,7 @@ const NativeSceneGameBindings={
       if(high?.kind!=='Mesh'||medium?.kind!=='Mesh'||EditorContractCore.canonical(high.data.slots.map(s=>s.id))!==EditorContractCore.canonical(medium.data.slots.map(s=>s.id)))throw Error('NATIVE_SCENE_BINDINGS_MESH_LAYOUT');
       const bindings=high.data.slots.map(s=>{
         const value=EditorMaterials.material(project,component.materialAssignments[s.id]||project.engineSettings.defaultMaterialRef);
-        if(value.bundle.sourceKind!=='Graph'||!['MM_Unlit','MM_StandardPBR'].includes(value.masterId)||value.masterId==='MM_Unlit'&&value.bundle.renderSettings.mode!=='Opaque')throw Error('NATIVE_SCENE_BINDINGS_MATERIAL_PROFILE · '+entry.object.name);
+        if(!(value.bundle.sourceKind==='Graph'&&['MM_Unlit','MM_StandardPBR'].includes(value.masterId)&&!(value.masterId==='MM_Unlit'&&value.bundle.renderSettings.mode!=='Opaque'))&&!NativeSurface.supported(value))throw Error('NATIVE_SCENE_BINDINGS_MATERIAL_PROFILE · '+entry.object.name);
         return {slot:s.id,material:value};
       });
       return {high,medium,model,bindings};

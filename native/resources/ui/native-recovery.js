@@ -71,7 +71,7 @@ const NativeRecovery=globalThis.NativeRecovery={
     if(this.busy||NativeIO.pending||editorIO.busy||SceneWorkspace.importBusy)throw Error('NATIVE_RECOVERY_BUSY');this.busy=true;
     try{
       const frame=NativeHost.call({op:'graphics-recover'});if(game?.nativeBaseline&&frame.generation===game.nativeGeneration)game.applyNativeFrame(frame,{force:true});
-      NativeBattleVisual.key='';NativeBattleVisual.current=null;NativeSceneStart.key='';NativeSceneStart.frame=NativeSceneStart.visual=null;NativeUI.game=null;
+      NativeBattleVisual.key='';NativeBattleVisual.current=null;NativeSceneStart.key='';NativeSceneStart.frame=NativeSceneStart.visual=null;NativeUI.game=null;if(typeof NativeBoard!=='undefined')NativeBoard.rejected='';NativeSceneStart.overlaySuppressed=false;
       if(renderer3D){renderer3D.nativeKey='';renderer3D.nativeFrame=renderer3D.nativeUploadedFrame=null;renderer3D.nativeSize='';}
       this.failed=false;boardDirty=true;renderSnap=true;lastFrame=null;projectStatus('그래픽 자원 복구 완료 · 전투 일시정지 유지');return frame;
     }catch(error){this.failed=true;projectStatus('그래픽 복구 실패 · 프로젝트 저장으로 미적용 입력 보존 가능 · '+error.message);throw error;}

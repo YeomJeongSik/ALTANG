@@ -1,14 +1,15 @@
 'use strict';
 const NativeBattleVisual={
-  identities:new WeakMap(),serial:0,encoded:new WeakMap(),pickCache:new WeakMap(),skyboxes:new WeakMap(),key:'',current:null,
+  identities:new WeakMap(),serial:0,encoded:new WeakMap(),encoded2D:new WeakMap(),pickCache:new WeakMap(),skyboxes:new WeakMap(),key:'',current:null,
   identity(value){if(!value)return 0;if(!this.identities.has(value))this.identities.set(value,++this.serial);return this.identities.get(value);},
-  material(material,unit={mat:'field'}){
+  material(material,unit={mat:'field'},native2D=false){
     if(material.masterId==='legacy'){
       const field=unit.mat==='field',color=Render3D.rgb(field?'#d3bc9c':COLORS[unit.mat||'none'][1]);
       return {masterId:'legacy',color,wood:field,specular:field ? .08 : unit.mat==='rock' ? .06 : unit.mat==='glass' ? .55 : .32,
         shininess:field?12:unit.mat==='rock'?10:unit.mat==='glass'?110:72,reflection:field ? .03 : unit.mat==='rock' ? .04 : unit.mat==='glass' ? .32 : .18,
         emission:unit.mat==='fire'?color.slice(0,3).map(v=>v*.05):[0,0,0]};
     }
+    if(native2D){const value=NativeSurface.encode(material);this.encoded2D.set(material,value);return {...value.row,castShadow:false};}
     if(!NativePreview.supported(material))throw Error('BATTLE_MATERIAL_WEB_PROFILE');
     let value=this.encoded.get(material);if(!value){value=NativeSceneStart.material(material);this.encoded.set(material,value);}
     return {...value.row,castShadow:material.bundle.extensions.alkkagiEditor.shadow.castShadow};
@@ -26,14 +27,14 @@ const NativeBattleVisual={
   },
   prepare(game,visual={},overlay=false){
     const materials=visual.materials||sceneMaterials(),key=[game.nativeGeneration,editorDB.generation,editorDB.revision,editorRuntime.revision,
-      this.identity(materials),overlay,game.s.units.map(u=>[u.id,u.mat,u.boss,u.side,u.number].join(':')).join(';')].join('|');
+      this.identity(materials),overlay,!!visual.native2D,game.s.units.map(u=>[u.id,u.mat,u.boss,u.side,u.number].join(':')).join(';')].join('|');
     if(this.key===key)return this.current;
     const linked=this.linked(game,materials),plan=materials.visualPlan,meshes=new Map(),images=new Map(),descriptors=new Map();
     const encode=(descriptor,material,unit,medium=false)=>{
       const model=descriptor?Array.from(descriptor.mainModel):Render3D.identity();
       if(!descriptor&&unit.mat==='field'){model[0]=4.32;model[5]=.18;model[10]=2.52;}
       const bindings=descriptor?.bindings||[{slot:'Surface',material}],rows=bindings.map(binding=>{
-        const row=this.material(binding.material,unit),encoded=this.encoded.get(binding.material);for(const image of encoded?.images||[])images.set(image.id,image);return row;
+        const row=this.material(binding.material,unit,visual.native2D),encoded=(visual.native2D?this.encoded2D:this.encoded).get(binding.material);for(const image of encoded?.images||[])images.set(image.id,image);return row;
       });
       if(descriptor)meshes.set(descriptor.mainMesh.metadata.payloadSHA256,descriptor.mainMesh);
       return {...(descriptor?{mesh:descriptor.mainMesh.metadata.payloadSHA256}:{geometry:unit.mat==='field'?'field':medium?'stoneMedium':'stone'}),model,
@@ -122,6 +123,7 @@ const NativeBattleVisual={
   pick2D(game,point){
     const frame=NativeSceneStart.frame,data=NativeSceneStart.visual;
     if(!frame||frame.generation!==game.nativeGeneration)return [...game.s.units].reverse().find(u=>Math.hypot(point.x-u.x,point.y-u.y)<=u.r)||null;
+    if(frame.surfaceCount!==undefined){const top=[...game.s.units].reverse().find(u=>!frame.models[String(u.id)]&&Math.hypot(point.x-u.x,point.y-u.y)<=u.r);if(top)return top;}
     const ray={origin:[(point.x-480)*.01,1000,(point.y-300)*.01],direction:[0,-1,0]};let best=Infinity,selected=null;
     for(const unit of game.s.units){
       const matrix=frame.models[String(unit.id)],descriptor=data.descriptors.get(unit.id)?.[frame.lods[String(unit.id)]?'medium':'high'];

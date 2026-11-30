@@ -1,5 +1,7 @@
 # 039g 복구·HUD·Rig·전송 보완
 
+후속 Native 2D 지원은 [039h 기록](039h_Scene_재질_Native2D_보완.md), A 의존 기능은 [A API 연결 잔여](A_API_연결_잔여.md)를 따른다.
+
 - 기준: 039f `7c7c509`, 2026-11-30. B의 저장·표시·렌더 연결을 수정했음.
 - PublishRule.md와 A의 `game/`, 고정 `reference/web/prototype.html`을 보존했음. Web UI 구성과 레이아웃을 유지했음.
 - 일반 시작값은 사용자 결정에 따라 현재 A 기준을 유지함. 적 HP 100, X 360·480·600, 아군 Y 440·적군 Y 160임.

@@ -18,7 +18,7 @@ RenderStats renderStats();
 RenderPeaks renderPeaks();
 class Program {
 public:
-    Program(std::string_view vertex,std::string_view fragment,std::string_view layout="Surface");
+    Program(std::string_view vertex,std::string_view fragment,std::string_view layout="Surface",const Json& parameters=Json::object());
     ~Program();
     Program(const Program&)=delete; Program& operator=(const Program&)=delete;
     GLuint id() const {return id_;}
@@ -28,7 +28,7 @@ private:
     friend class Renderer;struct PendingLink{};
     Program(std::string_view vertex,std::string_view fragment,PendingLink);
     static std::unique_ptr<Program> prepare(std::string_view vertex,std::string_view fragment);
-    void finishLink(std::string_view layout);
+    void finishLink(std::string_view layout,const Json& parameters=Json::object());
     GLuint id_{};Json reflection_;std::map<std::string,GLint,std::less<>> uniforms_;
 };
 class Mesh {
@@ -79,14 +79,16 @@ public:explicit EnvironmentTexture(const EnvironmentData& data);~EnvironmentText
 private:GLuint id_{};std::size_t bytes_{};
 };
 struct EnvironmentView{const EnvironmentTexture* texture{};float rotation{},exposure{};};
+struct SurfaceParameter {std::string name;GLenum type{};GLint integer{};std::vector<float> value;std::shared_ptr<const Texture> image;bool normal{};};
 struct Surface {
+    std::vector<SurfaceParameter> parameters;
     std::array<std::shared_ptr<const Texture>,7> images;
     glm::vec4 color{.35f,.65f,.85f,1};
     glm::vec3 emission{0};float metallic{},roughness{.5f},ao{1},normalStrength{1},heightScale{},heightBias{},cutoff{.5f};
     glm::vec2 tiling{1},offset{0};
-    AlphaMode alpha{AlphaMode::Opaque};bool pbr{true},checker{},mip{true},flipGreen{},doubleSided{true},legacy{},wood{};float specular{.32f},shininess{72},reflection{.16f};
+    AlphaMode alpha{AlphaMode::Opaque};bool generic{},pbr{true},checker{},mip{true},flipGreen{},doubleSided{true},legacy{},wood{};float specular{.32f},shininess{72},reflection{.16f};
 };
-struct EffectBatch{std::span<const EffectVertex> vertices;bool clipField{},additive{},depth{true},surfaceOffset{};};
+struct EffectBatch{std::span<const EffectVertex> vertices;bool clipField{},additive{},depth{true},surfaceOffset{},painterOrder{},beforeMeshes{};};
 struct RenderItem {const Mesh* mesh{};glm::mat4 model{1};Surface surface;const Program* program{};std::optional<std::uint32_t> materialSlot;const Mesh* shadowMesh{};bool visible{true},castShadow{true},wire{};std::optional<glm::mat3> normalMatrix;float modelParity{};std::optional<std::array<glm::vec3,2>> worldBounds;};
 struct SubmissionStats{std::size_t draws{},viewUpdates{},textureBinds{};};
 class Renderer {

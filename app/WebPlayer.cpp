@@ -300,7 +300,7 @@ struct State:std::enable_shared_from_this<State> {
             commands.take();if(battleStarted)applyBattleCommand(battle,BattleCommand::Pause);
             if(op=="graphics-recover"){ensureScene();scene->recover();}return snapshot();
         }
-        if(op=="view-2d"){ensureScene();const auto output=pixelDestination(request);return finishPixels(scene->board2D(snapshot(),request,output),output);}
+        if(op=="view-2d"){if(request.contains("generation")&&request.at("generation")!=commands.generation())throw std::runtime_error("BATTLE_VISUAL_STALE");ensureScene();const auto output=pixelDestination(request);auto frame=snapshot();auto reply=finishPixels(scene->board2D(frame,request,output),output);reply["battleFrame"]=std::move(frame);return reply;}
         if(op=="rig-preview"){auto model=assets.model(request.at("id").get<std::string>());if(request.contains("sourceSHA256")&&request.at("sourceSHA256")!=model->sourceSHA256)throw std::runtime_error("RIG_SOURCE_MISMATCH");ensureScene();const auto output=pixelDestination(request);return finishPixels(scene->rigPreview(std::move(model),request,output),output);}
         if(op=="battle-visual"){
             if(request.at("generation")!=commands.generation()||!battleStarted)throw std::runtime_error("BATTLE_VISUAL_STALE");

@@ -55,6 +55,13 @@ struct BaselineScene::Impl {
         for(const auto& [id,uniform]:compiled.parameters){(void)uniform;require(id=="MM_Unlit_color","NATIVE_BASELINE_PARAMETER_UNSUPPORTED");}
         auto program=std::make_shared<Program>(compiled.vertex,compiled.fragment);validatedProgram=program;validatedSignature=signature;return program;
     }
+    std::map<std::string,std::weak_ptr<Program>> surfacePrograms;
+    std::shared_ptr<Program> surfaceProgram(const Json& row){
+        const auto abi=surfaceParameterABI(row.at("parameters"));const auto& source=row.at("program");const auto key=sha256(canonical(Json::array({source,abi})));
+        if(auto found=surfacePrograms.find(key);found!=surfacePrograms.end())if(auto program=found->second.lock())return program;
+        std::erase_if(surfacePrograms,[](const auto& pair){return pair.second.expired();});require(surfacePrograms.size()<128,"SURFACE_PROGRAM_LIMIT");
+        auto program=std::make_shared<Program>(source.at("vertex").get_ref<const std::string&>(),source.at("fragment").get_ref<const std::string&>(),"Surface",abi);surfacePrograms[key]=program;return program;
+    }
     std::unique_ptr<RenderTarget> boardTarget;std::unique_ptr<NativeText2D> boardText;std::string boardAtlas;std::vector<EffectVertex> boardGeometry;
     std::unique_ptr<RenderTarget> target;
     std::shared_ptr<Mesh> stone,stoneMedium,field,proceduralField;
@@ -124,8 +131,9 @@ void BaselineScene::setBindings(const Json& definition,std::shared_ptr<const Env
             Surface material;material.pbr=false;for(int c=0;c<3;++c){const double n=color[c].get<double>();require(std::isfinite(n)&&n>=0&&n<=1,"SCENE_SLOT_COLOR");material.color[c]=float(n);}
             std::shared_ptr<Program> program;
             if(!materials.empty()){
-                const auto& row=materials[i];const auto master=row.at("masterId").get<std::string>();require(master=="MM_Unlit"||master=="MM_StandardPBR"||visual&&master=="legacy","SCENE_MATERIAL_PROFILE");
-                if(master=="legacy"){material=readSurface(row.at("color"));material.legacy=true;material.wood=row.value("wood",false);material.specular=row.value("specular",.32f);material.shininess=row.value("shininess",72.f);material.reflection=row.value("reflection",.18f);if(row.contains("emission"))for(int c=0;c<3;c++)material.emission[c]=row.at("emission")[c].get<float>();}
+                const auto& row=materials[i];const auto master=row.at("masterId").get<std::string>();require(master=="MM_Unlit"||master=="MM_StandardPBR"||master=="native-surface"||visual&&master=="legacy","SCENE_MATERIAL_PROFILE");
+                if(master=="native-surface"){program=impl_->surfaceProgram(row);material=customSurface(row.at("parameters"),row.at("settings"),images);}
+                else if(master=="legacy"){material=readSurface(row.at("color"));material.legacy=true;material.wood=row.value("wood",false);material.specular=row.value("specular",.32f);material.shininess=row.value("shininess",72.f);material.reflection=row.value("reflection",.18f);if(row.contains("emission"))for(int c=0;c<3;c++)material.emission[c]=row.at("emission")[c].get<float>();}
                 else{if(row.contains("graph"))program=impl_->graphProgram(row.at("graph"),master);material=master=="MM_StandardPBR"?pbrSurface(row.at("values"),row.at("settings"),images):readSurface(row.at("values").at("MM_Unlit_color"));
                     if(master=="MM_Unlit"){require(row.at("settings").at("mode")=="Opaque","SCENE_UNLIT_MODE");material.doubleSided=row.at("settings").at("doubleSided").get<bool>();}}
             }
@@ -297,14 +305,28 @@ Json BaselineScene::board2D(Json state,const Json& request,std::span<std::uint8_
     const int width=request.at("width"),height=request.at("height");require(width>=64&&height>=64&&width<=1920&&height<=1080,"NATIVE_2D_SIZE");
     const auto& v=request.at("viewport");const double scale=v.at("scale"),x=v.at("x"),y=v.at("y");
     auto view=game2DView(width,height,scale,x,y,linearColor(request.at("background").get<std::string>()));
+    view.ambient=p.lighting.ambient;view.direction=p.lighting.direction;view.directionColor=p.lighting.directionColor;view.pointPosition=p.lighting.pointPosition;view.pointColor=p.lighting.pointColor;view.pointRange=p.lighting.pointRange;
+    const BattleGraphics graphics(request.value("graphics",Json::object()),request.value("reduced",false));view.textureQuality=graphics.view.textureQuality;view.mipDistance=graphics.view.mipDistance;view.time=float(state.value("clock",0.));
     const auto& presentation=request.at("presentation");require(presentation.dump().size()<65536,"NATIVE_2D_PRESENTATION");state["nativeView"]=presentation;
+    const auto ids=request.value("surfaceIds",Json::array());require(ids.is_array()&&ids.size()<=20,"NATIVE_2D_SURFACES");std::set<std::uint64_t> surfaces;for(const auto& id:ids){require(id.is_number_unsigned()||id.is_number_integer(),"NATIVE_2D_SURFACE_ID");const auto value=id.get<std::uint64_t>();require(value>0&&surfaces.insert(value).second,"NATIVE_2D_SURFACE_ID");}
+    std::vector<RenderItem> items;auto append=[&](const Impl::Bound& bound,const glm::mat4& model){for(std::size_t slot=0;slot<bound.surfaces.size();++slot){RenderItem item{bound.mesh.get(),model,bound.surfaces[slot],bound.programs[slot].get(),static_cast<std::uint32_t>(slot)};item.castShadow=false;items.push_back(std::move(item));}};
+    if(request.value("fieldSurface",false)){require(bool(p.visualField),"NATIVE_2D_FIELD");append(*p.visualField,p.visualField->model);}
+    p.models=Json::object();p.lodsUsed=Json::object();std::size_t rendered=0;
+    for(auto& unit:state["units"]){const auto number=unit.at("id").get<std::uint64_t>();const auto id=std::to_string(number);unit["nativeSurface"]=surfaces.contains(number);if(!surfaces.contains(number))continue;
+        const auto found=p.visualStones.find(id);require(found!=p.visualStones.end(),"NATIVE_2D_SURFACE_MISSING");const auto& high=found->second;
+        const glm::mat4 model=(high.sceneModel?glm::translate(glm::mat4(1),gameWorld(unit.at("x"),unit.at("y")))*stoneDeformation(unit,graphics.reduced):stoneModel(unit,graphics.reduced))*high.model;
+        const bool low=high.medium&&lowStone(projectedStoneDiameter(view,width,height,model),height,p.geometryLods[id],unit.at("id")==state.at("actorId"),graphics.lod);p.geometryLods[id]=low;
+        append(low?*high.medium:high,model);p.models[id]=std::vector<float>(glm::value_ptr(model),glm::value_ptr(model)+16);p.lodsUsed[id]=low;++rendered;
+    }require(rendered==surfaces.size(),"NATIVE_2D_SURFACE_STALE");
     std::vector<EffectSample> events;for(const auto& e:state.at("effects"))events.push_back({&e,state.at("effectAges").value(std::to_string(e.value("nativeSequence",0ull)),0.)});
-    p.boardGeometry=game2DGeometry(state,events,request.value("reduced",false),state.at("presentation").value("active",false),std::move(p.boardGeometry),scale);
-    if(!p.boardTarget||p.boardTarget->width()!=width||p.boardTarget->height()!=height)p.boardTarget=p.renderer.prepareTarget(width,height);
-    const auto geometry=Clock::now();const std::array<EffectBatch,1> batches{{{p.boardGeometry,false,false,false}}};p.renderer.render(*p.boardTarget,{},view,batches);
+    p.boardGeometry=game2DGeometry(state,events,graphics.reduced,state.at("presentation").value("active",false),std::move(p.boardGeometry),scale);
+    GLint maximum=1;glGetIntegerv(GL_MAX_SAMPLES,&maximum);int samples=graphics.samples;while(samples>maximum&&samples>1)samples/=2;
+    if(!p.boardTarget||p.boardTarget->width()!=width||p.boardTarget->height()!=height||p.boardTarget->samples()!=samples)p.boardTarget=p.renderer.prepareTarget(width,height,ResourceDomain::Game,samples);
+    const auto geometry=Clock::now();const std::span<const EffectVertex> vertices(p.boardGeometry);const auto background=game2DBackgroundVertices();
+    const std::array<EffectBatch,2> batches{{{vertices.first(background),false,false,false,false,true,true},{vertices.subspan(background),false,false,false,false,true,false}}};p.renderer.render(*p.boardTarget,items,view,batches);
     if(!p.boardText)p.boardText=std::make_unique<NativeText2D>(p.resources/"fonts/Pretendard-Regular.otf");
     auto text=p.boardText->prepare(request.at("labels"),p.boardAtlas);p.renderer.composeUI(*p.boardTarget,view,text.vertices,text.key,text.height,text.pixels,text.patch.baseKey.empty()?nullptr:&text.patch);p.boardAtlas=text.key;
-    const auto drawn=Clock::now();Json reply={{"ok",true},{"width",width},{"height",height},{"backend","OpenGL 2D / DirectWrite"},{"atlasPatch",!text.patch.baseKey.empty()},{"vertices",p.boardGeometry.size()}};p.readPreview(*p.boardTarget,reply,output);
+    const auto drawn=Clock::now();Json reply={{"ok",true},{"width",width},{"height",height},{"backend","OpenGL 2D / DirectWrite"},{"atlasPatch",!text.patch.baseKey.empty()},{"vertices",p.boardGeometry.size()},{"models",p.models},{"lods",p.lodsUsed},{"generation",state.at("generation")},{"revision",state.at("revision")},{"surfaceCount",rendered},{"samples",samples}};p.readPreview(*p.boardTarget,reply,output);
     const auto end=Clock::now();auto ms=[](auto duration){return std::chrono::duration<double,std::milli>(duration).count();};reply["timings"]={{"geometry",ms(geometry-start)},{"drawAndText",ms(drawn-geometry)},{"readback",ms(end-drawn)}};return reply;
 }
 }
