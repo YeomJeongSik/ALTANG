@@ -10,6 +10,13 @@ def patch(text):
         return source.replace(old,new,1)
 
     def renderer(source):
+        source=replace(source,'supported=gl.getInternalformatParameter(gl.RENDERBUFFER,gl.RGBA8,gl.SAMPLES)||[]',
+            'supported=limit>1?(this.nativeSampleCounts??=gl.getInternalformatParameter(gl.RENDERBUFFER,gl.RGBA8,gl.SAMPLES)||[]):[]')
+        source=replace(source,'markLost(){this.contextGeneration=',
+            'markLost(){this.nativeSampleCounts=null;this.contextGeneration=')
+        source=replace(source,'targetBytes(t){return t?', 'targetBytes(t){return t&&!t.nativeOnly?')
+        source=replace(source,'if(this.target){this.canvas.width=this.target.w;this.canvas.height=this.target.h;}',
+            'if(this.target){if(this.canvas.width!==this.target.w)this.canvas.width=this.target.w;if(this.canvas.height!==this.target.h)this.canvas.height=this.target.h;}')
         source=replace(source,'  projectedDiameter(u){',
             "  displaySize(){return this.nativeVisualState&&!this.previewActive&&!globalThis.SceneWorkspace?.enabled?{w:this.canvas.width,h:this.canvas.height}:this.target||{w:this.canvas.width,h:this.canvas.height};}\n  projectedDiameter(u){")
         source=replace(source,'if(!this.vp||!this.target)return Infinity;',
@@ -29,6 +36,18 @@ def patch(text):
         return source
 
     def engine(source):
+        source=replace(source,"const p=editorPreview;if(!p.host||!p.active||document.hidden||activeTab!==3||renderer3D?.lost)return false;",
+            "const p=editorPreview;if(!p.host||!p.active||document.hidden||activeTab!==3||renderer3D?.lost)return false;const started=performance.now(),frameGap=p.visitedAt==null?null:started-p.visitedAt;p.visitedAt=started;")
+        source=replace(source,'const begin=performance.now();if(!renderer3D.drawPreview(',
+            'const begin=performance.now();renderer3D.nativePreviewTimings=null;if(!renderer3D.drawPreview(')
+        source=replace(source,"if(desc.material){const key=renderer3D.materialProgram(desc.material)+'|'",
+            "if(desc.material&&!NativePreview.prepare(desc.material)){const key=renderer3D.materialProgram(desc.material)+'|'")
+        source=replace(source,'p.cpuMs=performance.now()-begin;p.draws++;',
+            'const finished=performance.now();p.timings={prepareMs:begin-started,drawMs:finished-begin,totalMs:finished-started,frameGapMs:frameGap,...renderer3D.nativePreviewTimings};p.cpuMs=p.timings.totalMs;p.draws++;')
+        source=replace(source,"(memory.previewTarget/1048576).toFixed(2)+' MiB · CPU '",
+            "((memory.previewTarget+(memory.nativePreviewTexture||0))/1048576).toFixed(2)+' MiB (Web target) · CPU 전체 '")
+        source=replace(source,"const stats=renderer3D.frameStats,memory=renderer3D.memory();previewStatus(",
+            "const stats=renderer3D.frameStats,memory=renderer3D.memory();p.host.title='준비 '+p.timings.prepareMs.toFixed(2)+' ms / Draw '+p.timings.drawMs.toFixed(2)+' ms / RPC '+(p.timings.rpcMs??0).toFixed(2)+' ms / 복사 '+(p.timings.copyMs??0).toFixed(2)+' ms / 업로드 제출 '+(p.timings.uploadMs??0).toFixed(2)+' ms / 화면 복사 제출 '+(p.timings.presentMs??0).toFixed(2)+' ms / 처리 간격 '+(frameGap==null?'—':frameGap.toFixed(2)+' ms')+'. CPU 전체는 준비·Draw 호출을 포함하며 GPU 완료·모니터 표시 시간은 아닙니다.';previewStatus(")
         source=replace(source,'renderer3D.hasTarget?renderer3D:null,mesh=',
             '((renderer3D.nativeVisualState&&!renderer3D.previewActive&&!inScene)||renderer3D.hasTarget)?renderer3D:null,mesh=')
         source=replace(source,'const limits=v?.lodThresholds(),meta=',

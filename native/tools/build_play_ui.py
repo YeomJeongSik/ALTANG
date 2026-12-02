@@ -74,9 +74,11 @@ class NativeBaselineView extends Render3D.View {
   if(!this.rect||this.rect.height<=0){const rect=this.canvas.getBoundingClientRect();this.layout(rect.width>0&&rect.height>0?rect:{left:0,top:0,width:this.canvas.width,height:this.canvas.height},[]);}
   const scale=Math.min(1,1920/this.canvas.width,1080/this.canvas.height),width=Math.max(64,Math.floor(this.canvas.width*scale)),height=Math.max(64,Math.floor(this.canvas.height*scale));
   this.nativeCameraSize=[width,height];this.prepareCamera(game,visual);
-  const key=[width,height,data.key,game.nativeRevision,JSON.stringify(appliedGraphics),visual.background,!!visual.reduced,!!visual.snap,JSON.stringify(this.nativeCamera)].join('|');
-  const rendered=this.nativeKey!==key;
-  if(rendered){this.nativeFrame=nativeFrame(width,height,'3d',false,{...visual,camera:this.nativeCamera,pixelDestination:this.nativeFrame?.pixels});this.nativeKey=key;}
+  const scope=[width,height,this.contextGeneration,data.key,JSON.stringify(appliedGraphics),visual.background,!!visual.reduced,!!visual.snap,JSON.stringify(this.nativeCamera),NativeInput.sequence,game.s.phase,game.s.paused,game.s.stage,game.s.round,game.s.cursor,game.s.actorId,game.s.units.map(u=>u.id+':'+u.hp).join(';')].join('|');
+  const key=scope+'|'+game.nativeRevision,now=performance.now();
+  // Limit readback to 60 Hz; commands, camera and scope changes bypass the interval.
+  const rendered=this.nativeKey!==key&&(!this.nativeKey||!this.nativeFrame||this.nativeScope!==scope||now-(this.nativeRenderedAt??-Infinity)>=1000/60);
+  if(rendered){this.nativeFrame=nativeFrame(width,height,'3d',false,{...visual,camera:this.nativeCamera,pixelDestination:this.nativeFrame?.pixels});this.nativeKey=key;this.nativeScope=scope;this.nativeRenderedAt=now;}
   const stateStart=performance.now(),frame=this.nativeFrame,gl=this.gl,{read,draw,active,texture,pbo,scissor,unpack}=NativePreview.capture(this);
   gl.activeTexture(gl.TEXTURE0);
   try{
@@ -92,7 +94,7 @@ class NativeBaselineView extends Render3D.View {
    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,null);gl.disable(gl.SCISSOR_TEST);NativePreview.initializeOutput(gl);
    gl.blitFramebuffer(0,height,width,0,0,0,this.canvas.width,this.canvas.height,gl.COLOR_BUFFER_BIT,gl.LINEAR);
    NativePreview.checkError(this,changed,'Native presentation failed');this.nativeSize=width+'x'+height;this.nativeUploadedFrame=frame;
-   this.nativeTimings={...frame.timings,rendered,frameAgeMs:performance.now()-frame.receivedAt,transferredBytes:rendered?frame.timings.bytes:0,uploadedBytes:uploadedFrame?frame.timings.bytes:0,stateMs:uploadStart-stateStart,uploadMs:uploaded-uploadStart,presentMs:performance.now()-uploaded};
+   this.nativeTimings={...frame.timings,rendered,deferred:this.nativeKey!==key,frameAgeMs:performance.now()-frame.receivedAt,transferredBytes:rendered?frame.timings.bytes:0,uploadedBytes:uploadedFrame?frame.timings.bytes:0,stateMs:uploadStart-stateStart,uploadMs:uploaded-uploadStart,presentMs:performance.now()-uploaded};
    this.gpuMs=frame.timings?.gpuMs??null;this.gpuStatus=this.gpuMs===null?'Native GPU 측정 대기':'Native OpenGL';
    this.view=new Float32Array(frame.view);this.projection=new Float32Array(frame.projection);this.vp=new Float32Array(frame.vp);this.invVP=new Float32Array(frame.invVP);this.eye=frame.eye;this.right=frame.right;this.up=frame.up;this.frustum=this.clipPlanes();
    this.debugMode=visual?.debugMode||null;this.wireColor=[.9,.95,.9];

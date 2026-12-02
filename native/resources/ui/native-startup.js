@@ -301,6 +301,17 @@ async function verifyNativePresentation(){
       if(Math.hypot(...eye.map((n,i)=>n-view.eye[i]))>1e-4)throw Error('Native camera completion discontinuity');
       debugEnabled=true;renderDebug();
       if($('debug-counts').textContent.includes('—')||$('debug-render').textContent.startsWith('2D'))throw Error('Native diagnostics use Web target');
+      const size=[view.canvas.width,view.canvas.height],material=EditorMaterials.material(editorDB.snapshot,{kind:'Master',id:'MM_Unlit'});
+      view.beginPreview();
+      try{
+        view.resize(128,96,1);view.drawPreview({material});const pixels=view.nativePreviewFrame.pixels;
+        view.drawPreview({material,yaw:.8});
+        if(!view.target.nativeOnly||view.canvas.width!==size[0]||view.canvas.height!==size[1])throw Error('Native Preview allocated or resized Web output');
+        if(view.nativePreviewFrame.pixels!==pixels)throw Error('Native Preview pixel owner not reused');
+        const memory=view.memory();if(memory.previewTarget!==0||memory.nativePreviewTexture!==128*96*4||memory.nativeGpu<=0)throw Error('Native Preview memory domains missing');
+        view.drawPreview({material:null});if(view.target.nativeOnly||!view.target.frame)throw Error('Preview Web fallback missing');
+      }finally{view.endPreview();}
+      if(view.canvas.width!==size[0]||view.canvas.height!==size[1])throw Error('Preview return size differs');
     }finally{game.s.phase=phase;debugEnabled=debug;NativeViewTransition.cancel();renderGame();}
   }finally{await setRendererMode('2d');projectEngine.start(animationFrame);}
 }

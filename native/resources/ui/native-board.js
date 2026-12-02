@@ -16,11 +16,16 @@ const NativeBoard={
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
     const actor=game.actor(),viewport=visibleBoardViewport(width,height,ratio*scale);
     const aim=actor&&!bossDirector&&['prepare','aim','ai'].includes(game.s.phase)?aimUncertainty(game,actor,game.s.power):null;
-    const frame=NativeHost.call({op:'view-2d',generation:game.nativeGeneration,surfaceIds,fieldSurface,graphics:appliedGraphics,width,height,viewport,labels:this.labels(game),background:playBackground(),reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,presentation:{magneticFields:game.magneticFields(),aim,abilityRadius:actor?game.abilityRadius(actor):0}});
+    const background=playBackground(),reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const scope=JSON.stringify([data.key,w,h,width,height,viewport,appliedGraphics,background,reduced,NativeInput.sequence,game.s.phase,game.s.paused,game.s.stage,game.s.round,game.s.cursor,game.s.actorId,game.s.units.map(u=>[u.id,u.hp])]),now=performance.now();
+    const rendered=!NativeSceneStart.frame||!this.last||this.scope!==scope||now-(this.renderedAt??-Infinity)>=1000/60;
+    const frame=rendered?NativeHost.call({op:'view-2d',generation:game.nativeGeneration,surfaceIds,fieldSurface,graphics:appliedGraphics,width,height,viewport,labels:this.labels(game),background,reduced,presentation:{magneticFields:game.magneticFields(),aim,abilityRadius:actor?game.abilityRadius(actor):0}}):this.last;
+    if(rendered){this.scope=scope;this.renderedAt=now;}
     if(frame.battleFrame&&game.applyNativeFrame(frame.battleFrame)){updateSounds();NativeBattleAudio.sync(game);NativeUI.refresh(game);}
     NativeSceneStart.overlaySuppressed=false;this.rejected="";
     NativeSceneStart.frame=frame;NativeSceneStart.visual=data;
-    if(!this.image||this.image.width!==width||this.image.height!==height)this.image=new ImageData(width,height);NativePixels.read(frame,this.image.data);
+    if(!this.image||this.image.width!==width||this.image.height!==height)this.image=new ImageData(width,height);if(rendered)NativePixels.read(frame,this.image.data);
+    this.timings={rendered,transferredBytes:rendered?width*height*4:0,ageMs:performance.now()-this.renderedAt};
     if(w===width&&h===height){ctx.setTransform(1,0,0,1,0,0);ctx.putImageData(this.image,0,0);this.last=frame;return;}
     this.canvas??=document.createElement('canvas');if(this.canvas.width!==width||this.canvas.height!==height){this.canvas.width=width;this.canvas.height=height;}this.canvas.getContext('2d').putImageData(this.image,0,0);
     ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,w,h);ctx.drawImage(this.canvas,0,0,w,h);this.last=frame;
