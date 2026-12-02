@@ -1,4 +1,12 @@
 'use strict';
+const NativeFramePacer={
+  take(state,now,urgent=false){
+    const interval=1000/60;
+    if(urgent||state.nextFrameAt==null||now<(state.frameClock??-Infinity)){state.nextFrameAt=now+interval;state.frameClock=now;return true;}
+    state.frameClock=now;if(now<state.nextFrameAt)return false;
+    state.nextFrameAt+=(Math.floor((now-state.nextFrameAt)/interval)+1)*interval;return true;
+  }
+};
 const NativePixels={
   id:0,buffer:null,
   read(frame,destination=null){

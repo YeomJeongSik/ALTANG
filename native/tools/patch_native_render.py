@@ -25,6 +25,9 @@ def patch(text):
         section=source[start:end].replace('this.target.w','size.w').replace('this.target.h','size.h').replace('(this.target?.h||1080)','(this.displaySize()?.h||1080)')
         source=source[:start]+section+source[end:]
         source=replace(source,'buildGeometry(game,visual){','buildGeometry(game,visual,hudOnly=false){')
+        source=replace(source,'status=game?.s?this.statusGeometry(game):[]','status=!hudOnly&&game?.s?this.statusGeometry(game):[]')
+        source=replace(source,"if(actor&&!visual.cinematic&&['prepare','aim','ai'].includes(s.phase))", "if(!hudOnly&&actor&&!visual.cinematic&&['prepare','aim','ai'].includes(s.phase))")
+        source=replace(source,'if(s.shot&&!visual.cinematic&&Math.max(', 'if(!hudOnly&&s.shot&&!visual.cinematic&&Math.max(')
         source=replace(source,'for(const field of game.magneticFields()){','for(const field of hudOnly?[]:game.magneticFields()){')
         source=replace(source,'if(!this.shadow&&this.settings?.shadowSize!==0)this.disk(ground,',
             'if(!hudOnly&&!this.shadow&&this.settings?.shadowSize!==0)this.disk(ground,')

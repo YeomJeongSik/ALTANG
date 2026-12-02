@@ -13,12 +13,12 @@ const NativeBoard={
     const data=NativeBattleVisual.prepare(game,{materials,native2D:true});if(data.error)throw data.error;
     const surfaceIds=game.s.units.filter(u=>data.descriptors.get(u.id)?.high||materials.unit(u).masterId!=="legacy").map(u=>u.id),fieldSurface=!!data.field||materials.field.masterId!=="legacy";
     const rect=canvas.getBoundingClientRect(),ratio=devicePixelRatio||1,w=Math.max(64,Math.round(rect.width*ratio)),h=Math.max(64,Math.round(rect.height*ratio)),scale=Math.min(1,1920/w,1080/h),width=Math.max(64,Math.floor(w*scale)),height=Math.max(64,Math.floor(h*scale));
-    if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+    if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;this.presentedFrame=null;}
     const actor=game.actor(),viewport=visibleBoardViewport(width,height,ratio*scale);
     const aim=actor&&!bossDirector&&['prepare','aim','ai'].includes(game.s.phase)?aimUncertainty(game,actor,game.s.power):null;
     const background=playBackground(),reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
     const scope=JSON.stringify([data.key,w,h,width,height,viewport,appliedGraphics,background,reduced,NativeInput.sequence,game.s.phase,game.s.paused,game.s.stage,game.s.round,game.s.cursor,game.s.actorId,game.s.units.map(u=>[u.id,u.hp])]),now=performance.now();
-    const rendered=!NativeSceneStart.frame||!this.last||this.scope!==scope||now-(this.renderedAt??-Infinity)>=1000/60;
+    const rendered=NativeFramePacer.take(this,now,!NativeSceneStart.frame||!this.last||this.scope!==scope);
     const frame=rendered?NativeHost.call({op:'view-2d',generation:game.nativeGeneration,surfaceIds,fieldSurface,graphics:appliedGraphics,width,height,viewport,labels:this.labels(game),background,reduced,presentation:{magneticFields:game.magneticFields(),aim,abilityRadius:actor?game.abilityRadius(actor):0}}):this.last;
     if(rendered){this.scope=scope;this.renderedAt=now;}
     if(frame.battleFrame&&game.applyNativeFrame(frame.battleFrame)){updateSounds();NativeBattleAudio.sync(game);NativeUI.refresh(game);}
@@ -26,13 +26,15 @@ const NativeBoard={
     NativeSceneStart.frame=frame;NativeSceneStart.visual=data;
     if(!this.image||this.image.width!==width||this.image.height!==height)this.image=new ImageData(width,height);if(rendered)NativePixels.read(frame,this.image.data);
     this.timings={rendered,transferredBytes:rendered?width*height*4:0,ageMs:performance.now()-this.renderedAt};
+    if(this.presentedFrame===frame){this.timings.submitted=false;this.last=frame;return;}
+    this.timings.submitted=true;this.presentedFrame=frame;
     if(w===width&&h===height){ctx.setTransform(1,0,0,1,0,0);ctx.putImageData(this.image,0,0);this.last=frame;return;}
     this.canvas??=document.createElement('canvas');if(this.canvas.width!==width||this.canvas.height!==height){this.canvas.width=width;this.canvas.height=height;}this.canvas.getContext('2d').putImageData(this.image,0,0);
     ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,w,h);ctx.drawImage(this.canvas,0,0,w,h);this.last=frame;
   }
 };
 drawBoard2D=function(){
-  const fallback=()=>{NativeSceneStart.frame=NativeSceneStart.visual=null;NativeSceneStart.key='';return sourceNativeBoardDraw();};
+  const fallback=()=>{NativeBoard.presentedFrame=null;NativeSceneStart.frame=NativeSceneStart.visual=null;NativeSceneStart.key='';return sourceNativeBoardDraw();};
   if(!game?.nativeBaseline||globalThis.NativeRecovery?.failed)return fallback();
   const materials=sceneMaterials(),scope=[game.nativeGeneration,editorDB.generation,editorDB.revision,editorRuntime.revision,canvas.width,canvas.height,devicePixelRatio,JSON.stringify(appliedGraphics),NativeBattleVisual.identity(materials),game.s.units.map(u=>u.id+':'+u.mat+':'+u.number).join(',')].join('|');
   if(NativeBoard.rejected===scope)return fallback();
@@ -40,3 +42,5 @@ drawBoard2D=function(){
   if(materials.customEffects)return fallback();
   try{return NativeBoard.draw(game,materials);}catch(error){NativeBoard.error=error.message;NativeBoard.rejected=scope;NativeSceneStart.overlaySuppressed=true;NativeSceneStart.frame=NativeSceneStart.visual=null;renderNotice('Native 2D 대체 표시 · '+error.message,true);return fallback();}
 };
+canvas.addEventListener('contextlost',()=>{NativeBoard.presentedFrame=null;});
+canvas.addEventListener('contextrestored',()=>{NativeBoard.presentedFrame=null;boardDirty=true;});

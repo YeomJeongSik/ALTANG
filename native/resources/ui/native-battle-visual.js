@@ -62,13 +62,14 @@ const NativeBattleVisual={
     }catch(error){data.error=error;}
     this.key=key;this.current=data;return data;
   },
-  install(view,game,frame,data){
+  install(view,game,frame,data,display=game){
     if(frame.generation!==game.nativeGeneration||game.s.units.some(u=>frame.models[String(u.id)]?.length!==16))return false;
-    view.nativeVisualState=data;view.visualField=data.field;view.units=game.s.units;view.currentGame=game;view.sceneMaterials=data.materials;view.materialFallback=null;view.bridgeStatus='disabled';view.tagEffects=false;view.materialTime=game.s.clock;
+    view.nativeVisualState=data;view.visualField=data.field;view.units=display.s.units;view.currentGame=game;view.sceneMaterials=data.materials;view.materialFallback=null;view.bridgeStatus='disabled';view.tagEffects=false;view.materialTime=display.s.clock;
     view.unitModels.clear();view.displayMeshes.clear();view.visualDescriptors??=new Map();view.visualDescriptors.clear();
     for(const unit of game.s.units){
       const matrix=new Float32Array(frame.models[String(unit.id)]),descriptor=data.descriptors.get(unit.id)?.[frame.lods[String(unit.id)]?'medium':'high'];
       view.unitModels.set(unit,matrix);view.displayMeshes.set(unit.id,descriptor?.mainCPU||(frame.lods[String(unit.id)]?view.stoneLowCPU:view.stoneCPU));
+      const shown=display.s.units.find(u=>u.id===unit.id);if(shown)view.unitModels.set(shown,matrix);
       if(descriptor)view.visualDescriptors.set(unit.id,{...descriptor,mainLOD:frame.lods[String(unit.id)]?'Medium':'High',mainModel:matrix,mainBounds:SceneProject.bounds({matrix},descriptor.mainMesh.data.bounds)});
     }
     return true;
