@@ -493,6 +493,8 @@ struct State:std::enable_shared_from_this<State> {
             const auto vector=[](const glm::vec3& v){return std::array{v.x,v.y,v.z};};
             Json result={{"ok",true},{"mode",mode},{"width",width},{"height",height},{"generation",frame["generation"]},{"revision",frame["revision"]},{"view",matrix(camera.view)},{"projection",matrix(camera.projection)},{"vp",matrix(vp)},{"invVP",matrix(inverse)},{"eye",vector(camera.eye)},{"right",vector(camera.right)},{"up",vector(camera.up)}};
             const auto readStart=std::chrono::steady_clock::now();
+            result["display"]={{"units",frame.at("units")},{"effects",frame.at("effects")},{"effectAges",frame.at("effectAges")},{"actorId",frame.at("actorId")},{"phase",frame.at("phase")},
+                {"clock",frame.at("clock")},{"teams",frame.at("progression").at("teams")}};
             if(output.empty()){const auto rgba=scene->pixels();result["rgba"]=base64(std::string_view(reinterpret_cast<const char*>(rgba.data()),rgba.size()));}
             else{scene->pixels(output);result["pixelBytes"]=output.size();}
             const auto info=scene->displayInfo();result.update(info);result["timings"]={{"renderMs",std::chrono::duration<double,std::milli>(renderEnd-renderStart).count()},{"readbackMs",std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-readStart).count()},{"gpuMs",info.at("gpuMs")},{"gpuSampleFrame",info.at("gpuSampleFrame")},{"renderFrame",info.at("renderFrame")}};

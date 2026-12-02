@@ -301,6 +301,10 @@ async function verifyNativePresentation(){
       if(Math.hypot(...eye.map((n,i)=>n-view.eye[i]))>1e-4)throw Error('Native camera completion discontinuity');
       debugEnabled=true;renderDebug();
       if($('debug-counts').textContent.includes('—')||$('debug-render').textContent.startsWith('2D'))throw Error('Native diagnostics use Web target');
+      const labels=view.buildGeometry(view.nativeFrame.displayGame,{effectAge:()=>0},true);
+      if(labels.status.length||labels.aim.length||!labels.labels.length)throw Error('Native HP/aim duplicated in Web');
+      const cadence={};let submissions=0;for(let i=0;i<30;i++)submissions+=+NativeFramePacer.take(cadence,(i+1)*16.6);
+      if(submissions<28||submissions>30)throw Error('Near-60Hz cadence lost residual time');
       const size=[view.canvas.width,view.canvas.height],material=EditorMaterials.material(editorDB.snapshot,{kind:'Master',id:'MM_Unlit'});
       view.beginPreview();
       try{

@@ -77,8 +77,13 @@ class NativeBaselineView extends Render3D.View {
   const scope=[width,height,this.contextGeneration,data.key,JSON.stringify(appliedGraphics),visual.background,!!visual.reduced,!!visual.snap,JSON.stringify(this.nativeCamera),NativeInput.sequence,game.s.phase,game.s.paused,game.s.stage,game.s.round,game.s.cursor,game.s.actorId,game.s.units.map(u=>u.id+':'+u.hp).join(';')].join('|');
   const key=scope+'|'+game.nativeRevision,now=performance.now();
   // Limit readback to 60 Hz; commands, camera and scope changes bypass the interval.
-  const rendered=this.nativeKey!==key&&(!this.nativeKey||!this.nativeFrame||this.nativeScope!==scope||now-(this.nativeRenderedAt??-Infinity)>=1000/60);
-  if(rendered){this.nativeFrame=nativeFrame(width,height,'3d',false,{...visual,camera:this.nativeCamera,pixelDestination:this.nativeFrame?.pixels});this.nativeKey=key;this.nativeScope=scope;this.nativeRenderedAt=now;}
+  const rendered=this.nativeKey!==key&&NativeFramePacer.take(this,now,!this.nativeKey||!this.nativeFrame||this.nativeScope!==scope);
+  if(rendered){
+   const actor=game.actor(),presentation={aim:actor?aimUncertainty(game,actor,game.s.power):null,abilityRadius:actor?game.abilityRadius(actor):0};
+   this.nativeFrame=nativeFrame(width,height,'3d',false,{...visual,camera:this.nativeCamera,presentation,pixelDestination:this.nativeFrame?.pixels});this.nativeKey=key;this.nativeScope=scope;
+   const display=this.nativeFrame.display;
+   this.nativeFrame.displayGame=Object.assign(Object.create(game),{nativeGeneration:this.nativeFrame.generation,nativeRevision:this.nativeFrame.revision,s:{...game.s,...display,units:display.units.map(u=>({...u,nativeMaxHP:u.maxHP}))}});
+  }
   const stateStart=performance.now(),frame=this.nativeFrame,gl=this.gl,{read,draw,active,texture,pbo,scissor,unpack}=NativePreview.capture(this);
   gl.activeTexture(gl.TEXTURE0);
   try{
@@ -98,9 +103,13 @@ class NativeBaselineView extends Render3D.View {
    this.gpuMs=frame.timings?.gpuMs??null;this.gpuStatus=this.gpuMs===null?'Native GPU 측정 대기':'Native OpenGL';
    this.view=new Float32Array(frame.view);this.projection=new Float32Array(frame.projection);this.vp=new Float32Array(frame.vp);this.invVP=new Float32Array(frame.invVP);this.eye=frame.eye;this.right=frame.right;this.up=frame.up;this.frustum=this.clipPlanes();
    this.debugMode=visual?.debugMode||null;this.wireColor=[.9,.95,.9];
-   if(!NativeBattleVisual.install(this,game,frame,data)){game.pullNative();renderGame();return false;}
+   const display=frame.displayGame;
+   if(!NativeBattleVisual.install(this,game,frame,data,display)){game.pullNative();renderGame();return false;}
    this.frameStats={vertices:frame.vertices||0,polygons:frame.polygons||0,drawCalls:frame.drawCalls||0};
-   const hudStart=performance.now(),geometry=this.buildGeometry(game,visual||{},true),hudBuilt=performance.now();gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,this.canvas.width,this.canvas.height);this.batch(geometry.aim,{depth:false});this.batch(geometry.status,{depth:false});this.batch(geometry.labels,{atlas:true,depth:false});
+   const hudStart=performance.now(),geometry=this.buildGeometry(display,{...visual,effectAge:e=>frame.display.effectAges[String(e.nativeSequence)]||0},true),hudBuilt=performance.now();
+   // Labels blend over an already encoded Native image; HP and aim blend in Native linear space.
+   for(let i=0;i<geometry.labels.length;i+=9)for(let j=3;j<6;j++){const c=geometry.labels[i+j];geometry.labels[i+j]=c<=.0031308?12.92*c:1.055*c**(1/2.4)-.055;}
+   gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,this.canvas.width,this.canvas.height);this.batch(geometry.labels,{atlas:true,depth:false});
    this.nativeTimings.hudBuildMs=hudBuilt-hudStart;this.nativeTimings.hudSubmitMs=performance.now()-hudBuilt;
    this.nativeFrameCount=(this.nativeFrameCount||0)+1;this.nativeHudVertices=geometry.status.length+geometry.aim.length+geometry.labels.length;return true;
   }finally{

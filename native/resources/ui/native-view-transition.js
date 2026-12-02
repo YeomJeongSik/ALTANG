@@ -1,6 +1,6 @@
 'use strict';
 const NativeViewTransition={
-  pending:null,serial:0,duration:600,
+  pending:null,serial:0,duration:300,
   begin(){
     this.cancel();
     if(!game?.nativeBaseline||SceneWorkspace.enabled||showSetup||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
@@ -27,23 +27,28 @@ const NativeViewTransition={
     if(visual.reduced){this.cancel();return null;}
     const viewport=visibleBoardViewport(width,height,width/canvas.getBoundingClientRect().width);
     const scope=JSON.stringify([width,height,viewport.scale,view.settings.fov,view.settings.aimElevation,view.settings.overviewElevation,view.safeBottom,game.s.actorId,game.s.stage,game.s.round,game.s.cursor,game.s.phase,visual.cinematic?.key]);
-    if(p.scope!==scope){p.scope=scope;p.start=null;p.destination={eye:[...view.eye],target:[...view.camera.c],offset:view.camera.offset,camera:{...view.camera,c:[...view.camera.c]}};p.scale=viewport.scale;p.serial=++this.serial;}
     const now=performance.now();p.start??=now;
-    return {serial:p.serial,progress:Math.min(1,(now-p.start)/this.duration),scale:p.scale,destination:p.destination};
+    if(p.scope!==scope){
+      if(p.destination){p.origin=this.blend(this.packet(p,now),p.height,p.fov);p.segmentStart=now;}
+      p.scope=scope;p.destination={eye:[...view.eye],target:[...view.camera.c],offset:view.camera.offset,camera:{...view.camera,c:[...view.camera.c]}};
+      p.scale=viewport.scale;p.height=height;p.fov=view.settings.fov;p.serial=++this.serial;
+    }
+    return this.packet(p,now);
   },
+  packet(p,now){return {serial:p.serial,progress:Math.min(1,(now-p.start)/this.duration),segmentProgress:p.origin?(now>=p.start+this.duration?1:Math.min(1,(now-p.segmentStart)/Math.max(1,p.start+this.duration-p.segmentStart))):null,origin:p.origin,scale:p.scale,destination:p.destination};},
   drawn(packet){
     if(packet?.progress===1){this.cancel();drawBoard();requestAimPointer();}
   },
   // Position, yaw and elevation use the same linear progress on both render paths.
   blend(packet,heightPixels,fov=45){
     const {eye,target,offset}=packet.destination;
-    const t=packet.progress,direction=eye.map((v,i)=>v-target[i]),distance=Math.hypot(...direction);
-    const yaw=Math.atan2(direction[2],direction[0]),delta=((yaw-Math.PI/2+Math.PI)%(2*Math.PI)+2*Math.PI)%(2*Math.PI)-Math.PI;
-    const elevation=Math.PI/2+(Math.asin(Math.max(-1,Math.min(1,direction[1]/distance)))-Math.PI/2)*t,angle=Math.PI/2+delta*t;
     const height=heightPixels/(200*packet.scale*Math.tan(fov*Math.PI/360));
-    const position=eye.map((v,i)=>(i===1?height:0)*(1-t)+v*t),out=[Math.cos(angle)*Math.cos(elevation),Math.sin(elevation),Math.sin(angle)*Math.cos(elevation)];
-    const length=height+(distance-height)*t;
-    return {eye:position,target:position.map((v,i)=>v-out[i]*length),up:[-Math.sin(elevation)*Math.cos(angle),Math.cos(elevation),-Math.sin(elevation)*Math.sin(angle)],offset:offset*t};
+    const origin=packet.origin||{eye:[0,height,0],target:[0,0,0],offset:0},t=packet.segmentProgress??packet.progress;
+    const from=origin.eye.map((v,i)=>v-origin.target[i]),direction=eye.map((v,i)=>v-target[i]),distance=Math.hypot(...direction),fromDistance=Math.hypot(...from);
+    const yaw=packet.origin?Math.atan2(from[2],from[0]):Math.PI/2,goalYaw=Math.atan2(direction[2],direction[0]),delta=((goalYaw-yaw+Math.PI)%(2*Math.PI)+2*Math.PI)%(2*Math.PI)-Math.PI;
+    const fromElevation=Math.asin(Math.max(-1,Math.min(1,from[1]/fromDistance))),elevation=fromElevation+(Math.asin(Math.max(-1,Math.min(1,direction[1]/distance)))-fromElevation)*t,angle=yaw+delta*t;
+    const position=eye.map((v,i)=>origin.eye[i]+(v-origin.eye[i])*t),out=[Math.cos(angle)*Math.cos(elevation),Math.sin(elevation),Math.sin(angle)*Math.cos(elevation)],length=fromDistance+(distance-fromDistance)*t;
+    return {eye:position,target:position.map((v,i)=>v-out[i]*length),up:[-Math.sin(elevation)*Math.cos(angle),Math.cos(elevation),-Math.sin(elevation)*Math.sin(angle)],offset:origin.offset+(offset-origin.offset)*t};
   }
 };
 const originalNativeTransitionMode=setRendererMode;
