@@ -92,11 +92,11 @@ FinderPreview.createGPU=function(main,description){
   if(!selection)return sourceNativeRigFinder(main,description);
   const {candidate,arm,byName,model,materials}=selection,images=new Map();let encoded;
   try{encoded=materials.map(m=>{const value=NativeSceneStart.material(m,description.project.assets);for(const image of value.images)images.set(image.id,image);return value.row;});}catch{return sourceNativeRigFinder(main,description);}
-  let pending=null,current=description,fallback=null;const context=main.contextGeneration,owner=++NativePreview.owner,api={native:true,closed:false,animated:false,view:{},submissions:0,readbacks:0,cpuMs:0};
+  let pending=null,pixels=null,current=description,fallback=null;const context=main.contextGeneration,owner=++NativePreview.owner,api={native:true,closed:false,animated:false,view:{},submissions:0,readbacks:0,cpuMs:0};
   const release=()=>{try{NativeHost.call({op:'preview-close',owner});}catch{}};
-  const web=()=>{pending=null;release();fallback??=sourceNativeRigFinder(main,current);api.native=false;api.view=fallback.view;main.finderPreviewGPU=api;return fallback;};
+  const web=()=>{pending=pixels=null;release();fallback??=sourceNativeRigFinder(main,current);api.native=false;api.view=fallback.view;main.finderPreviewGPU=api;return fallback;};
   const valid=()=>{if(api.closed||main.lost||main.contextGeneration!==context)throw Error('Stale Native Rig Preview');};
-  Object.defineProperties(api,{pending:{get:()=>fallback?fallback.pending:!!pending},bytes:{get:()=>fallback?.bytes||0},animated:{get:()=>fallback?.animated||false}});
+  Object.defineProperties(api,{pending:{get:()=>fallback?fallback.pending:!!pending},bytes:{get:()=>fallback?.bytes||pixels?.byteLength||0},animated:{get:()=>fallback?.animated||false}});
   api.update=next=>{valid();if(fallback)return fallback.update(next);if(next.project!==current.project)return false;current=next;return true;};
   api.draw=(width,height,options={})=>{valid();if(fallback)return fallback.draw(width,height,options);if(pending)return false;
     try{
@@ -106,9 +106,9 @@ FinderPreview.createGPU=function(main,description){
       const start=performance.now(),frame=NativeHost.call({op:'rig-preview',id:candidate.id,owner,sourceSHA256:candidate.model.sourceSHA256,deltas,width,height,modelMatrix:model,
         yaw:camera.yaw??.65,pitch:camera.pitch??.35,distance:camera.distance,target:camera.target,near:camera.near,far:camera.far,fov:camera.fov,
         background:options.background||'#c8c8c8',materials:encoded,images:[...images.values()]});
-      pending={width,height,pixels:NativeAssets.pixels(frame)};api.cpuMs=performance.now()-start;api.timings={rpcAndCopy:api.cpuMs,gpuComplete:null};api.view.nativePreviewBackend=frame.backend;api.submissions++;api.readbacks++;return true;
+      const bytes=width*height*4;pixels=NativePixels.read(frame,pixels?.length===bytes?pixels:null);pending={width,height,pixels};api.cpuMs=performance.now()-start;api.timings={rpcAndCopy:api.cpuMs,gpuComplete:null};api.view.nativePreviewBackend=frame.backend;api.submissions++;api.readbacks++;return true;
     }catch(error){api.view.nativePreviewError=error.message;return web().draw(width,height,options);}
   };
   api.poll=()=>{valid();if(fallback)return fallback.poll();const result=pending;pending=null;return result;};
-  api.dispose=()=>{if(api.closed)return;api.closed=true;fallback?.dispose();release();pending=null;if(main.finderPreviewGPU===api)main.finderPreviewGPU=null;};main.finderPreviewGPU=api;return api;
+  api.dispose=()=>{if(api.closed)return;api.closed=true;fallback?.dispose();release();pending=pixels=null;if(main.finderPreviewGPU===api)main.finderPreviewGPU=null;};main.finderPreviewGPU=api;return api;
 };

@@ -2,6 +2,7 @@
 #include "app/BaselineBattle.h"
 #include "platform/Window.h"
 #include "render/RenderDevice.h"
+#include "render/SurfaceRenderer.h"
 #include "Json.h"
 #include "app/GameInput.h"
 #include "app/BattlePresentation.h"
@@ -563,6 +564,9 @@ HRESULT Dispatch::Invoke(DISPID id,REFIID,LCID,WORD flags,DISPPARAMS* args,VARIA
         const auto text=args->rgvarg[0].bstrVal;const auto length=SysStringLen(text);if(length>packageLimit)throw std::runtime_error("WEB_REQUEST_LIMIT");
         reply=state_->call(parseJson(utf8(std::wstring_view(text,length)),packageLimit));
     }catch(const std::exception& e){reply={{"ok",false},{"error",e.what()}};}
+    const auto memory=renderStats();const auto peak=renderPeaks();
+    reply["renderMemory"]={{"gameBytes",memory.gameBytes},{"editorBytes",memory.editorBytes},{"gpuBytes",memory.gpuBytes},
+        {"gameBudget",gameRenderReserveBytes},{"editorBudget",editorGpuBudgetBytes},{"peakBytes",peak.total}};
     const auto encoded=wide(reply.dump());VariantInit(result);result->vt=VT_BSTR;result->bstrVal=SysAllocStringLen(encoded.data(),UINT(encoded.size()));return result->bstrVal?S_OK:E_OUTOFMEMORY;
 }
 LRESULT CALLBACK procedure(HWND window,UINT message,WPARAM w,LPARAM l){
