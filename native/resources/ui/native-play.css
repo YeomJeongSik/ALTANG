@@ -6,4 +6,4 @@ body.native-play-only > main,.native-play-only #page-3,.native-play-only #page-3
 .native-play-only #page-0,.native-play-only #page-1,.native-play-only #page-2{display:none!important}
 .native-play-only #page-3{display:block!important}
 .native-play-only .native-play-host{position:fixed;inset:0;width:100vw;height:100vh;max-width:none;margin:0}
-.native-play-only #play-screen{border-radius:0}
+.native-play-only #play-screen{width:min(100vw,calc(100vh * 16 / 9));height:auto;aspect-ratio:16/9;border-radius:0}

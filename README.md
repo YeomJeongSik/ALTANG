@@ -19,6 +19,7 @@ Release 빌드는 위 명령의 프리셋을 release로 바꿉니다. 실행 파
 스모크 테스트는 숨겨진 OpenGL 창에서 3프레임을 그리고 중앙 픽셀 색을 확인합니다.
 
 배포 ZIP은 전체를 압축 해제한 뒤 `altang_player.exe`를 실행합니다. EXE와 `resources/`, 런타임 DLL을 같은 폴더에 둡니다. Microsoft Edge WebView2 Runtime과 OpenGL 3.3 드라이버가 필요합니다.
+최신 최대화·전체화면, 프레임 주기·FPS 계측·2D Snapshot·TAB 300ms 보간·전송 비용 보완은 [039T 기록](document/039t_프레임_표시_전체화면_보완.md)을 따릅니다.
 `altang_player.exe --startup-check`는 창을 표시하지 않고 실제 Web UI·Native 게임 초기화·OpenGL 첫 프레임을 확인한 뒤 종료합니다. 성공은 종료 코드 0이며 별도 proof 파일을 요구하지 않습니다.
 실행 실패 시 일반 실행은 오류창을 표시하고, 최근 오류를 `%LOCALAPPDATA%\ALTANG\Logs\startup-error.log`에 UTF-8로 저장합니다. `LOCALAPPDATA`가 없으면 임시 폴더의 `ALTANG/Logs`를 사용합니다. 로그 저장 실패도 오류창에 표시합니다.
 초기화 순서와 패키지 시작 검사는 [039k 기록](document/039k_시작_초기화_오류_보완.md)을 참고합니다.
