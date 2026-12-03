@@ -25,6 +25,7 @@
 #include <stdexcept>
 #include <utility>
 #include <limits>
+#include <deque>
 
 namespace altang {
 namespace {
@@ -120,6 +121,7 @@ private:
 
 struct State:std::enable_shared_from_this<State> {
     HWND window{};bool proof{},startupCheck{},closing{},ready{},passed{};std::string error;
+    bool fullscreen{};LONG_PTR windowStyle{};WINDOWPLACEMENT windowPlacement{sizeof(WINDOWPLACEMENT)};
     ComPtr<ICoreWebView2Environment> environment;
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> view;
@@ -145,6 +147,7 @@ struct State:std::enable_shared_from_this<State> {
     std::string confirmedRewardKey;
     std::uint64_t battleTicks{};
     double tickRemainder{};
+    std::deque<Json> displaySnapshots;
     bool threeD{};unsigned initialCalls{},renderCalls{};
     const std::filesystem::path resources=runtimeResources();
     static constexpr const wchar_t* page=L"https://altang.local/native.html";
@@ -174,6 +177,27 @@ struct State:std::enable_shared_from_this<State> {
 
     void fail(const std::exception& e){error=e.what();closing=true;}
     void resize(){if(controller){RECT bounds{};GetClientRect(window,&bounds);require(controller->put_Bounds(bounds),"WEB_BOUNDS");}}
+    void fitFullscreen(){
+        MONITORINFO monitor{sizeof(MONITORINFO)};
+        if(!GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&monitor))throw std::runtime_error("WEB_FULLSCREEN_MONITOR");
+        const auto& r=monitor.rcMonitor;
+        if(!SetWindowPos(window,HWND_TOP,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_FRAMECHANGED|SWP_NOACTIVATE))throw std::runtime_error("WEB_FULLSCREEN_SIZE");
+    }
+    void setFullscreen(bool enabled){
+        if(fullscreen==enabled)return;
+        if(enabled){
+            if(!GetWindowPlacement(window,&windowPlacement))throw std::runtime_error("WEB_WINDOW_PLACEMENT");
+            windowStyle=GetWindowLongPtrW(window,GWL_STYLE);
+            SetLastError(0);if(!SetWindowLongPtrW(window,GWL_STYLE,windowStyle&~WS_OVERLAPPEDWINDOW)&&GetLastError())throw std::runtime_error("WEB_FULLSCREEN_STYLE");
+            fullscreen=true;
+            try{fitFullscreen();}catch(...){fullscreen=false;SetWindowLongPtrW(window,GWL_STYLE,windowStyle);SetWindowPlacement(window,&windowPlacement);throw;}
+        }else{
+            SetLastError(0);if(!SetWindowLongPtrW(window,GWL_STYLE,windowStyle)&&GetLastError())throw std::runtime_error("WEB_WINDOW_STYLE");
+            fullscreen=false;
+            if(!SetWindowPlacement(window,&windowPlacement)||!SetWindowPos(window,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED))throw std::runtime_error("WEB_WINDOW_RESTORE");
+        }
+        resize();
+    }
     void beginBattle(BattleState next) {
         battle = std::move(next);
         confirmedRewardKey.clear();
@@ -265,7 +289,16 @@ struct State:std::enable_shared_from_this<State> {
         if(options.ordering){hud.phase="order";hud.actor=0;hud.paused=true;}
         auto frame=presentation.update(battle,hud,commands.generation());
         frame["sceneBindings"]=scene?scene->bindingInfo():Json{{"field",false},{"roles",Json::array()},{"meshes",0}};
+        if(displaySnapshots.empty()||displaySnapshots.back().at("generation")!=frame.at("generation")||displaySnapshots.back().at("revision")!=frame.at("revision")){
+            displaySnapshots.push_back(frame);if(displaySnapshots.size()>4)displaySnapshots.pop_front();
+        }
         return frame;
+    }
+    Json renderSnapshot(const Json& request){
+        if(!request.contains("snapshotRevision"))return snapshot();
+        if(request.at("generation")!=commands.generation())throw std::runtime_error("NATIVE_DISPLAY_STALE");
+        for(const auto& frame:displaySnapshots)if(frame.at("generation")==request.at("generation")&&frame.at("revision")==request.at("snapshotRevision"))return frame;
+        throw std::runtime_error("NATIVE_DISPLAY_STALE");
     }
     Json call(Json request){
         if(!ready||closing)throw std::runtime_error("WEB_NOT_READY");
@@ -313,7 +346,7 @@ struct State:std::enable_shared_from_this<State> {
             if(op=="graphics-recover"){ensureScene();scene->recover();}return snapshot();
         }
         if(op=="scene-render"||op=="scene-close"){ensureScene();const auto output=op=="scene-render"?pixelDestination(request):std::span<std::uint8_t>{};auto reply=scene->editorScene(request,output,[&](const std::string& id){return transfer.image(id);});return op=="scene-render"?finishPixels(std::move(reply),output):reply;}
-        if(op=="view-2d"){if(request.contains("generation")&&request.at("generation")!=commands.generation())throw std::runtime_error("BATTLE_VISUAL_STALE");ensureScene();const auto output=pixelDestination(request);auto frame=snapshot();auto reply=finishPixels(scene->board2D(frame,request,output),output);reply["battleFrame"]=std::move(frame);return reply;}
+        if(op=="view-2d"){if(request.contains("generation")&&request.at("generation")!=commands.generation())throw std::runtime_error("BATTLE_VISUAL_STALE");ensureScene();const auto output=pixelDestination(request);auto frame=renderSnapshot(request);auto reply=finishPixels(scene->board2D(frame,request,output),output);if(!request.contains("snapshotRevision"))reply["battleFrame"]=std::move(frame);return reply;}
         if(op=="rig-preview"){auto model=assets.model(request.at("id").get<std::string>());if(request.contains("sourceSHA256")&&request.at("sourceSHA256")!=model->sourceSHA256)throw std::runtime_error("RIG_SOURCE_MISMATCH");ensureScene();const auto output=pixelDestination(request);return finishPixels(scene->rigPreview(std::move(model),request,output),output);}
         if(op=="battle-visual"){
             if(request.at("generation")!=commands.generation()||!battleStarted)throw std::runtime_error("BATTLE_VISUAL_STALE");
@@ -485,7 +518,7 @@ struct State:std::enable_shared_from_this<State> {
             const int width=request.at("width").get<int>(),height=request.at("height").get<int>();
             if(width<64||height<64||width>1920||height>1080)throw std::runtime_error("WEB_VIEW_SIZE");
             ensureScene();
-            const auto frame=snapshot();const bool next=mode=="3d";auto stones=displayStones(battle);for(std::size_t i=0;i<stones.size();++i){stones[i].number=frame.at("units")[i].at("number");stones[i].boss=battle.stones[i].boss;}
+            const auto frame=renderSnapshot(request);const bool next=mode=="3d";std::vector<DisplayStone> stones;stones.reserve(frame.at("units").size());for(const auto& unit:frame.at("units"))stones.push_back({unit.at("x"),unit.at("y"),unit.at("r"),unit.at("side")=="E",unit.at("number"),unit.at("boss")});
             const auto renderStart=std::chrono::steady_clock::now();scene->render(stones,next,width,height,request.value("overlayOnly",false),&frame,request);const auto renderEnd=std::chrono::steady_clock::now();const auto output=pixelDestination(request);
             threeD=next;++renderCalls;
             const auto camera=scene->camera(next,width,height);const auto vp=camera.projection*camera.view,inverse=glm::inverse(vp);
@@ -495,8 +528,9 @@ struct State:std::enable_shared_from_this<State> {
             const auto readStart=std::chrono::steady_clock::now();
             result["display"]={{"units",frame.at("units")},{"effects",frame.at("effects")},{"effectAges",frame.at("effectAges")},{"actorId",frame.at("actorId")},{"phase",frame.at("phase")},
                 {"clock",frame.at("clock")},{"teams",frame.at("progression").at("teams")}};
-            if(output.empty()){const auto rgba=scene->pixels();result["rgba"]=base64(std::string_view(reinterpret_cast<const char*>(rgba.data()),rgba.size()));}
-            else{scene->pixels(output);result["pixelBytes"]=output.size();}
+            const bool bottomUp=request.value("bottomUp",false);result["bottomUp"]=bottomUp;
+            if(output.empty()){std::vector<std::uint8_t> rgba(std::size_t(width)*height*4);scene->pixels(rgba,!bottomUp);result["rgba"]=base64(std::string_view(reinterpret_cast<const char*>(rgba.data()),rgba.size()));}
+            else{scene->pixels(output,!bottomUp);result["pixelBytes"]=output.size();}
             const auto info=scene->displayInfo();result.update(info);result["timings"]={{"renderMs",std::chrono::duration<double,std::milli>(renderEnd-renderStart).count()},{"readbackMs",std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-readStart).count()},{"gpuMs",info.at("gpuMs")},{"gpuSampleFrame",info.at("gpuSampleFrame")},{"renderFrame",info.at("renderFrame")}};
             return finishPixels(std::move(result),output);
         }
@@ -511,6 +545,10 @@ struct State:std::enable_shared_from_this<State> {
         dispatch.Attach(new Dispatch(this));VARIANT object;VariantInit(&object);object.vt=VT_DISPATCH;object.pdispVal=dispatch.Get();
         require(view->AddHostObjectToScript(L"altang",&object),"WEB_BRIDGE");
         const std::weak_ptr<State> weak=shared_from_this();EventRegistrationToken token{};
+        require(view->add_ContainsFullScreenElementChanged(Callback<ICoreWebView2ContainsFullScreenElementChangedEventHandler>([weak](ICoreWebView2* sender,IUnknown*){
+            const auto self=weak.lock();if(!self||self->closing)return S_OK;
+            try{BOOL enabled{};require(sender->get_ContainsFullScreenElement(&enabled),"WEB_FULLSCREEN_STATE");self->setFullscreen(enabled!=FALSE);}catch(const std::exception& e){self->fail(e);}return S_OK;
+        }).Get(),&token),"WEB_FULLSCREEN_EVENT");
         require(view->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>([weak](ICoreWebView2*,ICoreWebView2NavigationStartingEventArgs* args){
             const auto self=weak.lock();if(!self)return S_OK;LPWSTR uri{};
             if(FAILED(args->get_Uri(&uri)))return E_FAIL;const bool allowed=std::wstring_view(uri)==page;CoTaskMemFree(uri);if(!allowed)args->put_Cancel(TRUE);return S_OK;
@@ -578,6 +616,7 @@ LRESULT CALLBACK procedure(HWND window,UINT message,WPARAM w,LPARAM l){
         if(message==DocumentFiles::message){state->files.choose(window,state->proof,state->resources);return 0;}
         if(message==WM_CLOSE){if(!state->proof&&state->ready){state->view->ExecuteScript(L"NativeIO.close()",nullptr);return 0;}state->closing=true;return 0;}
         if(message==WM_SIZE){try{state->resize();}catch(const std::exception& e){state->fail(e);}return 0;}
+        if(message==WM_DPICHANGED){try{if(state->fullscreen)state->fitFullscreen();else{const auto& r=*reinterpret_cast<const RECT*>(l);if(!SetWindowPos(window,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOZORDER|SWP_NOACTIVATE))throw std::runtime_error("WEB_DPI_SIZE");}state->resize();}catch(const std::exception& e){state->fail(e);}return 0;}
     }
     return DefWindowProcW(window,message,w,l);
 }

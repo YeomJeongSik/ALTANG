@@ -305,6 +305,8 @@ async function verifyNativePresentation(){
       if(labels.status.length||labels.aim.length||!labels.labels.length)throw Error('Native HP/aim duplicated in Web');
       const cadence={};let submissions=0;for(let i=0;i<30;i++)submissions+=+NativeFramePacer.take(cadence,(i+1)*16.6);
       if(submissions<28||submissions>30)throw Error('Near-60Hz cadence lost residual time');
+      const jitter={};let stable=0;for(let i=0;i<600;i++)stable+=+NativeFramePacer.take(jitter,(i+1)*1000/60+(i%2?.1:-.1));
+      if(stable!==600)throw Error('60Hz jitter repeated frames');
       const size=[view.canvas.width,view.canvas.height],material=EditorMaterials.material(editorDB.snapshot,{kind:'Master',id:'MM_Unlit'});
       view.beginPreview();
       try{

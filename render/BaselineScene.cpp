@@ -261,7 +261,7 @@ void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int 
 }
 void BaselineScene::present(int width,int height)const{require(bool(impl_->target),"BASELINE_NOT_RENDERED");impl_->renderer.present(*impl_->target,width,height);}
 std::vector<unsigned char> BaselineScene::pixels()const{require(bool(impl_->target),"BASELINE_NOT_RENDERED");std::vector<unsigned char> pixels(std::size_t(impl_->target->width())*impl_->target->height()*4);impl_->target->pixels(pixels,true);return pixels;}
-void BaselineScene::pixels(std::span<std::uint8_t> output)const{require(bool(impl_->target),"BASELINE_NOT_RENDERED");impl_->target->pixels(output,true);}
+void BaselineScene::pixels(std::span<std::uint8_t> output,bool topDown)const{require(bool(impl_->target),"BASELINE_NOT_RENDERED");impl_->target->pixels(output,topDown);}
 }
 
 namespace altang {

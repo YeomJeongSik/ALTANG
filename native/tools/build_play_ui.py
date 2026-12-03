@@ -28,7 +28,10 @@ def build(source,output):
     if engine.count(activate)!=1:raise ValueError('EXPERIMENT_RETURN_ANCHOR')
     engine=engine.replace(activate,"cancelAim();if(savedNormal.nativeBaseline)savedNormal.applyNativeFrame(NativeHost.call({op:'activate-game',generation:savedNormal.nativeGeneration}),{force:true});game=savedNormal;savedNormal=null;resetUI();",1)
     tick_start=engine.index('function tickAlkkagi(time,delta){');tick_end=engine.index('\n}',tick_start)+2
-    engine=engine[:tick_start]+"function tickAlkkagi(time,delta){if(game?.nativeBaseline&&activeTab===3&&!document.hidden&&!showSetup&&activeEditor==='none'&&!window.SceneWorkspace?.enabled&&game.pullNative()){boardDirty=true;updateSounds();NativeUI.refresh(game);}NativeBattleAudio.sync(game);NativeInput.centerTurn();return false;}"+engine[tick_end:]
+    engine=engine[:tick_start]+"function tickAlkkagi(time,delta){if(game?.nativeBaseline&&activeTab===3&&!document.hidden&&!showSetup&&activeEditor==='none'&&!window.SceneWorkspace?.enabled&&game.pullNative(true)){boardDirty=true;updateSounds();NativeUI.refresh(game);}NativeBattleAudio.sync(game);NativeInput.centerTurn();return false;}"+engine[tick_end:]
+    fps_start=engine.index('function updateFPS(time,rendered=false){');fps_end=engine.index('\n}',fps_start)+2
+    engine=engine[:fps_start]+"function updateFPS(time,rendered=false){NativeFrameStats.sample(time,rendered);}"+engine[fps_end:]
+    engine=engine.replace('projectEngine.start(animationFrame);','projectEngine.start(time=>NativeFramePacer.frame(time,animationFrame));',1)
     toggle="setRendererMode(rendererWanted==='3d'?'2d':'3d').then"
     if engine.count(toggle)!=1:raise ValueError('VIEW_TRANSITION_ANCHOR')
     engine=engine.replace(toggle,"if(rendererWanted==='2d')NativeViewTransition.begin();"+toggle,1)
@@ -74,13 +77,15 @@ class NativeBaselineView extends Render3D.View {
   if(!this.rect||this.rect.height<=0){const rect=this.canvas.getBoundingClientRect();this.layout(rect.width>0&&rect.height>0?rect:{left:0,top:0,width:this.canvas.width,height:this.canvas.height},[]);}
   const scale=Math.min(1,1920/this.canvas.width,1080/this.canvas.height),width=Math.max(64,Math.floor(this.canvas.width*scale)),height=Math.max(64,Math.floor(this.canvas.height*scale));
   this.nativeCameraSize=[width,height];this.prepareCamera(game,visual);
-  const scope=[width,height,this.contextGeneration,data.key,JSON.stringify(appliedGraphics),visual.background,!!visual.reduced,!!visual.snap,JSON.stringify(this.nativeCamera),NativeInput.sequence,game.s.phase,game.s.paused,game.s.stage,game.s.round,game.s.cursor,game.s.actorId,game.s.units.map(u=>u.id+':'+u.hp).join(';')].join('|');
-  const key=scope+'|'+game.nativeRevision,now=performance.now();
-  // Limit readback to 60 Hz; commands, camera and scope changes bypass the interval.
+  const scope=[game.nativeGeneration,width,height,this.contextGeneration,data.key,JSON.stringify(appliedGraphics),visual.background,!!visual.reduced,game.s.phase,game.s.paused,game.s.stage,game.s.round,game.s.cursor,game.s.actorId,game.s.units.map(u=>u.id+':'+u.hp).join(';')].join('|');
+  const key=scope+'|'+game.nativeRevision+'|'+JSON.stringify(this.nativeCamera)+'|'+NativeInput.sequence,now=NativeFramePacer.now();
+  // Continuous camera and aim updates coalesce; new content, targets and resources remain immediate.
   const rendered=this.nativeKey!==key&&NativeFramePacer.take(this,now,!this.nativeKey||!this.nativeFrame||this.nativeScope!==scope);
   if(rendered){
    const actor=game.actor(),presentation={aim:actor?aimUncertainty(game,actor,game.s.power):null,abilityRadius:actor?game.abilityRadius(actor):0};
-   this.nativeFrame=nativeFrame(width,height,'3d',false,{...visual,camera:this.nativeCamera,presentation,pixelDestination:this.nativeFrame?.pixels});this.nativeKey=key;this.nativeScope=scope;
+   try{this.nativeFrame=nativeFrame(width,height,'3d',false,{...visual,camera:this.nativeCamera,presentation,snapshotRevision:game.nativeRevision,pixelDestination:this.nativeFrame?.pixels});}
+   catch(error){if(error.message!=='NATIVE_DISPLAY_STALE')throw error;game.pullNative();this.nativeKey='';boardDirty=true;return false;}
+   this.nativeKey=key;this.nativeScope=scope;
    const display=this.nativeFrame.display;
    this.nativeFrame.displayGame=Object.assign(Object.create(game),{nativeGeneration:this.nativeFrame.generation,nativeRevision:this.nativeFrame.revision,s:{...game.s,...display,units:display.units.map(u=>({...u,nativeMaxHP:u.maxHP}))}});
   }
@@ -97,7 +102,7 @@ class NativeBaselineView extends Render3D.View {
    const uploaded=performance.now();
    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,this.nativeBuffer);if(changed){gl.framebufferTexture2D(gl.READ_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.nativeTexture,0);if(gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Native presentation target');}
    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,null);gl.disable(gl.SCISSOR_TEST);NativePreview.initializeOutput(gl);
-   gl.blitFramebuffer(0,height,width,0,0,0,this.canvas.width,this.canvas.height,gl.COLOR_BUFFER_BIT,gl.LINEAR);
+   gl.blitFramebuffer(0,frame.bottomUp?0:height,width,frame.bottomUp?height:0,0,0,this.canvas.width,this.canvas.height,gl.COLOR_BUFFER_BIT,gl.LINEAR);
    NativePreview.checkError(this,changed,'Native presentation failed');this.nativeSize=width+'x'+height;this.nativeUploadedFrame=frame;
    this.nativeTimings={...frame.timings,rendered,deferred:this.nativeKey!==key,frameAgeMs:performance.now()-frame.receivedAt,transferredBytes:rendered?frame.timings.bytes:0,uploadedBytes:uploadedFrame?frame.timings.bytes:0,stateMs:uploadStart-stateStart,uploadMs:uploaded-uploadStart,presentMs:performance.now()-uploaded};
    this.gpuMs=frame.timings?.gpuMs??null;this.gpuStatus=this.gpuMs===null?'Native GPU 측정 대기':'Native OpenGL';
@@ -111,7 +116,7 @@ class NativeBaselineView extends Render3D.View {
    for(let i=0;i<geometry.labels.length;i+=9)for(let j=3;j<6;j++){const c=geometry.labels[i+j];geometry.labels[i+j]=c<=.0031308?12.92*c:1.055*c**(1/2.4)-.055;}
    gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,this.canvas.width,this.canvas.height);this.batch(geometry.labels,{atlas:true,depth:false});
    this.nativeTimings.hudBuildMs=hudBuilt-hudStart;this.nativeTimings.hudSubmitMs=performance.now()-hudBuilt;
-   this.nativeFrameCount=(this.nativeFrameCount||0)+1;this.nativeHudVertices=geometry.status.length+geometry.aim.length+geometry.labels.length;return true;
+   NativeFrameStats.record('Native 3D',rendered,true,this.nativeTimings.frameAgeMs);this.nativeFrameCount=(this.nativeFrameCount||0)+Number(rendered);this.nativeHudVertices=geometry.status.length+geometry.aim.length+geometry.labels.length;return true;
   }finally{
    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,read);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,draw);gl.bindTexture(gl.TEXTURE_2D,texture);gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER,pbo);for(const [key,value]of unpack)gl.pixelStorei(key,value);gl.activeTexture(active);if(scissor)gl.enable(gl.SCISSOR_TEST);
   }

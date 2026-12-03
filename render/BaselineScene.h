@@ -33,7 +33,7 @@ public:
     std::optional<std::array<double,2>> logicalPoint(double x,double y,int width,int height)const;
     void present(int width,int height) const;
     std::vector<unsigned char> pixels() const;
-    void pixels(std::span<std::uint8_t> output)const;
+    void pixels(std::span<std::uint8_t> output,bool topDown=true)const;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
