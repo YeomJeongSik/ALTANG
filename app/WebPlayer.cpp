@@ -121,7 +121,7 @@ private:
 
 struct State:std::enable_shared_from_this<State> {
     HWND window{};bool proof{},startupCheck{},closing{},ready{},passed{};std::string error;
-    bool fullscreen{};LONG_PTR windowStyle{};WINDOWPLACEMENT windowPlacement{sizeof(WINDOWPLACEMENT)};
+    bool fullscreen{},aimPointer{},boundsPending{};int cursorHides{};double pointerX{};RECT webBounds{-1,-1,-1,-1};LONG_PTR windowStyle{};WINDOWPLACEMENT windowPlacement{sizeof(WINDOWPLACEMENT)};
     ComPtr<ICoreWebView2Environment> environment;
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> view;
@@ -169,14 +169,30 @@ struct State:std::enable_shared_from_this<State> {
         if(bytes>pixelCapacity)throw std::runtime_error("NATIVE_PIXEL_SIZE");return {pixelData,bytes};
     }
     Json finishPixels(Json reply,std::span<std::uint8_t> output){
-        if(!output.empty()){
+        if(!output.empty()&&!reply.value("pending",false)){
             if(reply.at("pixelBytes")!=output.size())throw std::runtime_error("NATIVE_PIXEL_SIZE");
             reply.erase("pixelBytes");reply["pixelBuffer"]={{"id",1},{"bytes",output.size()}};
         }return reply;
     }
 
     void fail(const std::exception& e){error=e.what();closing=true;}
-    void resize(){if(controller){RECT bounds{};GetClientRect(window,&bounds);require(controller->put_Bounds(bounds),"WEB_BOUNDS");require(controller->NotifyParentWindowPositionChanged(),"WEB_PARENT_POSITION");}}
+    void aimCursor(bool active){
+        if(active==aimPointer)return;
+        if(active){
+            RAWINPUTDEVICE mouse{0x01,0x02,RIDEV_INPUTSINK,window};
+            if(!RegisterRawInputDevices(&mouse,1,sizeof(mouse)))throw std::runtime_error("RAW_MOUSE_REGISTER");
+            RECT area{};GetClientRect(window,&area);POINT a{area.left,area.top},b{area.right,area.bottom};
+            if(!ClientToScreen(window,&a)||!ClientToScreen(window,&b)){mouse.dwFlags=RIDEV_REMOVE;mouse.hwndTarget=nullptr;RegisterRawInputDevices(&mouse,1,sizeof(mouse));throw std::runtime_error("RAW_MOUSE_BOUNDS");}
+            const int centerX=(a.x+b.x)/2,centerY=(a.y+b.y)/2;RECT clip{centerX,centerY,centerX+1,centerY+1};if(!ClipCursor(&clip)){mouse.dwFlags=RIDEV_REMOVE;mouse.hwndTarget=nullptr;RegisterRawInputDevices(&mouse,1,sizeof(mouse));throw std::runtime_error("RAW_MOUSE_CLIP");}
+            SetCursorPos(centerX,centerY);while(ShowCursor(FALSE)>=0)++cursorHides;++cursorHides;
+        }else{
+            RAWINPUTDEVICE mouse{0x01,0x02,RIDEV_REMOVE,nullptr};RegisterRawInputDevices(&mouse,1,sizeof(mouse));ClipCursor(nullptr);
+            while(cursorHides>0){ShowCursor(TRUE);--cursorHides;}
+        }
+        aimPointer=active;pointerX=0;
+    }
+    void resize(){if(controller){RECT bounds{};GetClientRect(window,&bounds);if(!EqualRect(&bounds,&webBounds)){require(controller->put_Bounds(bounds),"WEB_BOUNDS");webBounds=bounds;}require(controller->NotifyParentWindowPositionChanged(),"WEB_PARENT_POSITION");}}
+    void scheduleBounds(){aimCursor(false);if(!boundsPending){boundsPending=true;PostMessageW(window,WM_APP+73,0,0);}}
     void fitFullscreen(){
         MONITORINFO monitor{sizeof(MONITORINFO)};
         if(!GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&monitor))throw std::runtime_error("WEB_FULLSCREEN_MONITOR");
@@ -196,9 +212,10 @@ struct State:std::enable_shared_from_this<State> {
             fullscreen=false;
             if(!SetWindowPlacement(window,&windowPlacement)||!SetWindowPos(window,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED))throw std::runtime_error("WEB_WINDOW_RESTORE");
         }
-        resize();
+        scheduleBounds();
     }
     void beginBattle(BattleState next) {
+        aimCursor(false);
         battle = std::move(next);
         confirmedRewardKey.clear();
         battleStarted = true;
@@ -307,6 +324,7 @@ struct State:std::enable_shared_from_this<State> {
         if(ioPause.active()&&(op=="begin-game"||op=="restart-round"||op=="progress-command"))throw std::runtime_error("INPUT_BLOCKED_IO");
         if(op=="validate-battle"){(void)sceneBattle(request);return {{"ok",true}};}
         if(op=="file-begin"){
+            aimCursor(false);
             if(ioPause.active())throw std::runtime_error("PROJECT_IO_BUSY");
             const bool runtimeActive=request.value("runtimeActive",false)&&request.value("generation",0ull)==commands.generation();
             const auto projectToken=transfer.remember(request.at("project"));auto reply=files.begin(std::move(request));reply["projectToken"]=projectToken;const auto id=reply.at("id").get<std::string>();
@@ -332,7 +350,7 @@ struct State:std::enable_shared_from_this<State> {
             if(accepted&&request.value("loaded",false)){ioPause.replaced();battleStarted=false;commands.begin();effects.begin(commands.generation());confirmedRewardKey.clear();parked.reset();activeBindings={{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}};activeEnvironment.reset();if(scene)scene->setBindings(activeBindings);}
             return {{"ok",true}};
         }
-        if(op=="window-close"){closing=true;return {{"ok",true}};}
+        if(op=="window-close"){aimCursor(false);closing=true;return {{"ok",true}};}
         if(op=="proof-asset"&&proof){const auto name=request.at("name").get<std::string>();if(name!="rig-two-bone.fbx"&&name!="environment-piz.exr")throw std::runtime_error("PROOF_ASSET");return {{"ok",true},{"bytes",base64(readFile(resources/"examples"/name,32ull*1024*1024))}};}
         if(op=="environment-ready"){const auto hash=request.at("hash").get<std::string>();return {{"ok",true},{"ready",assets.environmentReady(hash)||(activeEnvironment&&activeEnvironment->asset.at("metadata").at("sourceSHA256")==hash)||(parked&&parked->environment&&parked->environment->asset.at("metadata").at("sourceSHA256")==hash)}};}
         if(op=="asset-begin")return assets.begin(request);
@@ -341,6 +359,7 @@ struct State:std::enable_shared_from_this<State> {
         if(op=="asset-reset"){transfer.reset();assets.reset(request.value("preserveEnvironment",std::string()));if(scene)scene->resetPreview();return {{"ok",true}};}
         if(op=="pixel-init")return initPixels();
         if(op=="graphics-pause"||op=="graphics-recover"){
+            aimCursor(false);
             if(ioPause.active())throw std::runtime_error("NATIVE_RECOVERY_BUSY");
             commands.take();if(battleStarted)applyBattleCommand(battle,BattleCommand::Pause);
             if(op=="graphics-recover"){ensureScene();scene->recover();}return snapshot();
@@ -353,7 +372,16 @@ struct State:std::enable_shared_from_this<State> {
             ensureScene();scene->setBindings(request.at("definition"),{},true);return {{"ok",true}};
         }
         if(op=="validate-material"||op=="preview-material"||op=="preview-close"){ensureScene();const auto output=op=="preview-material"?pixelDestination(request):std::span<std::uint8_t>{};return finishPixels(scene->materialCall(request,output),output);}
-        if(op=="input-focus"){input.focus(request.at("active").get<bool>());return {{"ok",true}};}
+        if(op=="input-focus"){const bool active=request.at("active").get<bool>();input.focus(active);if(!active)aimCursor(false);return {{"ok",true}};}
+        if(op=="aim-pointer"){
+            const auto actor=std::find_if(battle.stones.begin(),battle.stones.end(),[&](const StoneState& stone){return stone.id==request.value("actor",0ull)&&stone.team==Team::Player;});
+            const bool eligible=battleStarted&&!battle.paused&&battle.phase==BattlePhase::AwaitingAction&&battle.currentTurn==Team::Player&&
+                request.value("generation",0ull)==commands.generation()&&actor!=battle.stones.end()&&battle.actionIndex<battle.actionQueue.size()&&battle.actionQueue[battle.actionIndex].stoneId==actor->id;
+            const bool active=request.at("active").get<bool>()&&eligible;
+            const bool foreground=window&&!IsIconic(window)&&GetAncestor(GetForegroundWindow(),GA_ROOT)==window;
+            aimCursor(active&&foreground&&!proof&&!startupCheck);
+            const double dx=std::exchange(pointerX,0.);return {{"ok",true},{"active",active&&(foreground||proof)},{"dx",dx}};
+        }
         if(op=="center-turn-cursor"){
             const auto frame=snapshot();const auto actor=frame.at("actorId");
             const auto found=std::find_if(frame.at("units").begin(),frame.at("units").end(),[&](const Json& unit){return unit.at("id")==actor&&unit.at("side")=="P";});
@@ -385,6 +413,7 @@ struct State:std::enable_shared_from_this<State> {
             static constexpr const char* names[]={"Aim","Fire","CancelAim","Pause","Resume"};const auto kind=request.at("kind").get<std::string>();std::size_t action=0;while(action<std::size(names)&&kind!=names[action])++action;if(action==std::size(names))throw std::runtime_error("INPUT_COMMAND");
             HostCommand command{request.at("generation").get<std::uint64_t>(),request.at("id").get<std::uint64_t>(),request.value("actor",std::uint64_t{}),static_cast<HostAction>(action),request.value("angle",0.)};
             const auto result=commands.submit(command);if(result!=InputResult::Queued&&result!=InputResult::Duplicate)throw std::runtime_error("INPUT_REJECTED_"+std::to_string(static_cast<unsigned>(result)));
+            if(result==InputResult::Queued&&(command.action==HostAction::Pause||command.action==HostAction::Fire))aimCursor(false);
             return {{"ok",true},{"queued",true},{"duplicate",result==InputResult::Duplicate},{"accepted",false},{"id",command.id},{"pending",commands.pending()}};
         }
         if (op == "progress-command") {
@@ -528,10 +557,10 @@ struct State:std::enable_shared_from_this<State> {
             const auto readStart=std::chrono::steady_clock::now();
             result["display"]={{"units",frame.at("units")},{"effects",frame.at("effects")},{"effectAges",frame.at("effectAges")},{"actorId",frame.at("actorId")},{"phase",frame.at("phase")},
                 {"clock",frame.at("clock")},{"teams",frame.at("progression").at("teams")}};
-            const bool bottomUp=request.value("bottomUp",false);result["bottomUp"]=bottomUp;
+            const auto info=scene->displayInfo();result.update(info);const bool bottomUp=request.value("bottomUp",false);result["bottomUp"]=bottomUp;
             if(output.empty()){std::vector<std::uint8_t> rgba(std::size_t(width)*height*4);scene->pixels(rgba,!bottomUp);result["rgba"]=base64(std::string_view(reinterpret_cast<const char*>(rgba.data()),rgba.size()));}
-            else{scene->pixels(output,!bottomUp);result["pixelBytes"]=output.size();}
-            const auto info=scene->displayInfo();result.update(info);result["timings"]={{"renderMs",std::chrono::duration<double,std::milli>(renderEnd-renderStart).count()},{"readbackMs",std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-readStart).count()},{"gpuMs",info.at("gpuMs")},{"gpuSampleFrame",info.at("gpuSampleFrame")},{"renderFrame",info.at("renderFrame")}};
+            else if(request.contains("pixelScope"))scene->streamPixels(output,result,request);else{scene->pixels(output,!bottomUp);result["pixelBytes"]=output.size();}
+            result["timings"]={{"renderMs",std::chrono::duration<double,std::milli>(renderEnd-renderStart).count()},{"readbackMs",std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-readStart).count()},{"gpuMs",info.at("gpuMs")},{"gpuSampleFrame",info.at("gpuSampleFrame")},{"renderFrame",info.at("renderFrame")}};
             return finishPixels(std::move(result),output);
         }
         throw std::runtime_error("WEB_COMMAND_UNSUPPORTED");
@@ -613,10 +642,13 @@ LRESULT CALLBACK procedure(HWND window,UINT message,WPARAM w,LPARAM l){
     auto* state=reinterpret_cast<State*>(GetWindowLongPtrW(window,GWLP_USERDATA));
     if(message==WM_NCCREATE){state=static_cast<State*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams);SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(state));}
     if(state){
+        if(message==WM_APP+73){state->boundsPending=false;try{state->resize();}catch(const std::exception& e){state->fail(e);}return 0;}
+        if(message==WM_ACTIVATEAPP&&!w)state->aimCursor(false);
+        if(message==WM_INPUT&&state->aimPointer){RAWINPUT raw{};UINT size=sizeof(raw);if(GetRawInputData(reinterpret_cast<HRAWINPUT>(l),RID_INPUT,&raw,&size,sizeof(RAWINPUTHEADER))!=UINT(-1)&&raw.header.dwType==RIM_TYPEMOUSE&&!(raw.data.mouse.usFlags&MOUSE_MOVE_ABSOLUTE))state->pointerX+=raw.data.mouse.lLastX;}
         if(message==DocumentFiles::message){state->files.choose(window,state->proof,state->resources);return 0;}
         if(message==WM_CLOSE){if(!state->proof&&state->ready){state->view->ExecuteScript(L"NativeIO.close()",nullptr);return 0;}state->closing=true;return 0;}
-        if(message==WM_SIZE||message==WM_MOVE){try{state->resize();}catch(const std::exception& e){state->fail(e);}return 0;}
-        if(message==WM_DPICHANGED){try{if(state->fullscreen)state->fitFullscreen();else{const auto& r=*reinterpret_cast<const RECT*>(l);if(!SetWindowPos(window,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOZORDER|SWP_NOACTIVATE))throw std::runtime_error("WEB_DPI_SIZE");}state->resize();}catch(const std::exception& e){state->fail(e);}return 0;}
+        if(message==WM_SIZE||message==WM_MOVE){try{state->scheduleBounds();}catch(const std::exception& e){state->fail(e);}return 0;}
+        if(message==WM_DPICHANGED){try{if(state->fullscreen)state->fitFullscreen();else{const auto& r=*reinterpret_cast<const RECT*>(l);if(!SetWindowPos(window,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOZORDER|SWP_NOACTIVATE))throw std::runtime_error("WEB_DPI_SIZE");}state->scheduleBounds();}catch(const std::exception& e){state->fail(e);}return 0;}
     }
     return DefWindowProcW(window,message,w,l);
 }
@@ -634,7 +666,7 @@ int runWebPlayer(bool proof,bool startupCheck){
     if(!AdjustWindowRectExForDpi(&rect,WS_OVERLAPPEDWINDOW,FALSE,0,dpi))throw std::runtime_error("WEB_WINDOW_SIZE");
     state->window=CreateWindowExW(0,type.lpszClassName,L"ALTANG",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,rect.right-rect.left,rect.bottom-rect.top,nullptr,nullptr,type.hInstance,state.get());
     if(!state->window)throw std::runtime_error("WEB_WINDOW");
-    struct WindowScope{std::shared_ptr<State> state;~WindowScope(){state->closing=true;if(state->controller)state->controller->Close();state->view.Reset();state->controller.Reset();state->dispatch.Reset();state->environment.Reset();state->scene.reset();state->device.reset();state->glWindow.reset();DestroyWindow(state->window);}}scope{state};
+    struct WindowScope{std::shared_ptr<State> state;~WindowScope(){state->aimCursor(false);state->closing=true;if(state->controller)state->controller->Close();state->view.Reset();state->controller.Reset();state->dispatch.Reset();state->environment.Reset();state->scene.reset();state->device.reset();state->glWindow.reset();DestroyWindow(state->window);}}scope{state};
     wchar_t local[32768];const DWORD count=GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768);if(!count||count>=32768)throw std::runtime_error("WEB_CACHE_PATH");
     bool amdDisplay=false;for(DWORD i=0;;++i){DISPLAY_DEVICEW display{};display.cb=sizeof(display);if(!EnumDisplayDevicesW(nullptr,i,&display,0))break;if((display.StateFlags&DISPLAY_DEVICE_ACTIVE)&&std::wstring(display.DeviceID).find(L"VEN_1002")!=std::wstring::npos)amdDisplay=true;}
     auto options=Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();

@@ -22,11 +22,7 @@ globalThis.runNativeProof=async()=>{
     canvas.dispatchEvent(new KeyboardEvent('keyup',{bubbles:true,code,key:value}));
   };
   const pointAt=(x,y)=>{
-    const rect=canvas.getBoundingClientRect(),viewport=visibleBoardViewport(rect.width,rect.height);
-    canvas.dispatchEvent(new PointerEvent('pointermove',{
-      bubbles:true,isPrimary:true,
-      clientX:rect.left+viewport.x+x*viewport.scale,clientY:rect.top+viewport.y+y*viewport.scale
-    }));
+    const angle=aimAngle(game.actor(),{x,y});if(angle!==null)game.queueNative('Aim',{angle});
   };
 
   verifyNativeDisplayContracts();
@@ -297,7 +293,7 @@ async function verifyNativePresentation(){
       if(game.s.units.some(u=>!Number.isFinite(view.projectedDiameter(u))||view.uiLevel(u)===0))throw Error('Native HUD dimensions depend on Web target');
       NativeViewTransition.begin();view.prepareCamera(game,{delta:.016});game.s.phase=phase;view.prepareCamera(game,{delta:.016});
       for(let i=0;i<40;i++)view.prepareCamera(game,{delta:.016});
-      NativeViewTransition.pending.start=performance.now()-NativeViewTransition.duration-1;view.prepareCamera(game,{delta:.016});
+      NativeViewTransition.pending.start=performance.now()-NativeViewTransition.duration-1;NativeViewTransition.pending.end=NativeViewTransition.pending.start+NativeViewTransition.duration;view.prepareCamera(game,{delta:.016});
       const eye=[...view.eye];NativeViewTransition.cancel();view.prepareCamera(game,{delta:.016});
       if(Math.hypot(...eye.map((n,i)=>n-view.eye[i]))>1e-4)throw Error('Native camera completion discontinuity');
       debugEnabled=true;renderDebug();
@@ -412,6 +408,10 @@ async function finishNativeProofView(mode){
   flushBoard(0);return true;
 }
 function verifyNativeDisplayContracts(){
+  for(const hz of [60,144]){
+    const state={costMs:9};let frames=0;for(let i=0;i<hz;i++)frames+=Number(NativeFramePacer.take(state,i*1000/hz));
+    if(frames<Math.min(hz,110))throw Error('Measured cost must not halve display cadence');
+  }
   for(const hz of [60,120,144,240]){
     const state={};for(let i=0;i<hz;i++){
       const at=i*1000/hz;
@@ -423,5 +423,5 @@ function verifyNativeDisplayContracts(){
     const frame=NativeViewTransition.blend({...packet,progress});
     if(frame.target[2]<0||frame.target[2]>1.5||frame.eye.some(v=>!Number.isFinite(v)))throw Error('Aim camera target detour');
   }
-  for(const progress of [0,1])if(NativeViewTransition.trajectory({...packet,progress}).velocity.some(v=>Math.abs(v)>1e-8))throw Error('Camera endpoint speed');
+  for(const progress of [0,1]){const motion=NativeViewTransition.trajectory({...packet,progress});if([...motion.velocity,...motion.acceleration].some(v=>Math.abs(v)>1e-8))throw Error('Camera endpoint motion');}
 }

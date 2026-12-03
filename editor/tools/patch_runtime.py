@@ -60,6 +60,14 @@ def patch(text,source_sizes):
     finish="fullscreenBusy=false;updateFullscreenUI();NativeInput.restoreFocus();"
     if engine.count(finish)!=1:raise ValueError('FULLSCREEN_FINISH_ANCHOR')
     engine=engine.replace(finish,"fullscreenBusy=false;updateFullscreenUI();NativeInput.settleLayout();",1)
+    old="!hosted&&['BUTTON','A','SUMMARY'].includes(target?.tagName)"
+    if engine.count(old)!=1:raise ValueError('SCENE_SHORTCUT_FOCUS_ANCHOR')
+    engine=engine.replace(old,"!hosted&&['A','SUMMARY'].includes(target?.tagName)",1)
+    old="if(document.pointerLockElement===canvas)return;if(!canAim()"
+    engine=engine.replace(old,"if(game?.nativeBaseline||document.pointerLockElement===canvas)return;if(!canAim()",1)
+    old="canvas3D.hidden=false;if(rendererMode!=='3d'"
+    if engine.count(old)!=1:raise ValueError('VIEW_COMMIT_ANCHOR')
+    engine=engine.replace(old,"    if(rendererWanted==='2d'){drawBoard2D();canvas3D.hidden=true;rendererMode='2d';boardDirty=false;return true;}canvas3D.hidden=false;if(rendererMode!=='3d'",1)
     text=text[:start]+engine+text[end:]
     hooks=[('if(accepted.materials)accepted.device.checkMaterials(accepted.materials);','accepted.cpu'),('pending.device.commitMaterials(pending.gpu);editorDB.commit(pending.cpu);','pending.cpu'),('if(gpu)renderer3D.commitGraphics(gpu);editorDB.commitHistory(ticket);','ticket'),('renderer3D.commitMaterials(d.materialGPU);renderer3D.commitScene(d.sceneGPU);','d.ticket'),('if(gpu)renderer3D.commitMaterials(gpu);if(sceneGPU)renderer3D.commitScene(sceneGPU);editorDB.commit(ticket);','ticket'),('if(t.materials)t.device.commitMaterials(t.materials);t.device.commitScene(t.scene);','t.cpu'),('if(gpu)renderer3D.commitMaterials(gpu);renderer3D.commitScene(sceneGPU);editorDB.commit(ticket);','ticket'),('committing=true;if(graphicsGPU)','t'),('committing=true;if(graphics)','ticket'),('renderer3D.commitMaterials(ticket);editorDB.commit(cpu);','cpu')]
     blocks={name:re.search(r'(<script id="'+name+r'">)(.*?)(</script>)',text,re.S).group(2) for name in ['engine-script','scene-editor-script']}

@@ -5,9 +5,9 @@ const NativeViewTransition={
     if(!game?.nativeBaseline||SceneWorkspace.enabled||showSetup||matchMedia('(prefers-reduced-motion: reduce)').matches)return false;
     const old=this.pending,frame=old?.presented||old?.last;
     const origin=frame||((rendererWanted==='3d'&&renderer3D?.nativeCamera)?structuredClone(renderer3D.nativeCamera):null);
-    const velocity=old?.presentedPacket?this.trajectory(old.presentedPacket,old.height,old.fov).velocity:null;
+    const motion=old?.presentedPacket?this.trajectory(old.presentedPacket):null;
     this.cancel(false);
-    this.pending={mode,origin,velocity,game,generation:game.nativeGeneration,serial:++this.serial,start:null};
+    this.pending={mode,origin,velocity:motion?.velocity,acceleration:motion?.acceleration,game,generation:game.nativeGeneration,serial:++this.serial,start:null};
     releaseAimPointer();this.controls();
     const animate=()=>{
       if(!this.pending)return;
@@ -18,7 +18,7 @@ const NativeViewTransition={
   },
   cancel(redraw=true){
     if(this.animation)cancelAnimationFrame(this.animation);
-    const previous=this.pending;this.animation=null;this.pending=null;
+    const previous=this.pending;this.animation=null;this.pending=null;if(this.overlay){this.overlay.hidden=true;this.overlay.width=this.overlay.height=1;}
     if(previous&&redraw){if(previous.mode==='2d')originalNativeTransitionMode('2d');aimLockEligible=canLockAim();renderGame();drawBoard();}
   },
   controls(){
@@ -35,9 +35,9 @@ const NativeViewTransition={
     const p=this.pending;if(!p)return null;
     if(p.game!==game||p.generation!==game.nativeGeneration||rendererWanted!=='3d'||SceneWorkspace.enabled||showSetup||document.hidden||visual.reduced){this.cancel();return null;}
     const scope=JSON.stringify([width,height,view.settings.fov,view.settings.aimElevation,view.settings.overviewElevation,view.safeBottom,game.s.actorId,game.s.stage,game.s.round,game.s.cursor,game.s.phase,visual.cinematic?.key]);
-    const now=NativeFramePacer.now();p.start??=now;
+    const now=NativeFramePacer.now();p.start??=now;p.end??=p.start+this.duration;
     if(p.scope!==scope){
-      if(p.destination){const previous=this.packet(p,now);p.velocity=this.trajectory(previous,p.height,p.fov).velocity;p.origin=this.blend(previous,p.height,p.fov);p.segmentStart=now;}
+      if(p.destination){const previous=this.packet(p,now);const motion=this.trajectory(previous);p.velocity=motion.velocity;p.acceleration=motion.acceleration;p.origin=this.blend(previous);p.segmentStart=now;p.end=Math.max(p.end,now+120);}
       p.scope=scope;p.camera={...view.camera,c:[...view.camera.c]};p.height=height;p.fov=view.settings.fov;
       p.origin??=this.top(width,height,p.fov);
       p.destination=p.mode==='2d'?this.top(width,height,p.fov):{eye:[...view.eye],target:[...view.camera.c],offset:view.camera.offset};
@@ -46,17 +46,31 @@ const NativeViewTransition={
     const packet=this.packet(p,now);p.last=this.blend(packet,height,p.fov);return packet;
   },
   packet(p,now){
-    const duration=Math.max(1,p.start+this.duration-(p.segmentStart??p.start));
-    return {serial:p.serial,progress:Math.min(1,Math.max(0,(now-p.start)/this.duration)),segmentProgress:Math.min(1,Math.max(0,(now-(p.segmentStart??p.start))/duration)),segmentDuration:duration,velocity:p.velocity,origin:p.origin,destination:p.destination,camera:p.camera};
+    const duration=Math.max(1,p.end-(p.segmentStart??p.start));
+    return {serial:p.serial,progress:Math.min(1,Math.max(0,(now-p.start)/(p.end-p.start))),segmentProgress:Math.min(1,Math.max(0,(now-(p.segmentStart??p.start))/duration)),segmentDuration:duration,velocity:p.velocity,acceleration:p.acceleration,origin:p.origin,destination:p.destination,camera:p.camera};
   },
   drawn(packet){
     const p=this.pending;if(!p||!packet)return;
     p.presented=this.blend(packet,p.height,p.fov);p.presentedPacket=packet;
     if(packet.progress===1){
       const mode=p.mode;this.cancel(false);
-      if(mode==='2d'){originalNativeTransitionMode('2d');NativeInput.settleLayout();}
+      if(mode==='2d')originalNativeTransitionMode('2d');
       renderGame();drawBoard();if(mode==='3d')requestAimPointer();
     }
+  },
+  overlap(packet,view){
+    const p=this.pending;if(!p||!packet)return;
+    const t=Math.max(0,Math.min(1,p.mode==='2d'?(packet.progress-.8)/.2:packet.progress/.2)),smooth=t*t*t*(10+t*(-15+6*t));
+    const alpha=p.mode==='2d'?smooth:1-smooth;
+    if(alpha<=0){if(this.overlay)this.overlay.hidden=true;return;}
+    const display=view.nativeFrame?.displayGame||game;
+    if(p.overlapRevision!==display.nativeRevision||!this.overlay){
+      NativeBoard.key='';NativeBoard.nextBudgetAt=-Infinity;NativeBoard.draw(display,sceneMaterials(),true);
+      this.overlay??=Object.assign(document.createElement('canvas'),{className:'native-view-overlap'});
+      this.overlay.width=canvas.width;this.overlay.height=canvas.height;this.overlay.getContext('2d').drawImage(canvas,0,0);
+      $('play-screen').append(this.overlay);p.overlapRevision=display.nativeRevision;
+    }
+    this.overlay.hidden=false;this.overlay.style.opacity=String(alpha);
   },
   // Interpolate the look target, not eye and direction independently.
   trajectory(packet){
@@ -67,8 +81,12 @@ const NativeViewTransition={
     const delta=((goalYaw-yaw+Math.PI)%(2*Math.PI)+2*Math.PI)%(2*Math.PI)-Math.PI;
     const fromElevation=Math.asin(Math.max(-1,Math.min(1,from[1]/fromDistance))),goalElevation=Math.asin(Math.max(-1,Math.min(1,direction[1]/distance)));
     const start=[...origin.target,yaw,fromElevation,fromDistance,origin.offset],goal=[...target,yaw+delta,goalElevation,distance,offset],duration=packet.segmentDuration||this.duration,t=packet.segmentProgress??packet.progress;
-    const weight=t*t*(3-2*t),tangent=t*(t-1)*(t-1),slope=6*t*(1-t),tangentSlope=3*t*t-4*t+1;
-    return {values:start.map((value,i)=>value+(goal[i]-value)*weight+(packet.velocity?.[i]||0)*duration*tangent),velocity:start.map((value,i)=>(goal[i]-value)*slope/duration+(packet.velocity?.[i]||0)*tangentSlope)};
+    const weight=t*t*t*(10+t*(-15+6*t)),slope=30*t*t*(t-1)*(t-1),curve=60*t*(2*t*t-3*t+1);
+    const tangent=t-6*t**3+8*t**4-3*t**5,tangentSlope=1-18*t*t+32*t**3-15*t**4,tangentCurve=-36*t+96*t*t-60*t**3;
+    const bend=.5*t*t-1.5*t**3+1.5*t**4-.5*t**5,bendSlope=t-4.5*t*t+6*t**3-2.5*t**4,bendCurve=1-9*t+18*t*t-10*t**3;
+    return {values:start.map((value,i)=>value+(goal[i]-value)*weight+(packet.velocity?.[i]||0)*duration*tangent+(packet.acceleration?.[i]||0)*duration*duration*bend),
+      velocity:start.map((value,i)=>(goal[i]-value)*slope/duration+(packet.velocity?.[i]||0)*tangentSlope+(packet.acceleration?.[i]||0)*duration*bendSlope),
+      acceleration:start.map((value,i)=>(goal[i]-value)*curve/(duration*duration)+(packet.velocity?.[i]||0)*tangentCurve/duration+(packet.acceleration?.[i]||0)*bendCurve)};
   },
   blend(packet){
     const {values}=this.trajectory(packet),target=values.slice(0,3),[angle,elevation,distance,offset]=values.slice(3),out=[Math.cos(angle)*Math.cos(elevation),Math.sin(elevation),Math.sin(angle)*Math.cos(elevation)];
@@ -88,7 +106,7 @@ setRendererMode=function(mode,scene){
 const originalNativeCanAim=canAim;
 canAim=function(){return !NativeViewTransition.active()&&originalNativeCanAim();};
 const originalNativeTransitionUI=renderGame;
-renderGame=function(){const result=originalNativeTransitionUI.apply(this,arguments);NativeViewTransition.controls();return result;};
+renderGame=function(){const result=originalNativeTransitionUI.apply(this,arguments);if(game?.nativeBaseline&&canAim()){if(NativeInput.rawActive)$('control-reason').textContent='중앙 조준 · 마우스 상대 이동 · SPACE 발사 · Esc 커서 해제';else if(NativeInput.userReleased)$('control-reason').textContent='커서 해제됨 · 전장 클릭으로 중앙 조준 재개';}NativeViewTransition.controls();return result;};
 const originalNativeCamera=Render3D.View.prototype.prepareCamera;
 Render3D.View.prototype.prepareCamera=function(owner,visual){
   const battle=owner===game&&!SceneWorkspace.enabled&&(!visual.viewId||visual.viewId==='A');
@@ -108,7 +126,7 @@ const originalNativeTransitionDraw=NativeBaselineView.prototype.draw;
 NativeBaselineView.prototype.draw=function(owner,visual){
   this.nativeTransitionPacket=null;
   const result=originalNativeTransitionDraw.call(this,owner,visual);
-  if(result&&owner===game&&(!this.nativeVisualState||!this.nativeTimings?.deferred))NativeViewTransition.drawn(this.nativeTransitionPacket);
+  if(result&&owner===game&&(!this.nativeVisualState||!this.nativeTimings?.deferred)){NativeViewTransition.overlap(this.nativeTransitionPacket,this);NativeViewTransition.drawn(this.nativeTransitionPacket);}
   return result;
 };
 addEventListener('blur',()=>NativeViewTransition.cancel());

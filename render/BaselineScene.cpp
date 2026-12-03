@@ -35,7 +35,7 @@ struct BattleGpuTimer {
 }
 struct BaselineScene::Impl {
     Renderer renderer;
-    BattleGpuTimer gpuTimer;
+    BattleGpuTimer gpuTimer;PixelStream pixels3D,pixels2D;
     std::filesystem::path resources;
     std::unique_ptr<RenderTarget> preview,editorTarget;std::uint64_t editorOwner{};std::map<std::string,std::shared_ptr<Mesh>> editorMeshes;std::map<std::string,std::shared_ptr<Texture>> editorImages;std::map<std::string,std::shared_ptr<const Json>> editorImageSources;std::size_t frameVertices{},framePolygons{};
     Json battleImageRows=Json::array();std::map<std::string,std::shared_ptr<Texture>> battleImages;
@@ -262,6 +262,10 @@ void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int 
 void BaselineScene::present(int width,int height)const{require(bool(impl_->target),"BASELINE_NOT_RENDERED");impl_->renderer.present(*impl_->target,width,height);}
 std::vector<unsigned char> BaselineScene::pixels()const{require(bool(impl_->target),"BASELINE_NOT_RENDERED");std::vector<unsigned char> pixels(std::size_t(impl_->target->width())*impl_->target->height()*4);impl_->target->pixels(pixels,true);return pixels;}
 void BaselineScene::pixels(std::span<std::uint8_t> output,bool topDown)const{require(bool(impl_->target),"BASELINE_NOT_RENDERED");impl_->target->pixels(output,topDown);}
+void BaselineScene::streamPixels(std::span<std::uint8_t> output,Json& frame,const Json& request){
+    frame["pixelKey"]=request.value("pixelKey",std::string());
+    impl_->pixels3D.read(*impl_->target,output,frame,request.value("pixelScope",std::string()),!request.value("asyncPixels",false),!request.value("bottomUp",false));
+}
 }
 
 namespace altang {
@@ -370,7 +374,7 @@ Json BaselineScene::board2D(Json state,const Json& request,std::span<std::uint8_
     const std::array<EffectBatch,2> batches{{{vertices.first(background),false,false,false,false,true,true},{vertices.subspan(background),false,false,false,false,true,false}}};p.renderer.render(*p.boardTarget,items,view,batches,true);
     if(!p.boardText)p.boardText=std::make_unique<NativeText2D>(p.resources/"fonts/Pretendard-Regular.otf");
     auto text=p.boardText->prepare(request.at("labels"),p.boardAtlas,std::clamp(std::ceil(scale),2.0,4.0));p.renderer.composeUI(*p.boardTarget,view,text.vertices,text.key,text.height,text.pixels,text.patch.baseKey.empty()?nullptr:&text.patch);p.boardAtlas=text.key;
-    const auto drawn=Clock::now();Json reply={{"ok",true},{"width",width},{"height",height},{"backend","OpenGL 2D / DirectWrite"},{"atlasPatch",!text.patch.baseKey.empty()},{"vertices",p.boardGeometry.size()},{"models",p.models},{"lods",p.lodsUsed},{"generation",state.at("generation")},{"revision",state.at("revision")},{"surfaceCount",rendered},{"samples",samples}};p.readPreview(*p.boardTarget,reply,output);
+    const auto drawn=Clock::now();Json reply={{"ok",true},{"width",width},{"height",height},{"backend","OpenGL 2D / DirectWrite"},{"atlasPatch",!text.patch.baseKey.empty()},{"vertices",p.boardGeometry.size()},{"models",p.models},{"lods",p.lodsUsed},{"generation",state.at("generation")},{"revision",state.at("revision")},{"surfaceCount",rendered},{"samples",samples}};if(!output.empty()&&request.contains("pixelScope")){reply["pixelKey"]=request.value("pixelKey",std::string());p.pixels2D.read(*p.boardTarget,output,reply,request.at("pixelScope"),!request.value("asyncPixels",false),true);}else p.readPreview(*p.boardTarget,reply,output);
     const auto end=Clock::now();auto ms=[](auto duration){return std::chrono::duration<double,std::milli>(duration).count();};reply["timings"]={{"geometry",ms(geometry-start)},{"drawAndText",ms(drawn-geometry)},{"readback",ms(end-drawn)}};return reply;
 }
 }

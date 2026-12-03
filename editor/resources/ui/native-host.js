@@ -131,12 +131,13 @@ function nativeBaselineGame(input={}){
   view.useActive=type=>view.progressionCommand('UseActive',{type,actorId:view.s.actorId});
   view.restartStage=()=>false;
   view.step=()=>{};view.launch=()=>view.queueNative('Fire');view.launchTimed=view.launch;
-  view.pause=()=>{if(view.s.phase==='order')return false;if(view.nativeGeneration!==NativeHost.generation){view.s.paused=true;return false;}return view.s.paused?false:view.queueNative('Pause');};view.resume=()=>view.s.phase!=='order'&&view.s.paused?view.queueNative('Resume'):false;
+  view.pause=()=>{if(view.s.phase==='order')return false;if(view.nativeGeneration!==NativeHost.generation){view.s.paused=true;return false;}if(view.s.paused)return false;const queued=view.queueNative('Pause');if(queued)view.s.paused=true;return queued;};view.resume=()=>view.s.phase!=='order'&&view.s.paused?view.queueNative('Resume'):false;
   view.applyNativeFrame(initial);return view;
 }
 function nativeFrame(width,height,mode,overlayOnly=false,visual={}){
   const start=performance.now();
-  const frame=NativeHost.call({op:'view',mode,width,height,overlayOnly,graphics:appliedGraphics,background:visual.background||editorDB.initialSettings.presentation.background,reduced:!!visual.reduced,snap:!!visual.snap,...(visual.camera?{camera:visual.camera}:{}),...(visual.presentation?{presentation:visual.presentation}:{}),...(visual.snapshotRevision?{generation:game.nativeGeneration,snapshotRevision:visual.snapshotRevision}:{}),bottomUp:mode==='3d'});
+  const frame=NativeHost.call({op:'view',mode,width,height,overlayOnly,graphics:appliedGraphics,background:visual.background||editorDB.initialSettings.presentation.background,reduced:!!visual.reduced,snap:!!visual.snap,...(visual.camera?{camera:visual.camera}:{}),...(visual.presentation?{presentation:visual.presentation}:{}),...(visual.snapshotRevision?{generation:game.nativeGeneration,snapshotRevision:visual.snapshotRevision}:{}),bottomUp:mode==='3d',...(visual.pixelScope?{pixelScope:visual.pixelScope,pixelKey:visual.pixelKey,asyncPixels:!!visual.asyncPixels}:{})});
+  if(frame.pending)return null;
   const copied=performance.now(),bytes=width*height*4;
   frame.pixels=NativePixels.read(frame,visual.pixelDestination?.length===bytes?visual.pixelDestination:null);
   frame.receivedAt=performance.now();frame.timings={...frame.timings,rpcMs:copied-start,copyMs:frame.receivedAt-copied,bytes};return frame;

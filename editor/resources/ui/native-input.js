@@ -16,36 +16,42 @@ const NativeInput={
       editor:showSetup||activeEditor!=='none'||!!window.SceneWorkspace?.enabled,
       runtimeFocused:activeTab===3&&!document.hidden};
   },
-  focus(active){this.keys.clear();if(!active)this.warp=null;NativeHost.call({op:'input-focus',active});},
-  centerTurn(){
-    const actor=game?.actor();
-    if(!game?.nativeBaseline||!actor)return;
-    const key=[game.nativeGeneration,game.s.stage,game.s.round,game.s.cursor,actor.id].join('|');
-    if(this.observedTurn!==key){
-      this.observedTurn=key;this.warp=null;const released=this.userReleased;this.userReleased=false;if(released){aimLockEligible=false;syncAimPointer();}
-      this.centeredTurn=null;
-    }
-    if(activeTab!==3||showSetup||focusedDialog||activeEditor!=='none'||SceneWorkspace.enabled||editorIO.busy||NativeIO.pending||globalThis.NativeRecovery?.failed)return;
-    if(!actor||rendererWanted!=='2d'||rendererMode!=='2d'||!game?.nativeBaseline||!canAim()||!document.hasFocus()||document.hidden||this.composing||editorTextTarget(document.activeElement))return;
-    const layout=[innerWidth,innerHeight,devicePixelRatio,!!document.fullscreenElement].join('|'),centerKey=key+'|'+layout;
-    if(this.layoutPending||document.pointerLockElement===canvas||this.centeredTurn===centerKey)return;
-    const result=NativeHost.call({op:'center-turn-cursor',generation:game.nativeGeneration,actor:actor.id,round:game.s.round,cursor:game.s.cursor});
-    if(result.centered){this.centeredTurn=centerKey;this.warp={key,x:innerWidth/2,y:innerHeight/2,expires:performance.now()+250};}
+  focus(active){this.keys.clear();if(!active){this.warp=null;this.rawActive=false;canvas.classList.remove('native-aiming');$('aim-reticle').hidden=true;}NativeHost.call({op:'input-focus',active});},
+  aimOwner(){return !!(game?.nativeBaseline&&canLockAim()&&!this.layoutPending&&!this.userReleased&&!NativeIO.pending&&!NativeRecovery.failed&&!editorIO.busy&&activeEditor==='none'&&!SceneWorkspace.enabled&&!editorTextTarget(document.activeElement));},
+  syncAim(){
+    if(!game?.nativeBaseline)return;
+    const actor=game.actor(),key=[game.nativeGeneration,game.s.stage,game.s.round,game.s.cursor,actor?.id].join('|');
+    if(key!==this.observedTurn){this.observedTurn=key;this.userReleased=false;}
+    const active=this.aimOwner();
+    if(!active&&!this.rawActive)return;
+    const reply=NativeHost.call({op:'aim-pointer',active,generation:game.nativeGeneration,actor:actor?.id||0});
+    this.rawActive=!!reply.active;canvas.classList.toggle('native-aiming',this.rawActive);
+    $('aim-reticle').hidden=!this.rawActive;
+    if(this.rawActive&&Number.isFinite(reply.dx)&&reply.dx){setAimAngle((game.s.angle+reply.dx*.15%360+360)%360);syncInputs();drawBoard();}
   },
+  centerTurn(){this.syncAim();},
   beforeLayout(){
-    this.layoutPending=true;this.warp=null;this.focus(false);resetPointerAim();
+    if(this.layoutPending)return;
+    this.layoutPending=true;NativeLayout.freeze();this.focus(false);resetPointerAim();
+    this.rawActive=false;canvas.classList.remove('native-aiming');$('aim-reticle').hidden=true;
     if(document.pointerLockElement)document.exitPointerLock?.();
     const captured=this.captured;this.captured=null;
     if(captured?.target.hasPointerCapture(captured.id))captured.target.releasePointerCapture(captured.id);
     if(SceneWorkspace.enabled){SceneWorkspace.drag=null;SceneWorkspace.keys={};}
   },
   settleLayout(){
-    this.layoutPending=true;const epoch=this.layoutEpoch=(this.layoutEpoch||0)+1;
-    requestAnimationFrame(()=>requestAnimationFrame(()=>{
-      if(epoch!==this.layoutEpoch)return;
-      this.layoutPending=false;this.centeredTurn=null;this.warp=null;resetPointerAim();this.focus(document.hasFocus()&&!document.hidden);
-      this.restoreFocus();renderGame();this.centerTurn();
-    }));
+    this.beforeLayout();if(this.layoutFrame)return;
+    let previous='',stable=0;
+    const settle=()=>{
+      this.layoutFrame=null;const key=NativeLayout.sizeKey();
+      stable=key===previous?stable+1:0;previous=key;
+      if(fullscreenBusy||stable<2){this.layoutFrame=requestAnimationFrame(settle);return;}
+      boardLayoutDirty=true;drawBoard();
+      if(!flushBoard(0)){this.layoutFrame=requestAnimationFrame(settle);return;}
+      this.layoutPending=false;this.focus(document.hasFocus()&&!document.hidden);
+      this.restoreFocus();renderGame();this.syncAim();NativeLayout.release();
+    };
+    this.layoutFrame=requestAnimationFrame(settle);
   },
   restoreFocus(){
     if(focusedDialog||editorIO.busy||document.hidden)return;
@@ -120,15 +126,37 @@ document.addEventListener('fullscreenchange',()=>{NativeInput.beforeLayout();Nat
 addEventListener('resize',()=>{NativeInput.beforeLayout();NativeInput.settleLayout();});
 const originalNativeLockAim=canLockAim;
 canLockAim=function(){return !NativeInput.layoutPending&&document.hasFocus()&&originalNativeLockAim();};
-
-const originalNativeRequestAim=requestAimPointer;
-requestAimPointer=function(){if(NativeInput.userReleased||NativeInput.lockDenied)return;return originalNativeRequestAim();};
-document.addEventListener('pointerlockerror',()=>{NativeInput.lockDenied=true;});
-document.addEventListener('pointerlockchange',()=>{if(document.pointerLockElement===canvas)NativeInput.lockDenied=false;});
-addEventListener('keydown',event=>{if(event.code==='Escape')NativeInput.userReleased=true;},true);
-const retryNativeLock=event=>{
-  if(!event.isTrusted||event.isComposing||event.target!==canvas||event.code==='Escape'||!canLockAim())return;
-  NativeInput.userReleased=false;NativeInput.lockDenied=false;requestAimPointer();
+const originalNativeReleaseAim=releaseAimPointer;
+releaseAimPointer=function(){
+  if(NativeInput.rawActive){NativeHost.call({op:'aim-pointer',active:false});NativeInput.rawActive=false;canvas.classList.remove('native-aiming');}
+  return originalNativeReleaseAim();
 };
-canvas.addEventListener('pointerdown',retryNativeLock,true);
-canvas.addEventListener('keydown',retryNativeLock,true);
+const originalNativeSyncAim=syncAimPointer;
+syncAimPointer=function(){if(game?.nativeBaseline)return NativeInput.syncAim();return originalNativeSyncAim();};
+const originalNativeRequestAim=requestAimPointer;
+requestAimPointer=function(){if(game?.nativeBaseline)return NativeInput.syncAim();return originalNativeRequestAim();};
+addEventListener('keydown',event=>{
+  if(event.code!=='Escape'||event.isComposing||focusedDialog||activeEditor!=='none'||SceneWorkspace.enabled||editorIO.busy||editorTextTarget(event.target))return;
+  if(NativeInput.rawActive){NativeInput.userReleased=true;NativeInput.syncAim();}
+},true);
+canvas.addEventListener('pointerdown',event=>{
+  if(!event.isTrusted||event.button!==0||!canLockAim())return;
+  NativeInput.userReleased=false;NativeInput.syncAim();
+},true);
+const NativeLayout={
+  sizeKey(){const r=canvas.getBoundingClientRect();return [r.width,r.height,devicePixelRatio,!!document.fullscreenElement].join('|');},
+  freeze(){
+    this.canvas??=Object.assign(document.createElement('canvas'),{className:'native-layout-frame'});
+    const source=rendererMode==='3d'?canvas3D:canvas;
+    this.canvas.width=source.width;this.canvas.height=source.height;const context=this.canvas.getContext('2d');
+    if(rendererMode==='3d'&&renderer3D?.nativeFrame){
+      const frame=renderer3D.nativeFrame;this.buffer??=document.createElement('canvas');this.buffer.width=frame.width;this.buffer.height=frame.height;
+      this.buffer.getContext('2d').putImageData(new ImageData(frame.pixels,frame.width,frame.height),0,0);
+      context.save();if(frame.bottomUp){context.translate(0,this.canvas.height);context.scale(1,-1);}context.drawImage(this.buffer,0,0,this.canvas.width,this.canvas.height);context.restore();
+    }else context.drawImage(source,0,0);
+    $('play-screen').append(this.canvas);this.canvas.hidden=false;
+  },
+  release(){if(this.canvas){this.canvas.hidden=true;this.canvas.width=this.canvas.height=1;}if(this.buffer)this.buffer.width=this.buffer.height=1;}
+};
+
+canvas.setAttribute('aria-label','알까기 전장. 아군 조준 중 중앙 고정 조준, 마우스 상대 이동으로 방향 조절. SPACE 발사, Esc 커서 해제.');

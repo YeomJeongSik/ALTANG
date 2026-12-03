@@ -64,6 +64,15 @@ public:
     void pixels(std::span<std::uint8_t> destination,bool topDown=false)const;
 private:friend class Renderer;RenderTarget(int width,int height,ResourceDomain domain,int samples,bool depth);GLuint fbo_{},color_{},depth_{},msFbo_{},msColor_{},msDepth_{};int width_{},height_{},samples_{1};std::size_t bytes_{};ResourceDomain domain_;std::unique_ptr<RenderTarget> linear_;
 };
+class PixelStream {
+public:
+    ~PixelStream();
+    void reset();
+    void read(const RenderTarget& target,std::span<std::uint8_t> output,Json& frame,const std::string& scope,bool immediate,bool topDown);
+private:
+    struct Slot{GLuint buffer{};GLsync fence{};std::size_t bytes{};Json frame;};
+    std::array<Slot,2> slots_;std::string scope_;std::uint64_t serial_{};
+};
 // shortcut: Sampler variants own separate textures; split storage if variants exhaust the shared image budget.
 class Texture {
 public:
