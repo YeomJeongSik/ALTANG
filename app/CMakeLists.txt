@@ -19,8 +19,8 @@ if(BUILD_TESTING)
 endif()
 
 add_custom_target(altang_baseline_resources
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/native/resources" "$<TARGET_FILE_DIR:altang_player>/resources"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/native/resources" "${CMAKE_BINARY_DIR}/resources"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/editor/resources" "$<TARGET_FILE_DIR:altang_player>/resources"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/editor/resources" "${CMAKE_BINARY_DIR}/resources"
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:altang_player>/resources/examples" "${CMAKE_BINARY_DIR}/resources/examples"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/reference/web/fixtures/enhanced/provided-static-7400.fbx" "$<TARGET_FILE_DIR:altang_player>/resources/examples/provided-static-7400.fbx"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/reference/web/fixtures/enhanced/provided-static-7400.fbx" "${CMAKE_BINARY_DIR}/resources/examples/provided-static-7400.fbx")
@@ -30,17 +30,17 @@ if(BUILD_TESTING)
     set_tests_properties(baseline_render PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
 endif()
 
-target_include_directories(altang_player PRIVATE "${PROJECT_SOURCE_DIR}/native/third_party/webview2")
-target_link_libraries(altang_player PRIVATE "${PROJECT_SOURCE_DIR}/native/third_party/webview2/WebView2LoaderStatic.lib" ole32 oleaut32 user32 gdi32 shlwapi version)
+target_include_directories(altang_player PRIVATE "${PROJECT_SOURCE_DIR}/editor/third_party/webview2")
+target_link_libraries(altang_player PRIVATE "${PROJECT_SOURCE_DIR}/editor/third_party/webview2/WebView2LoaderStatic.lib" ole32 oleaut32 user32 gdi32 shlwapi version)
 set_target_properties(altang_player PROPERTIES WIN32_EXECUTABLE TRUE)
 target_link_options(altang_player PRIVATE /ENTRY:mainCRTStartup)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
-file(GLOB altang_ui_modules CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/native/resources/ui/modules/*")
+file(GLOB altang_ui_modules CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/editor/resources/ui/modules/*")
 add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/generated/ui/native.html"
     BYPRODUCTS "${CMAKE_BINARY_DIR}/generated/ui/native-export-source.json" "${CMAKE_BINARY_DIR}/generated/ui/native-pretendard.woff" "${CMAKE_BINARY_DIR}/generated/ui/native-fbx-worker.js" "${CMAKE_BINARY_DIR}/generated/ui/native-hdri-worker.js"
-    COMMAND ${Python3_EXECUTABLE} -B "${PROJECT_SOURCE_DIR}/native/tools/build_play_ui.py"
+    COMMAND ${Python3_EXECUTABLE} -B "${PROJECT_SOURCE_DIR}/editor/tools/build_play_ui.py"
         --source "${PROJECT_SOURCE_DIR}/reference/web/prototype.html" --output "${CMAKE_BINARY_DIR}/generated/ui/native.html"
-    DEPENDS "${PROJECT_SOURCE_DIR}/native/resources/ui/native-startup.js" ${altang_ui_modules} "${PROJECT_SOURCE_DIR}/native/tools/build_play_ui.py" "${PROJECT_SOURCE_DIR}/native/tools/patch_native_render.py" "${PROJECT_SOURCE_DIR}/native/tools/patch_scene_bindings.py" "${PROJECT_SOURCE_DIR}/native/tools/patch_runtime.py" "${PROJECT_SOURCE_DIR}/native/tools/patch_play_shell.py" "${PROJECT_SOURCE_DIR}/native/resources/ui/native-rig-runtime.js" "${PROJECT_SOURCE_DIR}/native/resources/ui/native-code-recovery.txt" "${PROJECT_SOURCE_DIR}/reference/web/prototype.html"
+    DEPENDS "${PROJECT_SOURCE_DIR}/editor/resources/ui/native-startup.js" ${altang_ui_modules} "${PROJECT_SOURCE_DIR}/editor/tools/build_play_ui.py" "${PROJECT_SOURCE_DIR}/editor/tools/patch_native_render.py" "${PROJECT_SOURCE_DIR}/editor/tools/patch_scene_bindings.py" "${PROJECT_SOURCE_DIR}/editor/tools/patch_runtime.py" "${PROJECT_SOURCE_DIR}/editor/tools/patch_play_shell.py" "${PROJECT_SOURCE_DIR}/editor/resources/ui/native-rig-runtime.js" "${PROJECT_SOURCE_DIR}/editor/resources/ui/native-code-recovery.txt" "${PROJECT_SOURCE_DIR}/reference/web/prototype.html"
     VERBATIM)
 add_custom_target(altang_web_resources
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_BINARY_DIR}/generated/ui" "$<TARGET_FILE_DIR:altang_player>/resources/ui"
@@ -63,7 +63,7 @@ target_sources(altang_player PRIVATE BattlePresentation.cpp)
 
 target_sources(altang_player PRIVATE BattleEffects.cpp)
 
-add_library(altang_project STATIC "${PROJECT_SOURCE_DIR}/native/project/ProjectStore.cpp")
-target_include_directories(altang_project PUBLIC "${PROJECT_SOURCE_DIR}/native/project")
+add_library(altang_project STATIC "${PROJECT_SOURCE_DIR}/editor/project/ProjectStore.cpp")
+target_include_directories(altang_project PUBLIC "${PROJECT_SOURCE_DIR}/editor/project")
 target_link_libraries(altang_project PUBLIC altang_asset_schema altang_core altang_build_options)
 target_link_libraries(altang_player PRIVATE altang_project comdlg32)

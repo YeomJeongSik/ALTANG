@@ -12,7 +12,7 @@ const NativeBoard={
   draw(game,materials=sceneMaterials()){
     const data=NativeBattleVisual.prepare(game,{materials,native2D:true});if(data.error)throw data.error;
     const surfaceIds=game.s.units.filter(u=>data.descriptors.get(u.id)?.high||materials.unit(u).masterId!=="legacy").map(u=>u.id),fieldSurface=!!data.field||materials.field.masterId!=="legacy";
-    const rect=canvas.getBoundingClientRect(),ratio=devicePixelRatio||1,w=Math.max(64,Math.round(rect.width*ratio)),h=Math.max(64,Math.round(rect.height*ratio)),scale=Math.min(1,1920/w,1080/h),width=Math.max(64,Math.floor(w*scale)),height=Math.max(64,Math.floor(h*scale));
+    const rect=canvas.getBoundingClientRect(),ratio=devicePixelRatio||1,w=Math.max(64,Math.round(rect.width*ratio)),h=Math.max(64,Math.round(rect.height*ratio)),scale=Math.min(1,4096/w,4096/h,Math.sqrt(8294400/(w*h))),width=Math.max(64,Math.floor(w*scale)),height=Math.max(64,Math.floor(h*scale));
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;this.presentedFrame=null;}
     const actor=game.actor(),viewport=visibleBoardViewport(width,height,ratio*scale);
     const aim=actor&&!bossDirector&&['prepare','aim','ai'].includes(game.s.phase)?aimUncertainty(game,actor,game.s.power):null;

@@ -346,7 +346,7 @@ Json BaselineScene::rigPreview(std::shared_ptr<const ModelAsset> model,const Jso
 namespace altang {
 Json BaselineScene::board2D(Json state,const Json& request,std::span<std::uint8_t> output){
     using Clock=std::chrono::steady_clock;const auto start=Clock::now();auto& p=*impl_;
-    const int width=request.at("width"),height=request.at("height");require(width>=64&&height>=64&&width<=1920&&height<=1080,"NATIVE_2D_SIZE");
+    const int width=request.at("width"),height=request.at("height");require(width>=64&&height>=64&&width<=4096&&height<=4096&&std::size_t(width)*height<=8294400,"NATIVE_2D_SIZE");
     const auto& v=request.at("viewport");const double scale=v.at("scale"),x=v.at("x"),y=v.at("y");
     auto view=game2DView(width,height,scale,x,y,linearColor(request.at("background").get<std::string>()));
     view.ambient=p.lighting.ambient;view.direction=p.lighting.direction;view.directionColor=p.lighting.directionColor;view.pointPosition=p.lighting.pointPosition;view.pointColor=p.lighting.pointColor;view.pointRange=p.lighting.pointRange;
@@ -369,7 +369,7 @@ Json BaselineScene::board2D(Json state,const Json& request,std::span<std::uint8_
     const auto geometry=Clock::now();const std::span<const EffectVertex> vertices(p.boardGeometry);const auto background=game2DBackgroundVertices();
     const std::array<EffectBatch,2> batches{{{vertices.first(background),false,false,false,false,true,true},{vertices.subspan(background),false,false,false,false,true,false}}};p.renderer.render(*p.boardTarget,items,view,batches,true);
     if(!p.boardText)p.boardText=std::make_unique<NativeText2D>(p.resources/"fonts/Pretendard-Regular.otf");
-    auto text=p.boardText->prepare(request.at("labels"),p.boardAtlas);p.renderer.composeUI(*p.boardTarget,view,text.vertices,text.key,text.height,text.pixels,text.patch.baseKey.empty()?nullptr:&text.patch);p.boardAtlas=text.key;
+    auto text=p.boardText->prepare(request.at("labels"),p.boardAtlas,std::clamp(std::ceil(scale),2.0,4.0));p.renderer.composeUI(*p.boardTarget,view,text.vertices,text.key,text.height,text.pixels,text.patch.baseKey.empty()?nullptr:&text.patch);p.boardAtlas=text.key;
     const auto drawn=Clock::now();Json reply={{"ok",true},{"width",width},{"height",height},{"backend","OpenGL 2D / DirectWrite"},{"atlasPatch",!text.patch.baseKey.empty()},{"vertices",p.boardGeometry.size()},{"models",p.models},{"lods",p.lodsUsed},{"generation",state.at("generation")},{"revision",state.at("revision")},{"surfaceCount",rendered},{"samples",samples}};p.readPreview(*p.boardTarget,reply,output);
     const auto end=Clock::now();auto ms=[](auto duration){return std::chrono::duration<double,std::milli>(duration).count();};reply["timings"]={{"geometry",ms(geometry-start)},{"drawAndText",ms(drawn-geometry)},{"readback",ms(end-drawn)}};return reply;
 }

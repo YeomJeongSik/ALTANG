@@ -10,8 +10,8 @@
 /ALTANG_proj/Debug/
 /ALTANG_proj/Release/
 
-# Native CMake build output and local presets
-/native/out/
+# CMake build output and local presets
+/editor/out/
 /out/
 /CMakeUserPresets.json
-/native/tools/__pycache__/
+/editor/tools/__pycache__/

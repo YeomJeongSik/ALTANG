@@ -23,14 +23,37 @@ const NativeInput={
     const key=[game.nativeGeneration,game.s.stage,game.s.round,game.s.cursor,actor.id].join('|');
     if(this.observedTurn!==key){
       this.observedTurn=key;this.warp=null;
-      // A turn first observed in 3D must not recenter later on a mid-turn return to 2D.
-      this.centeredTurn=rendererWanted==='2d'?null:key;
+      this.centeredTurn=null;
     }
     if(activeTab!==3||showSetup||focusedDialog||activeEditor!=='none'||SceneWorkspace.enabled||editorIO.busy||NativeIO.pending||globalThis.NativeRecovery?.failed)return;
     if(!actor||rendererWanted!=='2d'||rendererMode!=='2d'||!game?.nativeBaseline||!canAim()||!document.hasFocus()||document.hidden||this.composing||editorTextTarget(document.activeElement))return;
-    if(this.centeredTurn===key)return;
+    const layout=[innerWidth,innerHeight,devicePixelRatio,!!document.fullscreenElement].join('|'),centerKey=key+'|'+layout;
+    if(this.layoutPending||this.centeredTurn===centerKey)return;
     const result=NativeHost.call({op:'center-turn-cursor',generation:game.nativeGeneration,actor:actor.id,round:game.s.round,cursor:game.s.cursor});
-    if(result.centered){this.centeredTurn=key;this.warp={key,x:innerWidth/2,y:innerHeight/2,expires:performance.now()+250};}
+    if(result.centered){this.centeredTurn=centerKey;this.warp={key,x:innerWidth/2,y:innerHeight/2,expires:performance.now()+250};}
+  },
+  beforeLayout(){
+    this.layoutPending=true;this.warp=null;this.keys.clear();resetPointerAim();
+    if(document.pointerLockElement)document.exitPointerLock?.();
+    const captured=this.captured;this.captured=null;
+    if(captured?.target.hasPointerCapture(captured.id))captured.target.releasePointerCapture(captured.id);
+    if(SceneWorkspace.enabled){SceneWorkspace.drag=null;SceneWorkspace.keys={};}
+  },
+  settleLayout(){
+    this.layoutPending=true;const epoch=this.layoutEpoch=(this.layoutEpoch||0)+1;
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      if(epoch!==this.layoutEpoch)return;
+      this.layoutPending=false;this.centeredTurn=null;this.warp=null;resetPointerAim();
+      this.restoreFocus();renderGame();this.centerTurn();
+    }));
+  },
+  restoreFocus(){
+    if(focusedDialog||editorIO.busy||document.hidden)return;
+    if(SceneWorkspace.enabled||activeEditor!=='none'){
+      if(this.editorFocus?.isConnected)this.editorFocus.focus({preventScroll:true});
+      return;
+    }
+    if(activeTab===3)canvas.focus({preventScroll:true});
   },
   consumeWarp(event){
     const warp=this.warp;if(!warp)return false;
@@ -82,3 +105,18 @@ document.addEventListener('visibilitychange',()=>NativeInput.focus(!document.hid
 document.addEventListener('compositionstart',()=>{NativeInput.composing=true;NativeInput.focus(false);});
 document.addEventListener('compositionend',()=>{NativeInput.composing=false;NativeInput.focus(document.hasFocus());});
 canvas.addEventListener('pointermove',event=>{if(NativeInput.consumeWarp(event))event.stopImmediatePropagation();},true);
+
+// Fullscreen changes HWND, layout and pointer ownership together.
+document.addEventListener('focusin',event=>{
+  if((SceneWorkspace.enabled||activeEditor!=='none')&&!event.target.closest?.('#fullscreen-toggle'))NativeInput.editorFocus=event.target;
+});
+document.addEventListener('gotpointercapture',event=>{NativeInput.captured={target:event.target,id:event.pointerId};});
+document.addEventListener('lostpointercapture',event=>{if(NativeInput.captured?.id===event.pointerId)NativeInput.captured=null;});
+document.addEventListener('pointerdown',event=>{
+  if(!event.target.closest?.('#fullscreen-toggle'))return;
+  if(SceneWorkspace.enabled||activeEditor!=='none')NativeInput.editorFocus=document.activeElement;
+},true);
+document.addEventListener('fullscreenchange',()=>{NativeInput.beforeLayout();NativeInput.settleLayout();},true);
+addEventListener('resize',()=>{NativeInput.beforeLayout();NativeInput.settleLayout();});
+const originalNativeLockAim=canLockAim;
+canLockAim=function(){return !NativeInput.layoutPending&&document.hasFocus()&&originalNativeLockAim();};

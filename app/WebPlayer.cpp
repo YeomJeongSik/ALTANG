@@ -176,7 +176,7 @@ struct State:std::enable_shared_from_this<State> {
     }
 
     void fail(const std::exception& e){error=e.what();closing=true;}
-    void resize(){if(controller){RECT bounds{};GetClientRect(window,&bounds);require(controller->put_Bounds(bounds),"WEB_BOUNDS");}}
+    void resize(){if(controller){RECT bounds{};GetClientRect(window,&bounds);require(controller->put_Bounds(bounds),"WEB_BOUNDS");require(controller->NotifyParentWindowPositionChanged(),"WEB_PARENT_POSITION");}}
     void fitFullscreen(){
         MONITORINFO monitor{sizeof(MONITORINFO)};
         if(!GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&monitor))throw std::runtime_error("WEB_FULLSCREEN_MONITOR");
@@ -615,7 +615,7 @@ LRESULT CALLBACK procedure(HWND window,UINT message,WPARAM w,LPARAM l){
     if(state){
         if(message==DocumentFiles::message){state->files.choose(window,state->proof,state->resources);return 0;}
         if(message==WM_CLOSE){if(!state->proof&&state->ready){state->view->ExecuteScript(L"NativeIO.close()",nullptr);return 0;}state->closing=true;return 0;}
-        if(message==WM_SIZE){try{state->resize();}catch(const std::exception& e){state->fail(e);}return 0;}
+        if(message==WM_SIZE||message==WM_MOVE){try{state->resize();}catch(const std::exception& e){state->fail(e);}return 0;}
         if(message==WM_DPICHANGED){try{if(state->fullscreen)state->fitFullscreen();else{const auto& r=*reinterpret_cast<const RECT*>(l);if(!SetWindowPos(window,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOZORDER|SWP_NOACTIVATE))throw std::runtime_error("WEB_DPI_SIZE");}state->resize();}catch(const std::exception& e){state->fail(e);}return 0;}
     }
     return DefWindowProcW(window,message,w,l);

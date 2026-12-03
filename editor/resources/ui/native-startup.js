@@ -29,6 +29,7 @@ globalThis.runNativeProof=async()=>{
     }));
   };
 
+  verifyNativeDisplayContracts();
   report('initial-state-and-projection');
   const initial=NativeHost.call({op:'initial-state'});
   if(initial.first!=='P'||initial.units.length!==6||initial.units.some(u=>u.hp!==100))throw Error('Initial state differs');
@@ -39,7 +40,7 @@ globalThis.runNativeProof=async()=>{
   startNormal();
   if(!game?.nativeBaseline||!game.nativeConnected||game.s.units.length!==6)throw Error('Native game adapter not connected');
   await verifyNativePresentation();
-  await setRendererMode('2d');
+  await finishNativeProofView('2d');
   canvas.focus({preventScroll:true});
   NativeInput.focus(true);
   const actor=game.actor();
@@ -134,7 +135,7 @@ globalThis.runNativeProof=async()=>{
   if(!renderer3D.nativeFrameCount||!renderer3D.nativeHudVertices)throw Error('Native 3D HUD missing');
 
   report('native-loss-hud');
-  await setRendererMode('2d');
+  await finishNativeProofView('2d');
   game.applyNativeFrame(NativeHost.call({op:'proof-battle',loss:true}));
   NativeInput.sequence=0;
   let loss=advance(60);
@@ -319,7 +320,7 @@ async function verifyNativePresentation(){
       }finally{view.endPreview();}
       if(view.canvas.width!==size[0]||view.canvas.height!==size[1])throw Error('Preview return size differs');
     }finally{game.s.phase=phase;debugEnabled=debug;NativeViewTransition.cancel();renderGame();}
-  }finally{await setRendererMode('2d');projectEngine.start(animationFrame);}
+  }finally{await finishNativeProofView('2d');projectEngine.start(animationFrame);}
 }
 
 async function runNativeSceneProof(){
@@ -399,4 +400,28 @@ async function runNativeSceneProof(){
     check(!cleared.nativeScene.field&&!cleared.nativeScene.roles.length&&cleared.nativeScene.meshes===0,'all links released');
     await SceneWorkspace.enable(false);
   }catch(error){throw Error(error.stack||error.message);}finally{window.confirm=priorConfirm;}
+}
+
+async function finishNativeProofView(mode){
+  const ready=await setRendererMode(mode);if(!ready)return false;
+  const deadline=performance.now()+2000;
+  while(NativeViewTransition.active()){
+    if(performance.now()>deadline)throw Error('Native view transition timed out');
+    await new Promise(resolve=>requestAnimationFrame(()=>{flushBoard(0);resolve();}));
+  }
+  flushBoard(0);return true;
+}
+function verifyNativeDisplayContracts(){
+  for(const hz of [60,120,144,240]){
+    const state={};for(let i=0;i<hz;i++){
+      const at=i*1000/hz;
+      if(!NativeFramePacer.take(state,at)||NativeFramePacer.take(state,at))throw Error('Display cadence must follow RAF once');
+    }
+  }
+  const packet={origin:{eye:[0,10,0],target:[0,0,0],offset:0},destination:{eye:[-2.4,1.26,3.57846],target:[-2.4,.06,1.5],offset:.3},segmentDuration:300};
+  for(const progress of [0,.25,.5,.75,1]){
+    const frame=NativeViewTransition.blend({...packet,progress});
+    if(frame.target[2]<0||frame.target[2]>1.5||frame.eye.some(v=>!Number.isFinite(v)))throw Error('Aim camera target detour');
+  }
+  for(const progress of [0,1])if(NativeViewTransition.trajectory({...packet,progress}).velocity.some(v=>Math.abs(v)>1e-8))throw Error('Camera endpoint speed');
 }

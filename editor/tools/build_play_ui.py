@@ -34,7 +34,7 @@ def build(source,output):
     engine=engine.replace('projectEngine.start(animationFrame);','projectEngine.start(time=>NativeFramePacer.frame(time,animationFrame));',1)
     toggle="setRendererMode(rendererWanted==='3d'?'2d':'3d').then"
     if engine.count(toggle)!=1:raise ValueError('VIEW_TRANSITION_ANCHOR')
-    engine=engine.replace(toggle,"if(rendererWanted==='2d')NativeViewTransition.begin();"+toggle,1)
+    engine=engine.replace(toggle,"setRendererMode((NativeViewTransition.pending?.mode||rendererWanted)==='3d'?'2d':'3d').then",1)
     speed='<div>속력<strong>'
     if engine.count(speed)!=1:raise ValueError('ACTOR_SPEED_ANCHOR')
     engine=engine.replace(speed,'<div>속력<strong id="native-actor-speed">',1)

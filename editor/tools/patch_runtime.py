@@ -41,6 +41,15 @@ def patch(text,source_sizes):
     for value in ['s.stats.P.toFixed(1)','s.stats.E.toFixed(1)','s.stats.outP','s.stats.outE']:
         hud=hud.replace(value,"(s.nativeStatsUnavailable?'—':"+value+")")
     engine=engine[:begin]+hud+engine[finish:]
+    focus="if(activeTab===3&&!focusedDialog)canvas.focus({preventScroll:true});"
+    if engine.count(focus)!=2:raise ValueError('FULLSCREEN_FOCUS_ANCHOR')
+    engine=engine.replace(focus,"NativeInput.restoreFocus();")
+    begin="if(fullscreenBusy)return;fullscreenBusy=true;"
+    if engine.count(begin)!=1:raise ValueError('FULLSCREEN_BEGIN_ANCHOR')
+    engine=engine.replace(begin,begin+"NativeInput.beforeLayout();",1)
+    finish="fullscreenBusy=false;updateFullscreenUI();NativeInput.restoreFocus();"
+    if engine.count(finish)!=1:raise ValueError('FULLSCREEN_FINISH_ANCHOR')
+    engine=engine.replace(finish,"fullscreenBusy=false;updateFullscreenUI();NativeInput.settleLayout();",1)
     text=text[:start]+engine+text[end:]
     hooks=[('if(accepted.materials)accepted.device.checkMaterials(accepted.materials);','accepted.cpu'),('pending.device.commitMaterials(pending.gpu);editorDB.commit(pending.cpu);','pending.cpu'),('if(gpu)renderer3D.commitGraphics(gpu);editorDB.commitHistory(ticket);','ticket'),('renderer3D.commitMaterials(d.materialGPU);renderer3D.commitScene(d.sceneGPU);','d.ticket'),('if(gpu)renderer3D.commitMaterials(gpu);if(sceneGPU)renderer3D.commitScene(sceneGPU);editorDB.commit(ticket);','ticket'),('if(t.materials)t.device.commitMaterials(t.materials);t.device.commitScene(t.scene);','t.cpu'),('if(gpu)renderer3D.commitMaterials(gpu);renderer3D.commitScene(sceneGPU);editorDB.commit(ticket);','ticket'),('committing=true;if(graphicsGPU)','t'),('committing=true;if(graphics)','ticket'),('renderer3D.commitMaterials(ticket);editorDB.commit(cpu);','cpu')]
     blocks={name:re.search(r'(<script id="'+name+r'">)(.*?)(</script>)',text,re.S).group(2) for name in ['engine-script','scene-editor-script']}
