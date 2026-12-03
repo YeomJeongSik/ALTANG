@@ -157,7 +157,7 @@ canvas.addEventListener('pointerdown',event=>{
 },true);
 const NativeLayout={
   owner(){return SceneWorkspace.enabled?'scene':editorPreview.host||editorPreview.pending||editorPreview.active?'preview':activeEditor!=='none'?'editor':'game';},
-  sizeKey(){const owner=this.owner(),r=canvas.getBoundingClientRect(),v=(owner==='scene'?$('scene-viewport'):owner==='preview'?editorPreview.host:null)?.getBoundingClientRect();return [owner,r.width,r.height,v?.width,v?.height,devicePixelRatio,!!document.fullscreenElement,renderer3D?.contextGeneration].join('|');},
+  sizeKey(){const owner=this.owner(),r=canvas.getBoundingClientRect(),v=(owner==='scene'?$('scene-viewport'):owner==='preview'?editorPreview.host:null)?.getBoundingClientRect();return [owner,r.width,r.height,v?.width,v?.height,devicePixelRatio,!!document.querySelector('.window-fullscreen'),renderer3D?.contextGeneration].join('|');},
   draw(){
     const owner=this.owner();
     if(owner==='scene')return SceneWorkspace.redrawLayout();

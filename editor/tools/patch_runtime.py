@@ -60,6 +60,9 @@ def patch(text,source_sizes):
     finish="fullscreenBusy=false;updateFullscreenUI();NativeInput.restoreFocus();"
     if engine.count(finish)!=1:raise ValueError('FULLSCREEN_FINISH_ANCHOR')
     engine=engine.replace(finish,"fullscreenBusy=false;updateFullscreenUI();NativeInput.settleLayout();",1)
+    fullscreenStart=engine.index('async function toggleFullscreen(){');fullscreenEnd=engine.index("\n$('fullscreen-toggle').addEventListener",fullscreenStart)
+    engine=engine[:fullscreenStart]+"async function toggleFullscreen(){if(fullscreenBusy)return;fullscreenBusy=true;NativeInput.beforeLayout();updateFullscreenUI();$('fullscreen-status').hidden=true;try{const host=$('fullscreen-host'),reply=NativeHost.call({op:'window-fullscreen',active:!host.classList.contains('window-fullscreen')});host.classList.toggle('window-fullscreen',reply.active);document.dispatchEvent(new Event('fullscreenchange'));}catch(error){$('fullscreen-status').textContent='전체 화면 전환 실패 · '+error.message;$('fullscreen-status').hidden=false;}finally{fullscreenBusy=false;updateFullscreenUI();NativeInput.settleLayout();}}"+engine[fullscreenEnd:]
+    engine=engine.replace('전체 화면 종료 · Esc','전체 화면 종료')
     old="!hosted&&['BUTTON','A','SUMMARY'].includes(target?.tagName)"
     if engine.count(old)!=1:raise ValueError('SCENE_SHORTCUT_FOCUS_ANCHOR')
     engine=engine.replace(old,"!hosted&&['A','SUMMARY'].includes(target?.tagName)",1)

@@ -350,6 +350,11 @@ struct State:std::enable_shared_from_this<State> {
             if(accepted&&request.value("loaded",false)){ioPause.replaced();battleStarted=false;commands.begin();effects.begin(commands.generation());confirmedRewardKey.clear();parked.reset();activeBindings={{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}};activeEnvironment.reset();if(scene)scene->setBindings(activeBindings);}
             return {{"ok",true}};
         }
+        if(op=="window-fullscreen"){
+            const bool enabled=request.at("active").get<bool>();
+            if(proof||startupCheck)fullscreen=enabled;else setFullscreen(enabled);
+            return {{"ok",true},{"active",fullscreen}};
+        }
         if(op=="window-close"){aimCursor(false);closing=true;return {{"ok",true}};}
         if(op=="proof-asset"&&proof){const auto name=request.at("name").get<std::string>();if(name!="rig-two-bone.fbx"&&name!="environment-piz.exr")throw std::runtime_error("PROOF_ASSET");return {{"ok",true},{"bytes",base64(readFile(resources/"examples"/name,32ull*1024*1024))}};}
         if(op=="environment-ready"){const auto hash=request.at("hash").get<std::string>();return {{"ok",true},{"ready",assets.environmentReady(hash)||(activeEnvironment&&activeEnvironment->asset.at("metadata").at("sourceSHA256")==hash)||(parked&&parked->environment&&parked->environment->asset.at("metadata").at("sourceSHA256")==hash)}};}
@@ -576,7 +581,7 @@ struct State:std::enable_shared_from_this<State> {
         const std::weak_ptr<State> weak=shared_from_this();EventRegistrationToken token{};
         require(view->add_ContainsFullScreenElementChanged(Callback<ICoreWebView2ContainsFullScreenElementChangedEventHandler>([weak](ICoreWebView2* sender,IUnknown*){
             const auto self=weak.lock();if(!self||self->closing)return S_OK;
-            try{BOOL enabled{};require(sender->get_ContainsFullScreenElement(&enabled),"WEB_FULLSCREEN_STATE");self->setFullscreen(enabled!=FALSE);}catch(const std::exception& e){self->fail(e);}return S_OK;
+            try{BOOL enabled{};require(sender->get_ContainsFullScreenElement(&enabled),"WEB_FULLSCREEN_STATE");if(enabled)require(sender->ExecuteScript(L"document.exitFullscreen()",nullptr),"WEB_DOM_FULLSCREEN_EXIT");}catch(const std::exception& e){self->fail(e);}return S_OK;
         }).Get(),&token),"WEB_FULLSCREEN_EVENT");
         require(view->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>([weak](ICoreWebView2*,ICoreWebView2NavigationStartingEventArgs* args){
             const auto self=weak.lock();if(!self)return S_OK;LPWSTR uri{};

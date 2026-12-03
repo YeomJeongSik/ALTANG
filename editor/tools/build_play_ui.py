@@ -168,6 +168,13 @@ class NativeBaselineView extends Render3D.View {
     output.parent.mkdir(parents=True,exist_ok=True)
     from patch_play_shell import patch as patch_play_shell
     text=patch_play_shell(text,output.parent)
+    # HWND borderless fullscreen has no browser Escape exit. Keep the exported source JSON untouched.
+    import re
+    def fullscreen_script(match):
+        if 'src=' in match[1] or 'application/json' in match[1]:return match[0]
+        return match[1]+match[2].replace('document.fullscreenElement',"document.querySelector('.window-fullscreen')")+match[3]
+    text=re.sub(r'(<script\b[^>]*>)(.*?)(</script>)',fullscreen_script,text,flags=re.S)
+    text=re.sub(r'(<style[^>]*>)(.*?)(</style>)',lambda m:m[1]+m[2].replace(':fullscreen','.window-fullscreen')+m[3],text,flags=re.S)
     encoded=text.encode('utf-8');output.write_bytes(encoded)
     startup=(Path(__file__).resolve().parents[1]/'resources/ui/native-startup.js').read_text(encoding='utf-8')
     split=startup.index('globalThis.runNativeProof=')
