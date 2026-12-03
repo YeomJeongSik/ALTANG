@@ -28,7 +28,7 @@ const NativeInput={
     if(activeTab!==3||showSetup||focusedDialog||activeEditor!=='none'||SceneWorkspace.enabled||editorIO.busy||NativeIO.pending||globalThis.NativeRecovery?.failed)return;
     if(!actor||rendererWanted!=='2d'||rendererMode!=='2d'||!game?.nativeBaseline||!canAim()||!document.hasFocus()||document.hidden||this.composing||editorTextTarget(document.activeElement))return;
     const layout=[innerWidth,innerHeight,devicePixelRatio,!!document.fullscreenElement].join('|'),centerKey=key+'|'+layout;
-    if(this.layoutPending||this.centeredTurn===centerKey)return;
+    if(this.layoutPending||document.pointerLockElement===canvas||this.centeredTurn===centerKey)return;
     const result=NativeHost.call({op:'center-turn-cursor',generation:game.nativeGeneration,actor:actor.id,round:game.s.round,cursor:game.s.cursor});
     if(result.centered){this.centeredTurn=centerKey;this.warp={key,x:innerWidth/2,y:innerHeight/2,expires:performance.now()+250};}
   },
@@ -72,7 +72,7 @@ const NativeInput={
   point(event,mode){
     const surface=mode==='3d'?canvas3D:canvas,rect=surface.getBoundingClientRect();
     if(!(rect.width>0&&rect.height>0))return null;
-    const width=Math.max(64,Math.min(1920,surface.width)),height=Math.max(64,Math.min(1080,surface.height));
+    const scale=Math.min(1,4096/surface.width,4096/surface.height,Math.sqrt(8294400/(surface.width*surface.height))),width=Math.max(64,Math.floor(surface.width*scale)),height=Math.max(64,Math.floor(surface.height*scale));
     return NativeHost.call({op:'input-point',mode,x:(event.clientX-rect.left)*width/rect.width,y:(event.clientY-rect.top)*height/rect.height,width,height}).point;
   },
   handle(event,down){

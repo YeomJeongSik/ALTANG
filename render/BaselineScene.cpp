@@ -108,7 +108,7 @@ struct BaselineScene::Impl {
     }
 };
 BaselineCamera baselineCamera(bool threeD,int width,int height){
-    require(width>=64&&height>=64&&width<=1920&&height<=1080,"BASELINE_SIZE");
+    require(width>=64&&height>=64&&width<=4096&&height<=4096&&std::size_t(width)*height<=8294400,"BASELINE_SIZE");
     const float aspect=float(width)/height;
     const auto projection=threeD?glm::perspective(glm::radians(45.f),aspect,.05f,100.f):glm::ortho(-5.1f,5.1f,-5.1f/aspect,5.1f/aspect,.05f,100.f);
     const auto view=threeD?glm::lookAt(glm::vec3(7,9,9),glm::vec3(0),glm::vec3(0,1,0)):glm::lookAt(glm::vec3(0,10,0),glm::vec3(0),glm::vec3(0,0,-1));
@@ -197,7 +197,7 @@ void BaselineScene::setBindings(const Json& definition,std::shared_ptr<const Env
 Json BaselineScene::bindingInfo()const{return impl_->bindings;}
 Json BaselineScene::displayInfo()const{return {{"vertices",impl_->frameVertices},{"polygons",impl_->framePolygons},{"models",impl_->models},{"lods",impl_->lodsUsed},{"samples",impl_->target?impl_->target->samples():1},{"shadowSize",impl_->lastView.shadowSize},{"textureQuality",impl_->lastView.textureQuality},{"mipDistance",impl_->lastView.mipDistance},{"particleLimit",impl_->lastView.particleLimit},{"drawCalls",impl_->renderer.submissionStats().draws},{"gpuMs",impl_->gpuTimer.milliseconds?Json(*impl_->gpuTimer.milliseconds):Json(nullptr)},{"gpuSampleFrame",impl_->gpuTimer.sample},{"renderFrame",impl_->gpuTimer.serial}};}
 void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int width,int height,bool overlayOnly,const Json* state,const Json& options){
-    require(width>=64&&height>=64&&width<=1920&&height<=1080&&(!overlayOnly||!threeD)&&stones.size()<=20,"BASELINE_SIZE");
+    require(width>=64&&height>=64&&width<=4096&&height<=4096&&std::size_t(width)*height<=8294400&&(!overlayOnly||!threeD)&&stones.size()<=20,"BASELINE_SIZE");
     auto& p=*impl_;const BattleGraphics graphics(options.value("graphics",Json::object()),options.value("reduced",false));
     GLint supported=1;glGetIntegerv(GL_MAX_SAMPLES,&supported);int aaSamples=threeD?graphics.samples:1;while(aaSamples>supported&&aaSamples>1)aaSamples/=2;
     if(!p.target||p.target->width()!=width||p.target->height()!=height||p.target->samples()!=aaSamples){auto target=p.renderer.prepareTarget(width,height,ResourceDomain::Game,aaSamples);p.target.swap(target);}

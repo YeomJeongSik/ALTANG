@@ -41,6 +41,15 @@ def patch(text,source_sizes):
     for value in ['s.stats.P.toFixed(1)','s.stats.E.toFixed(1)','s.stats.outP','s.stats.outE']:
         hud=hud.replace(value,"(s.nativeStatsUnavailable?'—':"+value+")")
     engine=engine[:begin]+hud+engine[finish:]
+    old="!window.SceneWorkspace?.enabled&&rendererWanted==='3d'&&rendererMode==='3d'"
+    if engine.count(old)!=1:raise ValueError('TURN_CURSOR_OWNER_ANCHOR')
+    engine=engine.replace(old,"!window.SceneWorkspace?.enabled&&rendererWanted===rendererMode&&['2d','3d'].includes(rendererMode)",1)
+    old="function rotateToPointer(e){if(!canAim()"
+    if engine.count(old)!=1:raise ValueError('LOCKED_2D_AIM_ANCHOR')
+    engine=engine.replace(old,"function rotateToPointer(e){if(document.pointerLockElement===canvas)return;if(!canAim()",1)
+    engine=engine.replace("const hidden=!locked;","const hidden=!locked||rendererMode==='2d';",1)
+    # A denied lock can be requested again by an explicit board click in either mode.
+    engine=engine.replace("if(rendererMode==='3d')requestAimPointer();","requestAimPointer();",1)
     focus="if(activeTab===3&&!focusedDialog)canvas.focus({preventScroll:true});"
     if engine.count(focus)!=2:raise ValueError('FULLSCREEN_FOCUS_ANCHOR')
     engine=engine.replace(focus,"NativeInput.restoreFocus();")

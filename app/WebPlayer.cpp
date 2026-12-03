@@ -374,7 +374,7 @@ struct State:std::enable_shared_from_this<State> {
         }
         if(op=="input-point"){
             const auto mode=request.at("mode").get<std::string>();const int w=request.at("width").get<int>(),h=request.at("height").get<int>();
-            if(w<64||h<64||w>1920||h>1080)throw std::runtime_error("INPUT_SIZE");
+            if(w<64||h<64||w>4096||h>4096||std::uint64_t(w)*h>8294400)throw std::runtime_error("INPUT_SIZE");
             std::optional<std::array<double,2>> point;
             if(mode=="2d")point=InputRouter::logicalPoint(request.at("x").get<double>(),request.at("y").get<double>(),w,h);
             else if(mode=="3d")point=scene&&threeD?scene->logicalPoint(request.at("x").get<double>(),request.at("y").get<double>(),w,h):baselineLogicalPoint(request.at("x").get<double>(),request.at("y").get<double>(),w,h);
@@ -516,7 +516,7 @@ struct State:std::enable_shared_from_this<State> {
         if(op=="view"){
             const auto mode=request.at("mode").get<std::string>();if(mode!="2d"&&mode!="3d")throw std::runtime_error("WEB_VIEW_MODE");
             const int width=request.at("width").get<int>(),height=request.at("height").get<int>();
-            if(width<64||height<64||width>1920||height>1080)throw std::runtime_error("WEB_VIEW_SIZE");
+            if(width<64||height<64||width>4096||height>4096||std::uint64_t(width)*height>8294400)throw std::runtime_error("WEB_VIEW_SIZE");
             ensureScene();
             const auto frame=renderSnapshot(request);const bool next=mode=="3d";std::vector<DisplayStone> stones;stones.reserve(frame.at("units").size());for(const auto& unit:frame.at("units"))stones.push_back({unit.at("x"),unit.at("y"),unit.at("r"),unit.at("side")=="E",unit.at("number"),unit.at("boss")});
             const auto renderStart=std::chrono::steady_clock::now();scene->render(stones,next,width,height,request.value("overlayOnly",false),&frame,request);const auto renderEnd=std::chrono::steady_clock::now();const auto output=pixelDestination(request);
@@ -636,9 +636,13 @@ int runWebPlayer(bool proof,bool startupCheck){
     if(!state->window)throw std::runtime_error("WEB_WINDOW");
     struct WindowScope{std::shared_ptr<State> state;~WindowScope(){state->closing=true;if(state->controller)state->controller->Close();state->view.Reset();state->controller.Reset();state->dispatch.Reset();state->environment.Reset();state->scene.reset();state->device.reset();state->glWindow.reset();DestroyWindow(state->window);}}scope{state};
     wchar_t local[32768];const DWORD count=GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768);if(!count||count>=32768)throw std::runtime_error("WEB_CACHE_PATH");
-    const auto cache=startupCheck?std::filesystem::temp_directory_path()/L"ALTANG-startup-check":proof?std::filesystem::temp_directory_path()/L"ALTANG-stage16a-proof":std::filesystem::path(local)/L"ALTANG/WebPlayer";
+    bool amdDisplay=false;for(DWORD i=0;;++i){DISPLAY_DEVICEW display{};display.cb=sizeof(display);if(!EnumDisplayDevicesW(nullptr,i,&display,0))break;if((display.StateFlags&DISPLAY_DEVICE_ACTIVE)&&std::wstring(display.DeviceID).find(L"VEN_1002")!=std::wstring::npos)amdDisplay=true;}
+    auto options=Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
+    // Keep GPU rendering while avoiding the stale AMD fullscreen cursor plane.
+    if(amdDisplay){require(options->put_AdditionalBrowserArguments(L"--disable-direct-composition"),"WEB_CURSOR_COMPAT");std::cout<<"Web UI cursor compatibility: composed presentation (AMD).\n";}
+    auto cache=startupCheck?std::filesystem::temp_directory_path()/L"ALTANG-startup-check":proof?std::filesystem::temp_directory_path()/L"ALTANG-stage16a-proof":std::filesystem::path(local)/L"ALTANG/WebPlayer";
     const std::weak_ptr<State> weak=state;
-    require(CreateCoreWebView2EnvironmentWithOptions(nullptr,cache.c_str(),nullptr,Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([weak](HRESULT result,ICoreWebView2Environment* environment){
+    require(CreateCoreWebView2EnvironmentWithOptions(nullptr,cache.c_str(),options.Get(),Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([weak](HRESULT result,ICoreWebView2Environment* environment){
         const auto self=weak.lock();if(!self||self->closing)return S_OK;
         try{
             require(result,"WEB_ENVIRONMENT");self->environment=environment;
