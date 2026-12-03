@@ -1,13 +1,13 @@
 'use strict';
 const NativeViewTransition={
-  pending:null,serial:0,duration:300,
+  pending:null,serial:0,duration:300,overlapDuration:180,
   begin(mode='3d'){
     if(!game?.nativeBaseline||SceneWorkspace.enabled||showSetup||matchMedia('(prefers-reduced-motion: reduce)').matches)return false;
     const old=this.pending,frame=old?.presented||old?.last;
     const origin=frame||((rendererWanted==='3d'&&renderer3D?.nativeCamera)?structuredClone(renderer3D.nativeCamera):null);
-    const motion=old?.presentedPacket?this.trajectory(old.presentedPacket):null;
-    this.cancel(false);
-    this.pending={mode,origin,velocity:motion?.velocity,acceleration:motion?.acceleration,game,generation:game.nativeGeneration,serial:++this.serial,start:null};
+    const motion=old?.presentedPacket?this.trajectory(old.presentedPacket):null,alpha=old?.alpha;
+    this.cancel(false,true);
+    this.pending={mode,origin,alpha:alpha??(mode==='2d'?0:1),alphaFrom:alpha??(mode==='2d'?0:1),interrupted:alpha!==undefined,velocity:motion?.velocity,acceleration:motion?.acceleration,game,generation:game.nativeGeneration,serial:++this.serial,start:null};
     releaseAimPointer();this.controls();
     const animate=()=>{
       if(!this.pending)return;
@@ -16,9 +16,9 @@ const NativeViewTransition={
     };
     this.animation=requestAnimationFrame(animate);return true;
   },
-  cancel(redraw=true){
+  cancel(redraw=true,preserveOverlay=false){
     if(this.animation)cancelAnimationFrame(this.animation);
-    const previous=this.pending;this.animation=null;this.pending=null;if(this.overlay){this.overlay.hidden=true;this.overlay.width=this.overlay.height=1;}
+    const previous=this.pending;this.animation=null;this.pending=null;if(this.overlay&&!preserveOverlay){this.overlay.hidden=true;this.overlay.width=this.overlay.height=1;}
     if(previous&&redraw){if(previous.mode==='2d')originalNativeTransitionMode('2d');aimLockEligible=canLockAim();renderGame();drawBoard();}
   },
   controls(){
@@ -37,17 +37,19 @@ const NativeViewTransition={
     const scope=JSON.stringify([width,height,view.settings.fov,view.settings.aimElevation,view.settings.overviewElevation,view.safeBottom,game.s.actorId,game.s.stage,game.s.round,game.s.cursor,game.s.phase,visual.cinematic?.key]);
     const now=NativeFramePacer.now();p.start??=now;p.end??=p.start+this.duration;
     if(p.scope!==scope){
-      if(p.destination){const previous=this.packet(p,now);const motion=this.trajectory(previous);p.velocity=motion.velocity;p.acceleration=motion.acceleration;p.origin=this.blend(previous);p.segmentStart=now;p.end=Math.max(p.end,now+120);}
+      if(p.destination){const previous=this.packet(p,now);const motion=this.trajectory(previous);p.velocity=motion.velocity;p.acceleration=motion.acceleration;p.origin=this.blend(previous);p.segmentStart=now;p.end=Math.max(p.end,now+120);p.alphaFrom=p.alpha??p.alphaFrom;p.fadeStart=now;p.fadeEnd=Math.min(p.end,now+this.overlapDuration);}
       p.scope=scope;p.camera={...view.camera,c:[...view.camera.c]};p.height=height;p.fov=view.settings.fov;
       p.origin??=this.top(width,height,p.fov);
       p.destination=p.mode==='2d'?this.top(width,height,p.fov):{eye:[...view.eye],target:[...view.camera.c],offset:view.camera.offset};
       p.serial=++this.serial;
     }
+    p.fadeStart??=p.mode==='2d'&&!p.interrupted?Math.max(p.start,p.end-this.overlapDuration):p.start;
+    p.fadeEnd??=Math.min(p.end,p.fadeStart+this.overlapDuration);
     const packet=this.packet(p,now);p.last=this.blend(packet,height,p.fov);return packet;
   },
   packet(p,now){
     const duration=Math.max(1,p.end-(p.segmentStart??p.start));
-    return {serial:p.serial,progress:Math.min(1,Math.max(0,(now-p.start)/(p.end-p.start))),segmentProgress:Math.min(1,Math.max(0,(now-(p.segmentStart??p.start))/duration)),segmentDuration:duration,velocity:p.velocity,acceleration:p.acceleration,origin:p.origin,destination:p.destination,camera:p.camera};
+    return {serial:p.serial,alpha:this.opacity(p,now),progress:Math.min(1,Math.max(0,(now-p.start)/(p.end-p.start))),segmentProgress:Math.min(1,Math.max(0,(now-(p.segmentStart??p.start))/duration)),segmentDuration:duration,velocity:p.velocity,acceleration:p.acceleration,origin:p.origin,destination:p.destination,camera:p.camera};
   },
   drawn(packet){
     const p=this.pending;if(!p||!packet)return;
@@ -58,17 +60,20 @@ const NativeViewTransition={
       renderGame();drawBoard();if(mode==='3d')requestAimPointer();
     }
   },
+  opacity(p,now){
+    const start=p.fadeStart??p.start,end=p.fadeEnd??p.end,t=Math.max(0,Math.min(1,(now-start)/Math.max(1,end-start)));
+    const smooth=t*t*t*(10+t*(-15+6*t));return p.alphaFrom+((p.mode==='2d'?1:0)-p.alphaFrom)*smooth;
+  },
   overlap(packet,view){
     const p=this.pending;if(!p||!packet)return;
-    const t=Math.max(0,Math.min(1,p.mode==='2d'?(packet.progress-.8)/.2:packet.progress/.2)),smooth=t*t*t*(10+t*(-15+6*t));
-    const alpha=p.mode==='2d'?smooth:1-smooth;
+    const alpha=packet.alpha;p.alpha=alpha;
     if(alpha<=0){if(this.overlay)this.overlay.hidden=true;return;}
     const display=view.nativeFrame?.displayGame||game;
     if(p.overlapRevision!==display.nativeRevision||!this.overlay){
       NativeBoard.key='';NativeBoard.nextBudgetAt=-Infinity;NativeBoard.draw(display,sceneMaterials(),true);
       this.overlay??=Object.assign(document.createElement('canvas'),{className:'native-view-overlap'});
       this.overlay.width=canvas.width;this.overlay.height=canvas.height;this.overlay.getContext('2d').drawImage(canvas,0,0);
-      $('play-screen').append(this.overlay);p.overlapRevision=display.nativeRevision;
+      canvas.parentElement.append(this.overlay);p.overlapRevision=display.nativeRevision;
     }
     this.overlay.hidden=false;this.overlay.style.opacity=String(alpha);
   },

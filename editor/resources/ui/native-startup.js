@@ -408,6 +408,13 @@ async function finishNativeProofView(mode){
   flushBoard(0);return true;
 }
 function verifyNativeDisplayContracts(){
+  for(const mode of ['2d','3d']){
+    const p={mode,alphaFrom:mode==='2d'?0:1,fadeStart:mode==='2d'?120:0,fadeEnd:mode==='2d'?300:180};
+    const start=NativeViewTransition.opacity(p,p.fadeStart),middle=NativeViewTransition.opacity(p,(p.fadeStart+p.fadeEnd)/2),end=NativeViewTransition.opacity(p,p.fadeEnd);
+    if(start!==p.alphaFrom||Math.abs(middle-.5)>1e-9||end!==(mode==='2d'?1:0))throw Error('Render overlap endpoints');
+    const reverse={mode:mode==='2d'?'3d':'2d',alphaFrom:middle,fadeStart:100,fadeEnd:280};
+    if(NativeViewTransition.opacity(reverse,100)!==middle)throw Error('Render overlap reversal continuity');
+  }
   for(const hz of [60,144]){
     const state={costMs:9};let frames=0;for(let i=0;i<hz;i++)frames+=Number(NativeFramePacer.take(state,i*1000/hz));
     if(frames<Math.min(hz,110))throw Error('Measured cost must not halve display cadence');
