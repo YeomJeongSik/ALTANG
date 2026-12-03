@@ -84,6 +84,7 @@ const NativeInput={
     if((kind==='Aim'||kind==='Fire')&&(!game.s.actorId||!canAim()))return false;
     const reply=NativeHost.call({op:'input-command',generation:game.nativeGeneration,id:++this.sequence,actor:game.s.actorId||0,kind,...payload});
     game.lastNativeInput=reply;
+    if(reply.queued&&!reply.duplicate&&kind==='Fire'&&game.actor()?.side==='P')holdAttackDockAfterShot(game);
     if(reply.queued&&kind==='Aim'){game.s.angle=payload.angle;game.s.phase='aim';}
     return reply.queued;
   },

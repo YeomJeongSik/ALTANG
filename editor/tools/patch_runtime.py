@@ -60,6 +60,49 @@ def patch(text,source_sizes):
     finish="fullscreenBusy=false;updateFullscreenUI();NativeInput.restoreFocus();"
     if engine.count(finish)!=1:raise ValueError('FULLSCREEN_FINISH_ANCHOR')
     engine=engine.replace(finish,"fullscreenBusy=false;updateFullscreenUI();NativeInput.settleLayout();",1)
+    state="let game=null,showSetup=true"
+    if engine.count(state)!=1:raise ValueError('BATTLE_DOCK_ANIMATION_ANCHOR')
+    animation="""let attackDockAnimation=null,attackDockVisible=null,attackDockShot=null,attackDockShotTimer=null;
+function holdAttackDockAfterShot(owner){
+ clearTimeout(attackDockShotTimer);attackDockShot={owner,until:performance.now()+1000};
+ attackDockShotTimer=setTimeout(()=>{attackDockShot=null;attackDockShotTimer=null;renderGame();},1000);
+}
+function renderAttackDock(visible,immediate=false){
+ const enabled=visible;
+ if(attackDockShot){
+  if(immediate||attackDockShot.owner!==game||game?.s.paused||bossDirector||['won','lost'].includes(game?.s.phase)){
+   clearTimeout(attackDockShotTimer);attackDockShotTimer=null;attackDockShot=null;
+  }else if(performance.now()<attackDockShot.until)visible=true;
+ }
+ const dock=document.querySelector('.battle-dock');dock.inert=!enabled;dock.dataset.attackInactive=String(!enabled);dock.setAttribute('aria-hidden',String(!visible));
+ if(immediate||attackDockVisible===null||matchMedia('(prefers-reduced-motion: reduce)').matches){
+  attackDockAnimation?.cancel();attackDockAnimation=null;attackDockVisible=visible;dock.style.visibility=visible?'visible':'hidden';return;
+ }
+ if(visible===attackDockVisible)return;attackDockVisible=visible;
+ if(visible){
+  dock.style.visibility='visible';
+  if(!attackDockAnimation){
+   attackDockAnimation=dock.animate([{opacity:0,filter:'blur(6px)'},{opacity:1,filter:'blur(0px)'}],{duration:360,easing:'cubic-bezier(.22,.61,.36,1)',fill:'both'});
+   attackDockAnimation.onfinish=()=>{if(!attackDockVisible)dock.style.visibility='hidden';};
+  }else{attackDockAnimation.playbackRate=1;attackDockAnimation.play();}
+ }else if(attackDockAnimation)attackDockAnimation.reverse();else dock.style.visibility='hidden';
+}
+matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>renderAttackDock(!!attackDockVisible,true));
+"""
+    engine=engine.replace(state,animation+state,1)
+    inert="node.inert=!!panel"
+    if engine.count(inert)!=1:raise ValueError('BATTLE_DOCK_INERT_ANCHOR')
+    engine=engine.replace(inert,"node.inert=(node.classList.contains('battle-dock')&&node.dataset.attackInactive==='true')||!!panel",1)
+    dock="$('fire').disabled=!playable||!validControls();"
+    if engine.count(dock)!=1:raise ValueError('BATTLE_ATTACK_DOCK_ANCHOR')
+    engine=engine.replace(dock,"const hideAttackDock=!playable||u?.side!=='P'||showSetup||activeEditor!=='none'||!!window.SceneWorkspace?.enabled||activeTab!==3;renderAttackDock(!hideAttackDock,showSetup||activeEditor!=='none'||!!window.SceneWorkspace?.enabled||activeTab!==3||document.hidden);"+dock,1)
+    inventory="const type=b.dataset.active,count=(u?s?.teams[u.side].inventory[type]:0)||0;"
+    if engine.count(inventory)!=1:raise ValueError('PLAYER_ITEM_INVENTORY_ANCHOR')
+    engine=engine.replace(inventory,"const type=b.dataset.active,count=s?.teams.P.inventory[type]||0;",1)
+    active="const content=activeIcon(type)+'<span class=\"active-name\">'+({heal:'회복',push:'밀치기',resist:'저항'}[type])+'</span><b class=\"active-count\">'+count+'</b>';"
+    if engine.count(active)!=1:raise ValueError('BATTLE_ITEM_PRESENTATION_ANCHOR')
+    engine=engine.replace(active,"b.hidden=count<=0;const content=activeIcon(type)+'<b class=\"active-count\">'+count+'</b>';",1)
+    engine=engine.replace("b.setAttribute('aria-label',({heal:'회복',push:'밀치기',resist:'저항'}[type])","b.setAttribute('aria-label',({heal:'회복',push:'밀치기',resist:'방어'}[type])",1)
     fullscreenStart=engine.index('async function toggleFullscreen(){');fullscreenEnd=engine.index("\n$('fullscreen-toggle').addEventListener",fullscreenStart)
     engine=engine[:fullscreenStart]+"async function toggleFullscreen(){if(fullscreenBusy)return;fullscreenBusy=true;NativeInput.beforeLayout();updateFullscreenUI();$('fullscreen-status').hidden=true;try{const host=$('fullscreen-host'),reply=NativeHost.call({op:'window-fullscreen',active:!host.classList.contains('window-fullscreen')});host.classList.toggle('window-fullscreen',reply.active);document.dispatchEvent(new Event('fullscreenchange'));}catch(error){$('fullscreen-status').textContent='전체 화면 전환 실패 · '+error.message;$('fullscreen-status').hidden=false;}finally{fullscreenBusy=false;updateFullscreenUI();NativeInput.settleLayout();}}"+engine[fullscreenEnd:]
     engine=engine.replace('전체 화면 종료 · Esc','전체 화면 종료')
@@ -85,6 +128,9 @@ def patch(text,source_sizes):
     if text.count('\n'+anchor)!=1:raise ValueError('NATIVE_SCENE_DRAW_ANCHOR')
     text=text.replace('\n'+anchor,"\n if(globalThis.NativeScene?.draw(this,project,{draws:visibleDraws,shadowDraws,entries,selected,wire,grid,camera,runtime,script,debugMode,fieldSelection,background})){this.lightVP=savedLight;this.pbrLights=null;this.materialModel=null;return true;}\n"+anchor,1)
     start=text.index('<script id="render3d-script">');end=text.index('</script>',start);renderer=text[start:end]
+    distance="Math.max(10.4,6.4/(this.rect.width/this.rect.height))"
+    if renderer.count(distance)!=1:raise ValueError('BATTLE_OVERVIEW_DISTANCE_ANCHOR')
+    renderer=renderer.replace(distance,"Math.max(8.0,6.4/(this.rect.width/this.rect.height))",1)
     anchor="   gl.bindFramebuffer(gl.FRAMEBUFFER,t.msaa||t.frame);gl.viewport(0,0,t.w,t.h);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);"
     if renderer.count(anchor)!=1:raise ValueError('BATTLE_POINT_SHADOW_ANCHOR')
     renderer=renderer.replace(anchor,"   globalThis.NativeBattleVisual?.webShadows(this,game);\n"+anchor,1)

@@ -11,3 +11,18 @@ body.native-play-only > main,.native-play-only #page-3,.native-play-only #page-3
 .native-aiming{cursor:none!important}
 .native-layout-frame{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}
 .board-shell>.native-view-overlap{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}
+
+.native-play-only .play-screen .battle-dock{display:block}
+.native-play-only .play-screen .battle-dock>.timing-panel{margin:0}
+.native-play-only .play-screen .battle-dock>p{position:absolute;bottom:100%;left:0;width:100%;margin:0 0 4px}
+.native-play-only .play-screen .battle-dock .dock-actives{position:absolute;left:calc(100% + clamp(8px,1cqw,16px));top:0;bottom:0;width:max-content;padding:0;background:transparent!important;border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;color:var(--hud-ink,var(--ui-text,#edf3e7))}
+.native-play-only .play-screen .dock-actives>label{display:none}
+.native-play-only .play-screen .dock-actives .active-buttons{display:grid;height:100%;grid-template-columns:auto;grid-template-rows:repeat(3,minmax(0,1fr));gap:2px;justify-content:start}
+.native-play-only .play-screen .dock-actives [data-active=heal]{grid-row:1}
+.native-play-only .play-screen .dock-actives [data-active=push]{grid-row:2}
+.native-play-only .play-screen .dock-actives [data-active=resist]{grid-row:3}
+.native-play-only .play-screen .dock-actives .active-buttons button{position:static;display:flex;flex-direction:row;justify-content:flex-start;align-items:center;gap:5px;width:auto;height:100%;min-height:0;aspect-ratio:auto;padding:0;border:0;border-radius:0;background:transparent!important;box-shadow:none;color:inherit;opacity:1;line-height:1;font-size:clamp(10px,1cqw,14px)}
+.native-play-only .play-screen .dock-actives .active-buttons button[hidden]{display:none!important}
+.native-play-only .play-screen .dock-actives .active-buttons button:focus-visible{outline:1px solid currentColor;outline-offset:2px}
+.native-play-only .play-screen .dock-actives .active-buttons .active-icon{position:static;left:auto;right:auto;top:auto;bottom:auto;transform:none;height:100%;max-height:20px;width:auto;aspect-ratio:1;color:inherit}
+.native-play-only .play-screen .dock-actives .active-buttons .active-count{position:static;display:block;min-width:1ch;width:auto;height:auto;padding:0;margin:0;border:0;border-radius:0;background:transparent!important;backdrop-filter:none;-webkit-backdrop-filter:none;color:inherit!important;font:inherit;font-variant-numeric:tabular-nums}
