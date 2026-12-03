@@ -37,7 +37,8 @@ NativeText2D::NativeText2D(const std::filesystem::path& font){
     require(factory_->CreateFontFace(face,1,&source,0,DWRITE_FONT_SIMULATIONS_NONE,&regular_));
     require(factory_->CreateFontFace(face,1,&source,0,DWRITE_FONT_SIMULATIONS_BOLD,&bold_));
 }
-NativeText2D::Frame NativeText2D::prepare(const Json& labels,std::string_view currentAtlas){
+NativeText2D::Frame NativeText2D::prepare(const Json& labels,std::string_view currentAtlas,double rasterScale){
+    if(!std::isfinite(rasterScale)||rasterScale<1||rasterScale>4)throw std::runtime_error("NATIVE_TEXT_SCALE");
     if(!labels.is_array()||labels.size()>1365)throw std::runtime_error("NATIVE_TEXT_LABEL_LIMIT");
     std::vector<std::string> keys;keys.reserve(labels.size());bool missing=!height_;
     for(const auto& row:labels){
@@ -45,7 +46,7 @@ NativeText2D::Frame NativeText2D::prepare(const Json& labels,std::string_view cu
         linearColor(row.at("color").get<std::string>());
         const auto text=row.at("text").get<std::string>();(void)row.at("bold").get<bool>();
         if(text.size()>4096)throw std::runtime_error("NATIVE_TEXT_SIZE");
-        keys.push_back(canonical(Json::array({text,row.at("size"),row.at("bold")})));missing|=!slots_.contains(keys.back());
+        keys.push_back(canonical(Json::array({text,row.at("size"),row.at("bold"),rasterScale})));missing|=!slots_.contains(keys.back());
     }
     if(missing){
         // Retain packed strings until the fixed atlas fills; publish only a complete candidate.
@@ -66,7 +67,7 @@ NativeText2D::Frame NativeText2D::prepare(const Json& labels,std::string_view cu
                 const auto& row=labels[index];const auto text=row.at("text").get<std::string>();const auto unicode=codepoints(text);
                 if(unicode.empty()){slots.emplace(key,Slot{});added.push_back(key);continue;}
                 auto* face=row.at("bold").get<bool>()?bold_.Get():regular_.Get();
-                const float size=static_cast<float>(number(row,"size",1,64)*2);
+                const float size=static_cast<float>(number(row,"size",1,64)*rasterScale);
                 std::vector<UINT16> glyphs(unicode.size());std::vector<DWRITE_GLYPH_METRICS> metrics(unicode.size());std::vector<FLOAT> advances(unicode.size());
                 require(face->GetGlyphIndices(unicode.data(),static_cast<UINT32>(unicode.size()),glyphs.data()));
                 require(face->GetDesignGlyphMetrics(glyphs.data(),static_cast<UINT32>(glyphs.size()),metrics.data(),FALSE));
@@ -80,7 +81,7 @@ NativeText2D::Frame NativeText2D::prepare(const Json& labels,std::string_view cu
                 if(width<0||width>1022||h<0||h>4094)throw std::runtime_error("NATIVE_TEXT_ATLAS_SIZE");
                 if(x+width+1>1024){x=1;y+=rowHeight+2;rowHeight=0;}
                 if(!grow(y+h+1))return false;
-                slots.emplace(key,Slot{x,y,width,h,(bounds.left-total/2)/2,bounds.top/2.0,total/2});added.push_back(key);
+                slots.emplace(key,Slot{x,y,width,h,(bounds.left-total/2)/rasterScale,bounds.top/rasterScale,total/rasterScale});added.push_back(key);
                 if(width&&h){
                     minX=std::min(minX,x);maxX=std::max(maxX,x+width);minY=std::min(minY,y);maxY=std::max(maxY,y+h);
                     std::vector<BYTE> alpha(std::size_t(width)*h*3);
@@ -114,7 +115,7 @@ NativeText2D::Frame NativeText2D::prepare(const Json& labels,std::string_view cu
         const auto& row=labels[i];const auto& slot=slots_.at(keys[i]);frame.ranges.push_back({frame.vertices.size(),0});frame.widths.push_back(slot.advance);if(!slot.width||!slot.height)continue;
         const double x=row.at("x").get<double>()+slot.left,y=row.at("y").get<double>()+slot.top;
         const auto tint=linearColor(row.at("color").get<std::string>(),row.at("alpha").get<float>());
-        const std::array<glm::dvec2,4> points={glm::dvec2(x,y),glm::dvec2(x+slot.width/2.0,y),glm::dvec2(x+slot.width/2.0,y+slot.height/2.0),glm::dvec2(x,y+slot.height/2.0)};
+        const std::array<glm::dvec2,4> points={glm::dvec2(x,y),glm::dvec2(x+slot.width/rasterScale,y),glm::dvec2(x+slot.width/rasterScale,y+slot.height/rasterScale),glm::dvec2(x,y+slot.height/rasterScale)};
         const std::array<glm::vec2,4> uv={glm::vec2(slot.x/1024.f,1-slot.y/float(height_)),glm::vec2((slot.x+slot.width)/1024.f,1-slot.y/float(height_)),glm::vec2((slot.x+slot.width)/1024.f,1-(slot.y+slot.height)/float(height_)),glm::vec2(slot.x/1024.f,1-(slot.y+slot.height)/float(height_))};
         for(int index:{0,1,2,0,2,3}){const auto p=gameWorld(points[index].x,points[index].y);EffectVertex vertex;vertex.position={p.x,p.y,p.z};vertex.color={tint.r,tint.g,tint.b,tint.a};vertex.uv={uv[index].x,uv[index].y};frame.vertices.push_back(vertex);}
         frame.ranges.back()[1]=6;

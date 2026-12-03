@@ -5,6 +5,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
+#include <cstring>
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
@@ -189,6 +190,37 @@ void RenderTarget::pixels(std::span<std::uint8_t> destination,bool topDown)const
     State guard;glBindFramebuffer(GL_READ_FRAMEBUFFER,fbo_);glPixelStorei(GL_PACK_ALIGNMENT,1);glReadPixels(0,0,width_,height_,GL_RGBA,GL_UNSIGNED_BYTE,destination.data());checkGL();
     if(topDown){const auto stride=std::size_t(width_)*4;for(int y=0;y<height_/2;y++){auto* row=destination.data()+y*stride;std::swap_ranges(row,row+stride,destination.data()+(height_-1-y)*stride);}}
 }
+PixelStream::~PixelStream(){reset();}
+void PixelStream::reset(){
+    for(auto& slot:slots_){if(slot.fence)glDeleteSync(slot.fence);if(slot.buffer){glDeleteBuffers(1,&slot.buffer);--stats.buffers;release(slot.bytes,ResourceDomain::Game);}slot={};}
+    scope_.clear();serial_=0;
+}
+void PixelStream::read(const RenderTarget& target,std::span<std::uint8_t> output,Json& frame,const std::string& scope,bool immediate,bool topDown){
+    const auto bytes=std::size_t(target.width())*target.height()*4;
+    if(output.size()!=bytes||scope.size()>8192)throw std::runtime_error("PIXEL_STREAM_SCOPE");
+    if(immediate||scope_!=scope){reset();scope_=scope;target.pixels(output,topDown);frame["pixelBytes"]=bytes;frame["asyncReadback"]=false;return;}
+    GLint previous{},previousRead{},pack{};glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&previous);glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&previousRead);glGetIntegerv(GL_PACK_ALIGNMENT,&pack);
+    struct Restore{GLint buffer,read,pack;~Restore(){glBindBuffer(GL_PIXEL_PACK_BUFFER,buffer);glBindFramebuffer(GL_READ_FRAMEBUFFER,read);glPixelStorei(GL_PACK_ALIGNMENT,pack);}}restore{previous,previousRead,pack};
+    Json completed;std::uint64_t newest{};
+    for(auto& slot:slots_)if(slot.fence){
+        const auto status=glClientWaitSync(slot.fence,0,0);if(status==GL_WAIT_FAILED)throw std::runtime_error("PIXEL_STREAM_FENCE");
+        if(status==GL_ALREADY_SIGNALED||status==GL_CONDITION_SATISFIED){
+            const auto number=slot.frame.at("pixelSerial").get<std::uint64_t>();
+            if(number>newest){glBindBuffer(GL_PIXEL_PACK_BUFFER,slot.buffer);const auto* data=static_cast<const std::uint8_t*>(glMapBufferRange(GL_PIXEL_PACK_BUFFER,0,bytes,GL_MAP_READ_BIT));if(!data)throw std::runtime_error("PIXEL_STREAM_MAP");
+                const auto stride=std::size_t(target.width())*4;
+                if(topDown)for(int y=0;y<target.height();++y)std::memcpy(output.data()+y*stride,data+(target.height()-1-y)*stride,stride);else std::memcpy(output.data(),data,bytes);
+                if(!glUnmapBuffer(GL_PIXEL_PACK_BUFFER))throw std::runtime_error("PIXEL_STREAM_CORRUPT");completed=slot.frame;newest=number;
+            }
+            glDeleteSync(slot.fence);slot.fence=nullptr;
+        }
+    }
+    for(auto& slot:slots_)if(!slot.fence){
+        if(!slot.buffer){if(stats.gameBytes>gameRenderReserveBytes||bytes>gameRenderReserveBytes-stats.gameBytes){reset();scope_=scope;glBindBuffer(GL_PIXEL_PACK_BUFFER,0);target.pixels(output,topDown);frame["pixelBytes"]=bytes;frame["asyncReadback"]=false;return;}reserve(bytes,ResourceDomain::Game);GLuint buffer{};glGenBuffers(1,&buffer);glBindBuffer(GL_PIXEL_PACK_BUFFER,buffer);glBufferData(GL_PIXEL_PACK_BUFFER,bytes,nullptr,GL_STREAM_READ);try{checkGL();}catch(...){glDeleteBuffers(1,&buffer);throw;}slot.buffer=buffer;slot.bytes=bytes;++stats.buffers;charge(bytes,ResourceDomain::Game);}
+        glBindBuffer(GL_PIXEL_PACK_BUFFER,slot.buffer);glBindFramebuffer(GL_READ_FRAMEBUFFER,target.fbo());glPixelStorei(GL_PACK_ALIGNMENT,1);glReadPixels(0,0,target.width(),target.height(),GL_RGBA,GL_UNSIGNED_BYTE,nullptr);slot.fence=glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE,0);checkGL();if(!slot.fence)throw std::runtime_error("PIXEL_STREAM_FENCE");
+        slot.frame=frame;slot.frame["pixelSerial"]=++serial_;slot.frame["asyncReadback"]=true;glFlush();break;
+    }
+    if(completed.is_null())frame={{"ok",true},{"pending",true}};else{frame=std::move(completed);frame["pixelBytes"]=bytes;}
+}
 Texture::Texture(const Json& view,const Json& sampler,std::string_view pixels,ResourceDomain domain):domain_(domain){
     validateTexturePixels(view,sampler,pixels);const auto& metadata=view.at("canonical").at("metadata");
     const int width=metadata.at("width").get<int>(),height=metadata.at("height").get<int>();role_=metadata.at("role").get<std::string>();
@@ -284,7 +316,11 @@ void Renderer::draw(const RenderItem& item,const SceneView& view,const glm::mat4
     }
     glFrontFace((determinant<0?-1:1)*mesh->windingParity()<0?GL_CW:GL_CCW);if(s.doubleSided||mesh->windingParity()==0)glDisable(GL_CULL_FACE);else glEnable(GL_CULL_FACE);if(item.wire)mesh->drawWire();else mesh->draw(item.materialSlot);
 }
-std::unique_ptr<RenderTarget> Renderer::prepareTarget(int width,int height,ResourceDomain domain,int samples){reserve(targetBytes(width,height,samples,false)+targetBytes(width,height,1,true),domain);auto target=std::make_unique<RenderTarget>(width,height,domain,samples);target->linear_.reset(new RenderTarget(width,height,domain,1,true));return target;}
+std::unique_ptr<RenderTarget> Renderer::prepareTarget(int width,int height,ResourceDomain domain,int samples,std::unique_ptr<RenderTarget>* inactive){
+    const auto bytes=targetBytes(width,height,samples,false)+targetBytes(width,height,1,true);
+    const auto used=domain==ResourceDomain::Game?stats.gameBytes:stats.editorBytes,limit=domain==ResourceDomain::Game?gameRenderReserveBytes:editorGpuBudgetBytes;
+    if(inactive&&(used>limit||bytes>limit-used))inactive->reset();
+    reserve(bytes,domain);auto target=std::make_unique<RenderTarget>(width,height,domain,samples);target->linear_.reset(new RenderTarget(width,height,domain,1,true));return target;}
 void Renderer::render(RenderTarget& target,const std::vector<RenderItem>& items,const SceneView& view,std::span<const EffectBatch> effects,bool deferOutput,const EnvironmentView* environment){
     if(view.textureQuality<0||view.textureQuality>2||!std::isfinite(view.mipDistance)||view.mipDistance<.1f||view.mipDistance>4||view.particleLimit>512||
        (view.shadowSize!=0&&view.shadowSize!=1024&&view.shadowSize!=2048&&view.shadowSize!=4096))throw std::runtime_error("RENDER_GRAPHICS_RANGE");

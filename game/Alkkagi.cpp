@@ -229,6 +229,7 @@ void beginRound(BattleState& battle) {
     battle.roundStartEnemyLevels = battle.enemyMaterialLevels;
     battle.roundStartMaterialBattle = battle.materialBattle;
     battle.roundStartEventTick = battle.eventTick;
+    battle.roundStartDamage = battle.damage;
     prepareRound(battle);
 }
 
@@ -401,6 +402,7 @@ void BattleState::recordEvent(BattleEventKind kind, const StoneState& stone, std
 }
 
 void BattleState::recordRemoval(const StoneState& stone, RemovalReason reason) {
+    if(reason==RemovalReason::FieldOut){if(stone.team==Team::Player)++damage.outPlayer;else ++damage.outEnemy;}
     recordEvent(BattleEventKind::Removed, stone, 0, std::nullopt, reason);
     if (stone.boss) {
         recordEvent(BattleEventKind::BossBurst, stone, 0, std::nullopt, reason);
@@ -701,6 +703,7 @@ bool restartBattleRound(BattleState& battle) {
     battle.enemyMaterialLevels = battle.roundStartEnemyLevels;
     battle.materialBattle = battle.roundStartMaterialBattle;
     battle.eventTick = battle.roundStartEventTick;
+    battle.damage = battle.roundStartDamage;
     battle.events.clear();
     battle.rewardChoices.clear();
     battle.rewardSelected = false;

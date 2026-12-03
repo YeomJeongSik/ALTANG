@@ -22,13 +22,10 @@ globalThis.runNativeProof=async()=>{
     canvas.dispatchEvent(new KeyboardEvent('keyup',{bubbles:true,code,key:value}));
   };
   const pointAt=(x,y)=>{
-    const rect=canvas.getBoundingClientRect(),viewport=visibleBoardViewport(rect.width,rect.height);
-    canvas.dispatchEvent(new PointerEvent('pointermove',{
-      bubbles:true,isPrimary:true,
-      clientX:rect.left+viewport.x+x*viewport.scale,clientY:rect.top+viewport.y+y*viewport.scale
-    }));
+    const angle=aimAngle(game.actor(),{x,y});if(angle!==null)game.queueNative('Aim',{angle});
   };
 
+  verifyNativeDisplayContracts();
   report('initial-state-and-projection');
   const initial=NativeHost.call({op:'initial-state'});
   if(initial.first!=='P'||initial.units.length!==6||initial.units.some(u=>u.hp!==100))throw Error('Initial state differs');
@@ -39,7 +36,7 @@ globalThis.runNativeProof=async()=>{
   startNormal();
   if(!game?.nativeBaseline||!game.nativeConnected||game.s.units.length!==6)throw Error('Native game adapter not connected');
   await verifyNativePresentation();
-  await setRendererMode('2d');
+  await finishNativeProofView('2d');
   canvas.focus({preventScroll:true});
   NativeInput.focus(true);
   const actor=game.actor();
@@ -134,7 +131,7 @@ globalThis.runNativeProof=async()=>{
   if(!renderer3D.nativeFrameCount||!renderer3D.nativeHudVertices)throw Error('Native 3D HUD missing');
 
   report('native-loss-hud');
-  await setRendererMode('2d');
+  await finishNativeProofView('2d');
   game.applyNativeFrame(NativeHost.call({op:'proof-battle',loss:true}));
   NativeInput.sequence=0;
   let loss=advance(60);
@@ -296,7 +293,7 @@ async function verifyNativePresentation(){
       if(game.s.units.some(u=>!Number.isFinite(view.projectedDiameter(u))||view.uiLevel(u)===0))throw Error('Native HUD dimensions depend on Web target');
       NativeViewTransition.begin();view.prepareCamera(game,{delta:.016});game.s.phase=phase;view.prepareCamera(game,{delta:.016});
       for(let i=0;i<40;i++)view.prepareCamera(game,{delta:.016});
-      NativeViewTransition.pending.start=performance.now()-NativeViewTransition.duration-1;view.prepareCamera(game,{delta:.016});
+      NativeViewTransition.pending.start=performance.now()-NativeViewTransition.duration-1;NativeViewTransition.pending.end=NativeViewTransition.pending.start+NativeViewTransition.duration;view.prepareCamera(game,{delta:.016});
       const eye=[...view.eye];NativeViewTransition.cancel();view.prepareCamera(game,{delta:.016});
       if(Math.hypot(...eye.map((n,i)=>n-view.eye[i]))>1e-4)throw Error('Native camera completion discontinuity');
       debugEnabled=true;renderDebug();
@@ -319,7 +316,7 @@ async function verifyNativePresentation(){
       }finally{view.endPreview();}
       if(view.canvas.width!==size[0]||view.canvas.height!==size[1])throw Error('Preview return size differs');
     }finally{game.s.phase=phase;debugEnabled=debug;NativeViewTransition.cancel();renderGame();}
-  }finally{await setRendererMode('2d');projectEngine.start(animationFrame);}
+  }finally{await finishNativeProofView('2d');projectEngine.start(animationFrame);}
 }
 
 async function runNativeSceneProof(){
@@ -327,6 +324,7 @@ async function runNativeSceneProof(){
   const priorConfirm=window.confirm;window.confirm=()=>true;
   try{
     check(await SceneWorkspace.enable(true),'editor open '+SceneWorkspace.status);
+    await verifyNativeEditorLayout();
     const initial=editorDB.snapshot,settings={targetScore:5,winMessage:"승리",winConditionEnabled:true,...EditorContractCore.clone(initial.gameSettings)};
     settings.runtimeKind='alkkagi';settings.alkkagi=EditorContractCore.clone(AlkkagiProject.definition(initial));
     Object.assign(settings.alkkagi.newGame,{difficulty:'easy',startMode:'material',randomPlacement:false,localTwoPlayer:false,customPriority:false});
@@ -399,4 +397,50 @@ async function runNativeSceneProof(){
     check(!cleared.nativeScene.field&&!cleared.nativeScene.roles.length&&cleared.nativeScene.meshes===0,'all links released');
     await SceneWorkspace.enable(false);
   }catch(error){throw Error(error.stack||error.message);}finally{window.confirm=priorConfirm;}
+}
+
+async function finishNativeProofView(mode){
+  const ready=await setRendererMode(mode);if(!ready)return false;
+  const deadline=performance.now()+2000;
+  while(NativeViewTransition.active()){
+    if(performance.now()>deadline)throw Error('Native view transition timed out');
+    await new Promise(resolve=>requestAnimationFrame(()=>{flushBoard(0);resolve();}));
+  }
+  flushBoard(0);return true;
+}
+function verifyNativeDisplayContracts(){
+  for(const mode of ['2d','3d']){
+    const p={mode,alphaFrom:mode==='2d'?0:1,fadeStart:mode==='2d'?120:0,fadeEnd:mode==='2d'?300:180};
+    const start=NativeViewTransition.opacity(p,p.fadeStart),middle=NativeViewTransition.opacity(p,(p.fadeStart+p.fadeEnd)/2),end=NativeViewTransition.opacity(p,p.fadeEnd);
+    if(start!==p.alphaFrom||Math.abs(middle-.5)>1e-9||end!==(mode==='2d'?1:0))throw Error('Render overlap endpoints');
+    const reverse={mode:mode==='2d'?'3d':'2d',alphaFrom:middle,fadeStart:100,fadeEnd:280};
+    if(NativeViewTransition.opacity(reverse,100)!==middle)throw Error('Render overlap reversal continuity');
+  }
+  for(const hz of [60,144]){
+    const state={costMs:9};let frames=0;for(let i=0;i<hz;i++)frames+=Number(NativeFramePacer.take(state,i*1000/hz));
+    if(frames<Math.min(hz,110))throw Error('Measured cost must not halve display cadence');
+  }
+  for(const hz of [60,120,144,240]){
+    const state={};for(let i=0;i<hz;i++){
+      const at=i*1000/hz;
+      if(!NativeFramePacer.take(state,at)||NativeFramePacer.take(state,at))throw Error('Display cadence must follow RAF once');
+    }
+  }
+  const packet={origin:{eye:[0,10,0],target:[0,0,0],offset:0},destination:{eye:[-2.4,1.26,3.57846],target:[-2.4,.06,1.5],offset:.3},segmentDuration:300};
+  for(const progress of [0,.25,.5,.75,1]){
+    const frame=NativeViewTransition.blend({...packet,progress});
+    if(frame.target[2]<0||frame.target[2]>1.5||frame.eye.some(v=>!Number.isFinite(v)))throw Error('Aim camera target detour');
+  }
+  for(const progress of [0,1]){const motion=NativeViewTransition.trajectory({...packet,progress});if([...motion.velocity,...motion.acceleration].some(v=>Math.abs(v)>1e-8))throw Error('Camera endpoint motion');}
+}
+
+async function verifyNativeEditorLayout(){
+  if(!SceneWorkspace.enabled||!SceneWorkspace.redrawLayout())throw Error('Editor frame unavailable');
+  const camera=JSON.stringify(SceneWorkspace.camera),selection=JSON.stringify(SceneWorkspace.selected),project=editorDB.snapshot,draw=renderer3D.draw;
+  let battleDraws=0;renderer3D.draw=function(){battleDraws++;return draw.apply(this,arguments);};
+  try{
+    NativeInput.beforeLayout();NativeInput.settleLayout();const deadline=performance.now()+2500;
+    while(NativeInput.layoutPending&&performance.now()<deadline)await new Promise(resolve=>requestAnimationFrame(resolve));
+    if(NativeInput.layoutPending||battleDraws||!renderer3D.renderView.includes('B')||JSON.stringify(SceneWorkspace.camera)!==camera||JSON.stringify(SceneWorkspace.selected)!==selection||editorDB.snapshot!==project)throw Error('Editor layout changed view or document');
+  }finally{renderer3D.draw=draw;}
 }

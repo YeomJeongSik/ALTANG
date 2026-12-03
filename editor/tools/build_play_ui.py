@@ -34,7 +34,7 @@ def build(source,output):
     engine=engine.replace('projectEngine.start(animationFrame);','projectEngine.start(time=>NativeFramePacer.frame(time,animationFrame));',1)
     toggle="setRendererMode(rendererWanted==='3d'?'2d':'3d').then"
     if engine.count(toggle)!=1:raise ValueError('VIEW_TRANSITION_ANCHOR')
-    engine=engine.replace(toggle,"if(rendererWanted==='2d')NativeViewTransition.begin();"+toggle,1)
+    engine=engine.replace(toggle,"setRendererMode((NativeViewTransition.pending?.mode||rendererWanted)==='3d'?'2d':'3d').then",1)
     speed='<div>속력<strong>'
     if engine.count(speed)!=1:raise ValueError('ACTOR_SPEED_ANCHOR')
     engine=engine.replace(speed,'<div>속력<strong id="native-actor-speed">',1)
@@ -75,35 +75,45 @@ class NativeBaselineView extends Render3D.View {
   if(data.error||!NativeBattleVisual.lightingSupported(game)||visual.debugMode&&visual.debugMode!=='lit'||visual.materials?.customEffects||visual.bridge||visual.fieldSelection){this.nativeKey='';this.nativeVisualState=null;NativePreview.timing(this,'Source WebGL');return this.webDraw(game,visual);}
   NativePreview.timing(this,'Native OpenGL');
   if(!this.rect||this.rect.height<=0){const rect=this.canvas.getBoundingClientRect();this.layout(rect.width>0&&rect.height>0?rect:{left:0,top:0,width:this.canvas.width,height:this.canvas.height},[]);}
-  const scale=Math.min(1,1920/this.canvas.width,1080/this.canvas.height),width=Math.max(64,Math.floor(this.canvas.width*scale)),height=Math.max(64,Math.floor(this.canvas.height*scale));
+  const scale=Math.min(1,4096/this.canvas.width,4096/this.canvas.height,Math.sqrt(8294400/(this.canvas.width*this.canvas.height))),width=Math.max(64,Math.floor(this.canvas.width*scale)),height=Math.max(64,Math.floor(this.canvas.height*scale));
   this.nativeCameraSize=[width,height];this.prepareCamera(game,visual);
   const scope=[game.nativeGeneration,width,height,this.contextGeneration,data.key,JSON.stringify(appliedGraphics),visual.background,!!visual.reduced,game.s.phase,game.s.paused,game.s.stage,game.s.round,game.s.cursor,game.s.actorId,game.s.units.map(u=>u.id+':'+u.hp).join(';')].join('|');
   const key=scope+'|'+game.nativeRevision+'|'+JSON.stringify(this.nativeCamera)+'|'+NativeInput.sequence,now=NativeFramePacer.now();
   // Continuous camera and aim updates coalesce; new content, targets and resources remain immediate.
-  const rendered=this.nativeKey!==key&&NativeFramePacer.take(this,now,!this.nativeKey||!this.nativeFrame||this.nativeScope!==scope);
+  let rendered=this.nativeKey!==key&&NativeFramePacer.take(this,now,!this.nativeKey||!this.nativeFrame||this.nativeScope!==scope||this.nativeTransitionPacket?.progress===1);
   if(rendered){
    const actor=game.actor(),presentation={aim:actor?aimUncertainty(game,actor,game.s.power):null,abilityRadius:actor?game.abilityRadius(actor):0};
-   try{this.nativeFrame=nativeFrame(width,height,'3d',false,{...visual,camera:this.nativeCamera,presentation,snapshotRevision:game.nativeRevision,pixelDestination:this.nativeFrame?.pixels});}
+   try{const next=nativeFrame(width,height,'3d',false,{...visual,camera:this.nativeCamera,presentation,snapshotRevision:game.nativeRevision,pixelDestination:this.nativeFrame?.pixels,pixelScope:scope,pixelKey:key,asyncPixels:this.nativeScope===scope&&!NativeViewTransition.active()&&!NativeInput.layoutPending});if(next)this.nativeFrame=next;else rendered=false;}
    catch(error){if(error.message!=='NATIVE_DISPLAY_STALE')throw error;game.pullNative();this.nativeKey='';boardDirty=true;return false;}
-   this.nativeKey=key;this.nativeScope=scope;
+   if(rendered){this.nativeKey=this.nativeFrame.pixelKey||key;this.nativeScope=scope;}
    const display=this.nativeFrame.display;
    this.nativeFrame.displayGame=Object.assign(Object.create(game),{nativeGeneration:this.nativeFrame.generation,nativeRevision:this.nativeFrame.revision,s:{...game.s,...display,units:display.units.map(u=>({...u,nativeMaxHP:u.maxHP}))}});
   }
+  if(!this.nativeFrame)return false;
+  this.selectRenderView('A');
   const stateStart=performance.now(),frame=this.nativeFrame,gl=this.gl,{read,draw,active,texture,pbo,scissor,unpack}=NativePreview.capture(this);
   gl.activeTexture(gl.TEXTURE0);
   try{
-   if(this.nativeContext!==this.contextGeneration){this.nativeTexture=this.nativeBuffer=null;this.nativeSize='';this.nativeUploadedFrame=null;this.nativeContext=this.contextGeneration;}
-   this.nativeTexture??=gl.createTexture();this.nativeBuffer??=gl.createFramebuffer();
+   if(this.nativeContext!==this.contextGeneration){this.nativeTexture=this.nativeBuffer=null;this.nativeSize='';this.nativeUploadedFrame=null;this.nativeOutputSlots=[];this.nativeContext=this.contextGeneration;}
+   this.nativeOutputSlots??=[];
+   let output=this.nativeOutputSlots.find(slot=>slot.frame===frame);
+   if(!output){
+    output=this.nativeOutputSlots.find(slot=>!slot.fence||[gl.ALREADY_SIGNALED,gl.CONDITION_SATISFIED].includes(gl.clientWaitSync(slot.fence,0,0)));
+    if(!output&&this.nativeOutputSlots.length<3){output={texture:gl.createTexture(),size:'',frame:null};this.nativeOutputSlots.push(output);}
+    if(!output){boardDirty=true;return false;}
+    if(output.fence){gl.deleteSync(output.fence);output.fence=null;}
+   }
+   this.nativeTexture=output.texture;this.nativeBuffer??=gl.createFramebuffer();
    gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER,null);gl.bindTexture(gl.TEXTURE_2D,this.nativeTexture);gl.pixelStorei(gl.UNPACK_ALIGNMENT,4);
    for(const key of [gl.UNPACK_ROW_LENGTH,gl.UNPACK_SKIP_PIXELS,gl.UNPACK_SKIP_ROWS,gl.UNPACK_FLIP_Y_WEBGL,gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL])gl.pixelStorei(key,0);gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL,gl.NONE);
    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
-   const uploadStart=performance.now(),changed=this.nativeSize!==width+'x'+height,uploadedFrame=this.nativeUploadedFrame!==frame;
+   const uploadStart=performance.now(),changed=output.size!==width+'x'+height,uploadedFrame=output.frame!==frame;
    if(uploadedFrame){if(!changed)gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,frame.pixels);else gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,width,height,0,gl.RGBA,gl.UNSIGNED_BYTE,frame.pixels);}
    const uploaded=performance.now();
-   gl.bindFramebuffer(gl.READ_FRAMEBUFFER,this.nativeBuffer);if(changed){gl.framebufferTexture2D(gl.READ_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.nativeTexture,0);if(gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Native presentation target');}
+   gl.bindFramebuffer(gl.READ_FRAMEBUFFER,this.nativeBuffer);if(changed||this.nativeAttachedTexture!==this.nativeTexture){this.nativeAttachedTexture=this.nativeTexture;gl.framebufferTexture2D(gl.READ_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.nativeTexture,0);if(gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Native presentation target');}
    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,null);gl.disable(gl.SCISSOR_TEST);NativePreview.initializeOutput(gl);
    gl.blitFramebuffer(0,frame.bottomUp?0:height,width,frame.bottomUp?height:0,0,0,this.canvas.width,this.canvas.height,gl.COLOR_BUFFER_BIT,gl.LINEAR);
-   NativePreview.checkError(this,changed,'Native presentation failed');this.nativeSize=width+'x'+height;this.nativeUploadedFrame=frame;
+   NativePreview.checkError(this,changed,'Native presentation failed');output.size=width+'x'+height;output.frame=frame;this.nativeSize=output.size;this.nativeUploadedFrame=frame;
    this.nativeTimings={...frame.timings,rendered,deferred:this.nativeKey!==key,frameAgeMs:performance.now()-frame.receivedAt,transferredBytes:rendered?frame.timings.bytes:0,uploadedBytes:uploadedFrame?frame.timings.bytes:0,stateMs:uploadStart-stateStart,uploadMs:uploaded-uploadStart,presentMs:performance.now()-uploaded};
    this.gpuMs=frame.timings?.gpuMs??null;this.gpuStatus=this.gpuMs===null?'Native GPU 측정 대기':'Native OpenGL';
    this.view=new Float32Array(frame.view);this.projection=new Float32Array(frame.projection);this.vp=new Float32Array(frame.vp);this.invVP=new Float32Array(frame.invVP);this.eye=frame.eye;this.right=frame.right;this.up=frame.up;this.frustum=this.clipPlanes();
@@ -115,13 +125,15 @@ class NativeBaselineView extends Render3D.View {
    // Labels blend over an already encoded Native image; HP and aim blend in Native linear space.
    for(let i=0;i<geometry.labels.length;i+=9)for(let j=3;j<6;j++){const c=geometry.labels[i+j];geometry.labels[i+j]=c<=.0031308?12.92*c:1.055*c**(1/2.4)-.055;}
    gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,this.canvas.width,this.canvas.height);this.batch(geometry.labels,{atlas:true,depth:false});
+   if(output.fence)gl.deleteSync(output.fence);output.fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);gl.flush();
+   this.costMs=this.nativeTimings.rpcMs+this.nativeTimings.copyMs+this.nativeTimings.uploadMs+this.nativeTimings.presentMs;
    this.nativeTimings.hudBuildMs=hudBuilt-hudStart;this.nativeTimings.hudSubmitMs=performance.now()-hudBuilt;
    NativeFrameStats.record('Native 3D',rendered,true,this.nativeTimings.frameAgeMs);this.nativeFrameCount=(this.nativeFrameCount||0)+Number(rendered);this.nativeHudVertices=geometry.status.length+geometry.aim.length+geometry.labels.length;return true;
   }finally{
    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,read);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,draw);gl.bindTexture(gl.TEXTURE_2D,texture);gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER,pbo);for(const [key,value]of unpack)gl.pixelStorei(key,value);gl.activeTexture(active);if(scissor)gl.enable(gl.SCISSOR_TEST);
   }
  }
- dispose(){if(this.nativeTexture)this.gl.deleteTexture(this.nativeTexture);if(this.nativeBuffer)this.gl.deleteFramebuffer(this.nativeBuffer);this.nativeTexture=this.nativeBuffer=this.nativeFrame=this.nativeUploadedFrame=null;this.nativeSize='';super.dispose();}
+ dispose(){for(const slot of this.nativeOutputSlots||[]){if(slot.fence)this.gl.deleteSync(slot.fence);this.gl.deleteTexture(slot.texture);}this.nativeOutputSlots=[];if(this.nativeBuffer)this.gl.deleteFramebuffer(this.nativeBuffer);this.nativeTexture=this.nativeBuffer=this.nativeFrame=this.nativeUploadedFrame=null;this.nativeSize='';super.dispose();}
 }
 '''
     registration=engine.index("projectEngine.registerRuntime('alkkagi'")
@@ -136,7 +148,13 @@ class NativeBaselineView extends Render3D.View {
     scene_start=text.index('<script id="scene-editor-script">')+len('<script id="scene-editor-script">');scene_end=text.index('</script>',scene_start);scene=text[scene_start:scene_end]
     scene_return='return Object.assign(state,{applyAgentTicket,'
     if scene.count(scene_return)!=1:raise ValueError('SCENE_RECOVERY_ANCHOR')
-    scene=scene.replace(scene_return,"return Object.assign(state,{recoveryVisualRole(value){if(value!==undefined)visualDraft={role:value};return visualDraft?.role||'defaultStone';},applyAgentTicket,",1)
+    scene=scene.replace(scene_return,"return Object.assign(state,{redrawLayout(){lastSceneDraw=null;bridgePreviewDraw=null;sceneLayoutDirty=true;return frame(0);},recoveryVisualRole(value){if(value!==undefined)visualDraft={role:value};return visualDraft?.role||'defaultStone';},applyAgentTicket,",1)
+    cache="lastSceneDraw.context===renderer3D.contextGeneration&&!canvas3D.hidden"
+    if scene.count(cache)!=1:raise ValueError('SCENE_OUTPUT_SEQUENCE_ANCHOR')
+    scene=scene.replace(cache,"lastSceneDraw.context===renderer3D.contextGeneration&&lastSceneDraw.sequence===renderer3D.renderSequence&&lastSceneDraw.view===renderer3D.renderView&&!canvas3D.hidden",1)
+    cache="lastSceneDraw={project,inputs,key,target,settings:renderer3D.settings,context:renderer3D.contextGeneration}"
+    if scene.count(cache)!=1:raise ValueError('SCENE_OUTPUT_COMMIT_ANCHOR')
+    scene=scene.replace(cache,"lastSceneDraw={project,inputs,key,target,settings:renderer3D.settings,context:renderer3D.contextGeneration,sequence:renderer3D.renderSequence,view:renderer3D.renderView}",1)
     text=text[:scene_start]+scene+text[scene_end:]
     text=text.replace(tag,'<script src="native-surface.js"></script><script src="native-scene-game.js"></script><script src="native-scene-start.js"></script><script src="native-pixels.js"></script><script src="native-capabilities.js"></script><script src="native-transfer.js"></script><script src="native-host.js"></script><script src="native-battle-visual.js"></script><script src="native-ui.js"></script>\n'+tag,1)
     from patch_scene_bindings import patch
@@ -150,6 +168,13 @@ class NativeBaselineView extends Render3D.View {
     output.parent.mkdir(parents=True,exist_ok=True)
     from patch_play_shell import patch as patch_play_shell
     text=patch_play_shell(text,output.parent)
+    # HWND borderless fullscreen has no browser Escape exit. Keep the exported source JSON untouched.
+    import re
+    def fullscreen_script(match):
+        if 'src=' in match[1] or 'application/json' in match[1]:return match[0]
+        return match[1]+match[2].replace('document.fullscreenElement',"document.querySelector('.window-fullscreen')")+match[3]
+    text=re.sub(r'(<script\b[^>]*>)(.*?)(</script>)',fullscreen_script,text,flags=re.S)
+    text=re.sub(r'(<style[^>]*>)(.*?)(</style>)',lambda m:m[1]+m[2].replace(':fullscreen','.window-fullscreen')+m[3],text,flags=re.S)
     encoded=text.encode('utf-8');output.write_bytes(encoded)
     startup=(Path(__file__).resolve().parents[1]/'resources/ui/native-startup.js').read_text(encoding='utf-8')
     split=startup.index('globalThis.runNativeProof=')

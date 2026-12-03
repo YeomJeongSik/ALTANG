@@ -49,7 +49,7 @@ A·B의 작업 경계와 게임 데이터는 [공통 개발 규격](document/공
 
 그래픽 장애나 미적용 입력이 있을 때 프로젝트 저장은 검증된 문서와 입력 초안을 함께 보존합니다. 그래픽을 복구한 뒤 파일을 다시 열고 초안을 적용하거나 취소합니다. 진행 전투와 Undo 이력은 파일 저장 범위에 포함하지 않습니다.
 
-실행 자원의 `examples/`에 [재질 편집 예제](native/resources/examples/native-editor-ui.altang)와 [Scene 알까기 연결 예제](native/resources/examples/scene-alkkagi-demo.altang)가 포함됩니다. 프로젝트 불러오기에서 선택합니다. 이 예제들은 r12 원본 바이트를 유지합니다.
+실행 자원의 `examples/`에 [재질 편집 예제](editor/resources/examples/native-editor-ui.altang)와 [Scene 알까기 연결 예제](editor/resources/examples/scene-alkkagi-demo.altang)가 포함됩니다. 프로젝트 불러오기에서 선택합니다. 이 예제들은 r12 원본 바이트를 유지합니다.
 
 ## 지원 범위와 개발 문서
 
@@ -65,4 +65,6 @@ A·B의 작업 경계와 게임 데이터는 [공통 개발 규격](document/공
 - `materials.js`는 후보 생성 시 history publication을 미리 준비한다. 예전 Host 문서 프로토콜은 연결하지 않는다.
 - `persistence.js`의 scaffold 크기는 생성기가 고정 prototype에서 다시 산정한다.
 - `patch_runtime.py`가 실행 `<script>`에만 반영한다. 고정 원본과 HTML 내보내기 원본은 보존한다.
-- `native/resources/ui/modules/`는 생성 입력이다. 실행 패키지는 생성된 HTML·분리 자원을 사용하며 모듈 원본 폴더는 포함하지 않는다.
+- `editor/resources/ui/modules/`는 생성 입력이다. 실행 패키지는 생성된 HTML·분리 자원을 사용하며 모듈 원본 폴더는 포함하지 않는다.
+
+전체화면 입력·양방향 TAB·주사율 대응·고해상도 2D의 현재 계약은 [현재 지원 범위](document/현재_지원_범위.md)를 따릅니다. 소스는 `editor/`에 있으며 디렉토리 변경 후에는 새 빌드 경로에서 구성합니다. 기존 실행 자원의 `resources/`와 저장 파일 형식은 유지합니다.

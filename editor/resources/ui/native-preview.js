@@ -124,6 +124,7 @@ Render3D.View.prototype.drawPreview=function(options={}){
     return originalNativePreviewDraw.call(this,options);
   }
   if(!this.previewActive||!this.target||this.lost)return false;
+  this.selectRenderView('Preview');
   NativePreview.timing(this,'Native OpenGL');
   this.nativePreviewOwner??=++NativePreview.owner;
   const frame=NativePreview.request(options.material,{owner:this.nativePreviewOwner,width:this.target.w,height:this.target.h,shape:options.shape||'sphere',yaw:options.yaw??.6,elevation:options.elevation??.35,distance:options.distance??3.4,background:options.background||'#26382c',modelMatrix:options.modelMatrix?Array.from(options.modelMatrix):null},false,this.nativePreviewFrame?.pixels);

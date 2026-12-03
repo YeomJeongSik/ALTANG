@@ -295,6 +295,7 @@ void prepareRewards(BattleState& battle) {
 
 void prepareNextStage(BattleState& battle) {
     ++battle.stage;
+    battle.damage.stagePlayer=battle.damage.stageEnemy=0;
     battle.firstTeam = Team::Player;
     battle.round = 0;
     battle.rewardChoices.clear();

@@ -4,10 +4,12 @@ const NativeFramePacer={
   now(){return this.time??performance.now();},
   frame(time,callback){this.time=time;NativeFrameStats.begin();try{return callback(time);}finally{this.time=null;}},
   take(state,now,urgent=false){
-    const interval=1000/60;
-    if(urgent||state.nextFrameAt==null||now<(state.frameClock??-Infinity)){state.nextFrameAt=now+interval;state.frameClock=now;return true;}
-    state.frameClock=now;if(now+1<state.nextFrameAt)return false;
-    state.nextFrameAt+=Math.max(1,Math.floor((now-state.nextFrameAt)/interval)+1)*interval;return true;
+    if(state.frameClock===now&&!urgent)return false;
+    const cost=Number.isFinite(state.costMs)?Math.max(0,state.costMs):0;
+    state.averageCost=state.averageCost==null?cost:state.averageCost*.85+Math.min(cost,state.averageCost+8)*.15;
+    const period=Math.max(1000/240,state.averageCost),deadline=state.nextBudgetAt??now;
+    if(!urgent&&now+.25<deadline)return false;
+    state.frameClock=now;state.nextBudgetAt=urgent||now-deadline>period?now+period:deadline+period;return true;
   }
 };
 const NativeFrameStats={

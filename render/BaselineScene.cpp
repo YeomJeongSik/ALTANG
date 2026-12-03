@@ -35,7 +35,7 @@ struct BattleGpuTimer {
 }
 struct BaselineScene::Impl {
     Renderer renderer;
-    BattleGpuTimer gpuTimer;
+    BattleGpuTimer gpuTimer;PixelStream pixels3D,pixels2D;
     std::filesystem::path resources;
     std::unique_ptr<RenderTarget> preview,editorTarget;std::uint64_t editorOwner{};std::map<std::string,std::shared_ptr<Mesh>> editorMeshes;std::map<std::string,std::shared_ptr<Texture>> editorImages;std::map<std::string,std::shared_ptr<const Json>> editorImageSources;std::size_t frameVertices{},framePolygons{};
     Json battleImageRows=Json::array();std::map<std::string,std::shared_ptr<Texture>> battleImages;
@@ -108,7 +108,7 @@ struct BaselineScene::Impl {
     }
 };
 BaselineCamera baselineCamera(bool threeD,int width,int height){
-    require(width>=64&&height>=64&&width<=1920&&height<=1080,"BASELINE_SIZE");
+    require(width>=64&&height>=64&&width<=4096&&height<=4096&&std::size_t(width)*height<=8294400,"BASELINE_SIZE");
     const float aspect=float(width)/height;
     const auto projection=threeD?glm::perspective(glm::radians(45.f),aspect,.05f,100.f):glm::ortho(-5.1f,5.1f,-5.1f/aspect,5.1f/aspect,.05f,100.f);
     const auto view=threeD?glm::lookAt(glm::vec3(7,9,9),glm::vec3(0),glm::vec3(0,1,0)):glm::lookAt(glm::vec3(0,10,0),glm::vec3(0),glm::vec3(0,0,-1));
@@ -197,10 +197,10 @@ void BaselineScene::setBindings(const Json& definition,std::shared_ptr<const Env
 Json BaselineScene::bindingInfo()const{return impl_->bindings;}
 Json BaselineScene::displayInfo()const{return {{"vertices",impl_->frameVertices},{"polygons",impl_->framePolygons},{"models",impl_->models},{"lods",impl_->lodsUsed},{"samples",impl_->target?impl_->target->samples():1},{"shadowSize",impl_->lastView.shadowSize},{"textureQuality",impl_->lastView.textureQuality},{"mipDistance",impl_->lastView.mipDistance},{"particleLimit",impl_->lastView.particleLimit},{"drawCalls",impl_->renderer.submissionStats().draws},{"gpuMs",impl_->gpuTimer.milliseconds?Json(*impl_->gpuTimer.milliseconds):Json(nullptr)},{"gpuSampleFrame",impl_->gpuTimer.sample},{"renderFrame",impl_->gpuTimer.serial}};}
 void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int width,int height,bool overlayOnly,const Json* state,const Json& options){
-    require(width>=64&&height>=64&&width<=1920&&height<=1080&&(!overlayOnly||!threeD)&&stones.size()<=20,"BASELINE_SIZE");
+    require(width>=64&&height>=64&&width<=4096&&height<=4096&&std::size_t(width)*height<=8294400&&(!overlayOnly||!threeD)&&stones.size()<=20,"BASELINE_SIZE");
     auto& p=*impl_;const BattleGraphics graphics(options.value("graphics",Json::object()),options.value("reduced",false));
     GLint supported=1;glGetIntegerv(GL_MAX_SAMPLES,&supported);int aaSamples=threeD?graphics.samples:1;while(aaSamples>supported&&aaSamples>1)aaSamples/=2;
-    if(!p.target||p.target->width()!=width||p.target->height()!=height||p.target->samples()!=aaSamples){auto target=p.renderer.prepareTarget(width,height,ResourceDomain::Game,aaSamples);p.target.swap(target);}
+    if(!p.target||p.target->width()!=width||p.target->height()!=height||p.target->samples()!=aaSamples){auto target=p.renderer.prepareTarget(width,height,ResourceDomain::Game,aaSamples,&p.boardTarget);p.target.swap(target);}
     SceneView view=p.lighting;view.textureQuality=graphics.view.textureQuality;view.shadowSize=graphics.view.shadowSize;view.particleLimit=graphics.view.particleLimit;view.mipDistance=graphics.view.mipDistance;
     view.eye=threeD?glm::vec3(7,9,9):glm::vec3(0,10,0);view.target={0,0,0};view.orthographic=!threeD;view.span=overlayOnly?9.6f:10.2f;view.shadow=threeD&&view.shadowSize>0;view.background=overlayOnly?glm::vec4(0):linearColor(options.value("background",std::string("#26382c")));
     if(threeD&&state){
@@ -262,6 +262,10 @@ void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int 
 void BaselineScene::present(int width,int height)const{require(bool(impl_->target),"BASELINE_NOT_RENDERED");impl_->renderer.present(*impl_->target,width,height);}
 std::vector<unsigned char> BaselineScene::pixels()const{require(bool(impl_->target),"BASELINE_NOT_RENDERED");std::vector<unsigned char> pixels(std::size_t(impl_->target->width())*impl_->target->height()*4);impl_->target->pixels(pixels,true);return pixels;}
 void BaselineScene::pixels(std::span<std::uint8_t> output,bool topDown)const{require(bool(impl_->target),"BASELINE_NOT_RENDERED");impl_->target->pixels(output,topDown);}
+void BaselineScene::streamPixels(std::span<std::uint8_t> output,Json& frame,const Json& request){
+    frame["pixelKey"]=request.value("pixelKey",std::string());
+    impl_->pixels3D.read(*impl_->target,output,frame,request.value("pixelScope",std::string()),!request.value("asyncPixels",false),!request.value("bottomUp",false));
+}
 }
 
 namespace altang {
@@ -346,7 +350,7 @@ Json BaselineScene::rigPreview(std::shared_ptr<const ModelAsset> model,const Jso
 namespace altang {
 Json BaselineScene::board2D(Json state,const Json& request,std::span<std::uint8_t> output){
     using Clock=std::chrono::steady_clock;const auto start=Clock::now();auto& p=*impl_;
-    const int width=request.at("width"),height=request.at("height");require(width>=64&&height>=64&&width<=1920&&height<=1080,"NATIVE_2D_SIZE");
+    const int width=request.at("width"),height=request.at("height");require(width>=64&&height>=64&&width<=4096&&height<=4096&&std::size_t(width)*height<=8294400,"NATIVE_2D_SIZE");
     const auto& v=request.at("viewport");const double scale=v.at("scale"),x=v.at("x"),y=v.at("y");
     auto view=game2DView(width,height,scale,x,y,linearColor(request.at("background").get<std::string>()));
     view.ambient=p.lighting.ambient;view.direction=p.lighting.direction;view.directionColor=p.lighting.directionColor;view.pointPosition=p.lighting.pointPosition;view.pointColor=p.lighting.pointColor;view.pointRange=p.lighting.pointRange;
@@ -365,12 +369,12 @@ Json BaselineScene::board2D(Json state,const Json& request,std::span<std::uint8_
     std::vector<EffectSample> events;for(const auto& e:state.at("effects"))events.push_back({&e,state.at("effectAges").value(std::to_string(e.value("nativeSequence",0ull)),0.)});
     p.boardGeometry=game2DGeometry(state,events,graphics.reduced,state.at("presentation").value("active",false),std::move(p.boardGeometry),scale);
     GLint maximum=1;glGetIntegerv(GL_MAX_SAMPLES,&maximum);int samples=graphics.samples;while(samples>maximum&&samples>1)samples/=2;
-    if(!p.boardTarget||p.boardTarget->width()!=width||p.boardTarget->height()!=height||p.boardTarget->samples()!=samples)p.boardTarget=p.renderer.prepareTarget(width,height,ResourceDomain::Game,samples);
+    if(!p.boardTarget||p.boardTarget->width()!=width||p.boardTarget->height()!=height||p.boardTarget->samples()!=samples){p.boardTarget=p.renderer.prepareTarget(width,height,ResourceDomain::Game,samples,&p.target);}
     const auto geometry=Clock::now();const std::span<const EffectVertex> vertices(p.boardGeometry);const auto background=game2DBackgroundVertices();
     const std::array<EffectBatch,2> batches{{{vertices.first(background),false,false,false,false,true,true},{vertices.subspan(background),false,false,false,false,true,false}}};p.renderer.render(*p.boardTarget,items,view,batches,true);
     if(!p.boardText)p.boardText=std::make_unique<NativeText2D>(p.resources/"fonts/Pretendard-Regular.otf");
-    auto text=p.boardText->prepare(request.at("labels"),p.boardAtlas);p.renderer.composeUI(*p.boardTarget,view,text.vertices,text.key,text.height,text.pixels,text.patch.baseKey.empty()?nullptr:&text.patch);p.boardAtlas=text.key;
-    const auto drawn=Clock::now();Json reply={{"ok",true},{"width",width},{"height",height},{"backend","OpenGL 2D / DirectWrite"},{"atlasPatch",!text.patch.baseKey.empty()},{"vertices",p.boardGeometry.size()},{"models",p.models},{"lods",p.lodsUsed},{"generation",state.at("generation")},{"revision",state.at("revision")},{"surfaceCount",rendered},{"samples",samples}};p.readPreview(*p.boardTarget,reply,output);
+    auto text=p.boardText->prepare(request.at("labels"),p.boardAtlas,std::clamp(std::ceil(scale),2.0,4.0));p.renderer.composeUI(*p.boardTarget,view,text.vertices,text.key,text.height,text.pixels,text.patch.baseKey.empty()?nullptr:&text.patch);p.boardAtlas=text.key;
+    const auto drawn=Clock::now();Json reply={{"ok",true},{"width",width},{"height",height},{"backend","OpenGL 2D / DirectWrite"},{"atlasPatch",!text.patch.baseKey.empty()},{"vertices",p.boardGeometry.size()},{"models",p.models},{"lods",p.lodsUsed},{"generation",state.at("generation")},{"revision",state.at("revision")},{"surfaceCount",rendered},{"samples",samples}};if(!output.empty()&&request.contains("pixelScope")){reply["pixelKey"]=request.value("pixelKey",std::string());p.pixels2D.read(*p.boardTarget,output,reply,request.at("pixelScope"),!request.value("asyncPixels",false),true);}else p.readPreview(*p.boardTarget,reply,output);
     const auto end=Clock::now();auto ms=[](auto duration){return std::chrono::duration<double,std::milli>(duration).count();};reply["timings"]={{"geometry",ms(geometry-start)},{"drawAndText",ms(drawn-geometry)},{"readback",ms(end-drawn)}};return reply;
 }
 }

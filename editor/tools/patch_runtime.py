@@ -41,6 +41,36 @@ def patch(text,source_sizes):
     for value in ['s.stats.P.toFixed(1)','s.stats.E.toFixed(1)','s.stats.outP','s.stats.outE']:
         hud=hud.replace(value,"(s.nativeStatsUnavailable?'—':"+value+")")
     engine=engine[:begin]+hud+engine[finish:]
+    old="!window.SceneWorkspace?.enabled&&rendererWanted==='3d'&&rendererMode==='3d'"
+    if engine.count(old)!=1:raise ValueError('TURN_CURSOR_OWNER_ANCHOR')
+    engine=engine.replace(old,"!window.SceneWorkspace?.enabled&&rendererWanted===rendererMode&&['2d','3d'].includes(rendererMode)",1)
+    old="function rotateToPointer(e){if(!canAim()"
+    if engine.count(old)!=1:raise ValueError('LOCKED_2D_AIM_ANCHOR')
+    engine=engine.replace(old,"function rotateToPointer(e){if(document.pointerLockElement===canvas)return;if(!canAim()",1)
+    engine=engine.replace("const hidden=!locked;","const hidden=!locked||rendererMode==='2d';",1)
+    engine=engine.replace("3D 중앙 조준 · SPACE 발사 · Esc 커서 해제","중앙 조준 · SPACE 발사 · Esc 커서 해제",1)
+    # A denied lock can be requested again by an explicit board click in either mode.
+    engine=engine.replace("if(rendererMode==='3d')requestAimPointer();","requestAimPointer();",1)
+    focus="if(activeTab===3&&!focusedDialog)canvas.focus({preventScroll:true});"
+    if engine.count(focus)!=2:raise ValueError('FULLSCREEN_FOCUS_ANCHOR')
+    engine=engine.replace(focus,"NativeInput.restoreFocus();")
+    begin="if(fullscreenBusy)return;fullscreenBusy=true;"
+    if engine.count(begin)!=1:raise ValueError('FULLSCREEN_BEGIN_ANCHOR')
+    engine=engine.replace(begin,begin+"NativeInput.beforeLayout();",1)
+    finish="fullscreenBusy=false;updateFullscreenUI();NativeInput.restoreFocus();"
+    if engine.count(finish)!=1:raise ValueError('FULLSCREEN_FINISH_ANCHOR')
+    engine=engine.replace(finish,"fullscreenBusy=false;updateFullscreenUI();NativeInput.settleLayout();",1)
+    fullscreenStart=engine.index('async function toggleFullscreen(){');fullscreenEnd=engine.index("\n$('fullscreen-toggle').addEventListener",fullscreenStart)
+    engine=engine[:fullscreenStart]+"async function toggleFullscreen(){if(fullscreenBusy)return;fullscreenBusy=true;NativeInput.beforeLayout();updateFullscreenUI();$('fullscreen-status').hidden=true;try{const host=$('fullscreen-host'),reply=NativeHost.call({op:'window-fullscreen',active:!host.classList.contains('window-fullscreen')});host.classList.toggle('window-fullscreen',reply.active);document.dispatchEvent(new Event('fullscreenchange'));}catch(error){$('fullscreen-status').textContent='전체 화면 전환 실패 · '+error.message;$('fullscreen-status').hidden=false;}finally{fullscreenBusy=false;updateFullscreenUI();NativeInput.settleLayout();}}"+engine[fullscreenEnd:]
+    engine=engine.replace('전체 화면 종료 · Esc','전체 화면 종료')
+    old="!hosted&&['BUTTON','A','SUMMARY'].includes(target?.tagName)"
+    if engine.count(old)!=1:raise ValueError('SCENE_SHORTCUT_FOCUS_ANCHOR')
+    engine=engine.replace(old,"!hosted&&['A','SUMMARY'].includes(target?.tagName)",1)
+    old="if(document.pointerLockElement===canvas)return;if(!canAim()"
+    engine=engine.replace(old,"if(game?.nativeBaseline||document.pointerLockElement===canvas)return;if(!canAim()",1)
+    old="canvas3D.hidden=false;if(rendererMode!=='3d'"
+    if engine.count(old)!=1:raise ValueError('VIEW_COMMIT_ANCHOR')
+    engine=engine.replace(old,"    if(rendererWanted==='2d'){drawBoard2D();canvas3D.hidden=true;rendererMode='2d';boardDirty=false;return true;}canvas3D.hidden=false;if(rendererMode!=='3d'",1)
     text=text[:start]+engine+text[end:]
     hooks=[('if(accepted.materials)accepted.device.checkMaterials(accepted.materials);','accepted.cpu'),('pending.device.commitMaterials(pending.gpu);editorDB.commit(pending.cpu);','pending.cpu'),('if(gpu)renderer3D.commitGraphics(gpu);editorDB.commitHistory(ticket);','ticket'),('renderer3D.commitMaterials(d.materialGPU);renderer3D.commitScene(d.sceneGPU);','d.ticket'),('if(gpu)renderer3D.commitMaterials(gpu);if(sceneGPU)renderer3D.commitScene(sceneGPU);editorDB.commit(ticket);','ticket'),('if(t.materials)t.device.commitMaterials(t.materials);t.device.commitScene(t.scene);','t.cpu'),('if(gpu)renderer3D.commitMaterials(gpu);renderer3D.commitScene(sceneGPU);editorDB.commit(ticket);','ticket'),('committing=true;if(graphicsGPU)','t'),('committing=true;if(graphics)','ticket'),('renderer3D.commitMaterials(ticket);editorDB.commit(cpu);','cpu')]
     blocks={name:re.search(r'(<script id="'+name+r'">)(.*?)(</script>)',text,re.S).group(2) for name in ['engine-script','scene-editor-script']}

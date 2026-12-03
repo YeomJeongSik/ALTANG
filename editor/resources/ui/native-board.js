@@ -9,18 +9,19 @@ const NativeBoard={
     const actor=game.actor(),radius=actor?game.abilityRadius(actor):0;if(radius&&!bossDirector&&['prepare','aim','ai'].includes(game.s.phase))text('현재 위치 기준 종료 범위 '+radius,actor.x,actor.y-radius-10,11,actor.mat==='water'?'#176d92':actor.mat==='ice'?'#87dcee':'#a54426');
     return rows;
   },
-  draw(game,materials=sceneMaterials()){
+  draw(game,materials=sceneMaterials(),force=false){
     const data=NativeBattleVisual.prepare(game,{materials,native2D:true});if(data.error)throw data.error;
     const surfaceIds=game.s.units.filter(u=>data.descriptors.get(u.id)?.high||materials.unit(u).masterId!=="legacy").map(u=>u.id),fieldSurface=!!data.field||materials.field.masterId!=="legacy";
-    const rect=canvas.getBoundingClientRect(),ratio=devicePixelRatio||1,w=Math.max(64,Math.round(rect.width*ratio)),h=Math.max(64,Math.round(rect.height*ratio)),scale=Math.min(1,1920/w,1080/h),width=Math.max(64,Math.floor(w*scale)),height=Math.max(64,Math.floor(h*scale));
+    const rect=canvas.getBoundingClientRect(),ratio=devicePixelRatio||1,w=Math.max(64,Math.round(rect.width*ratio)),h=Math.max(64,Math.round(rect.height*ratio)),scale=Math.min(1,4096/w,4096/h,Math.sqrt(8294400/(w*h))),width=Math.max(64,Math.floor(w*scale)),height=Math.max(64,Math.floor(h*scale));
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;this.presentedFrame=null;}
     const actor=game.actor(),viewport=visibleBoardViewport(width,height,ratio*scale);
     const aim=actor&&!bossDirector&&['prepare','aim','ai'].includes(game.s.phase)?aimUncertainty(game,actor,game.s.power):null;
     const background=playBackground(),reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
     const scope=JSON.stringify([game.nativeGeneration,data.key,w,h,width,height,viewport,appliedGraphics,background,reduced,game.s.phase,game.s.paused,game.s.stage,game.s.round,game.s.cursor,game.s.actorId,game.s.units.map(u=>[u.id,u.hp])]),now=NativeFramePacer.now(),key=scope+'|'+game.nativeRevision+'|'+NativeInput.sequence;
-    const rendered=this.key!==key&&NativeFramePacer.take(this,now,!NativeSceneStart.frame||!this.last||this.scope!==scope);
-    const frame=rendered?NativeHost.call({op:'view-2d',generation:game.nativeGeneration,snapshotRevision:game.nativeRevision,surfaceIds,fieldSurface,graphics:appliedGraphics,width,height,viewport,labels:this.labels(game),background,reduced,presentation:{magneticFields:game.magneticFields(),aim,abilityRadius:actor?game.abilityRadius(actor):0}}):this.last;
-    if(rendered){this.scope=scope;this.key=key;this.renderedAt=now;}
+    let rendered=this.key!==key&&NativeFramePacer.take(this,now,force||!NativeSceneStart.frame||!this.last||this.scope!==scope);
+    let frame=rendered?NativeHost.call({op:'view-2d',generation:game.nativeGeneration,snapshotRevision:game.nativeRevision,surfaceIds,fieldSurface,graphics:appliedGraphics,width,height,viewport,pixelScope:scope,pixelKey:key,asyncPixels:!force&&this.scope===scope&&!(typeof NativeViewTransition!=='undefined'&&NativeViewTransition.active())&&!NativeInput.layoutPending,labels:this.labels(game),background,reduced,presentation:{magneticFields:game.magneticFields(),aim,abilityRadius:actor?game.abilityRadius(actor):0}}):this.last;
+    if(rendered){this.costMs=NativeHost.timings['view-2d'];if(frame.pending){frame=this.last;rendered=false;}else{this.scope=scope;this.key=frame.pixelKey||key;this.renderedAt=now;}}
+    if(!frame)return;
     if(frame.battleFrame&&game.applyNativeFrame(frame.battleFrame)){updateSounds();NativeBattleAudio.sync(game);NativeUI.refresh(game);}
     NativeSceneStart.overlaySuppressed=false;this.rejected="";
     NativeSceneStart.frame=frame;NativeSceneStart.visual=data;

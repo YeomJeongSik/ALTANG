@@ -34,6 +34,7 @@ public:
     void present(int width,int height) const;
     std::vector<unsigned char> pixels() const;
     void pixels(std::span<std::uint8_t> output,bool topDown=true)const;
+    void streamPixels(std::span<std::uint8_t> output,Json& frame,const Json& request);
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

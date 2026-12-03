@@ -1,4 +1,4 @@
-/native/third_party/** -text -whitespace
+/editor/third_party/** -text -whitespace
 /reference/** -text -whitespace
-/native/resources/examples/*.altang -text -whitespace
-/native/resources/fonts/** -text -whitespace
+/editor/resources/examples/*.altang -text -whitespace
+/editor/resources/fonts/** -text -whitespace
