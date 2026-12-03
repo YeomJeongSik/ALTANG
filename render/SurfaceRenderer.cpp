@@ -284,7 +284,11 @@ void Renderer::draw(const RenderItem& item,const SceneView& view,const glm::mat4
     }
     glFrontFace((determinant<0?-1:1)*mesh->windingParity()<0?GL_CW:GL_CCW);if(s.doubleSided||mesh->windingParity()==0)glDisable(GL_CULL_FACE);else glEnable(GL_CULL_FACE);if(item.wire)mesh->drawWire();else mesh->draw(item.materialSlot);
 }
-std::unique_ptr<RenderTarget> Renderer::prepareTarget(int width,int height,ResourceDomain domain,int samples){reserve(targetBytes(width,height,samples,false)+targetBytes(width,height,1,true),domain);auto target=std::make_unique<RenderTarget>(width,height,domain,samples);target->linear_.reset(new RenderTarget(width,height,domain,1,true));return target;}
+std::unique_ptr<RenderTarget> Renderer::prepareTarget(int width,int height,ResourceDomain domain,int samples,std::unique_ptr<RenderTarget>* inactive){
+    const auto bytes=targetBytes(width,height,samples,false)+targetBytes(width,height,1,true);
+    const auto used=domain==ResourceDomain::Game?stats.gameBytes:stats.editorBytes,limit=domain==ResourceDomain::Game?gameRenderReserveBytes:editorGpuBudgetBytes;
+    if(inactive&&(used>limit||bytes>limit-used))inactive->reset();
+    reserve(bytes,domain);auto target=std::make_unique<RenderTarget>(width,height,domain,samples);target->linear_.reset(new RenderTarget(width,height,domain,1,true));return target;}
 void Renderer::render(RenderTarget& target,const std::vector<RenderItem>& items,const SceneView& view,std::span<const EffectBatch> effects,bool deferOutput,const EnvironmentView* environment){
     if(view.textureQuality<0||view.textureQuality>2||!std::isfinite(view.mipDistance)||view.mipDistance<.1f||view.mipDistance>4||view.particleLimit>512||
        (view.shadowSize!=0&&view.shadowSize!=1024&&view.shadowSize!=2048&&view.shadowSize!=4096))throw std::runtime_error("RENDER_GRAPHICS_RANGE");

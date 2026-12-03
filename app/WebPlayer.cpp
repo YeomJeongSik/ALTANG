@@ -645,7 +645,7 @@ int runWebPlayer(bool proof,bool startupCheck){
     require(CreateCoreWebView2EnvironmentWithOptions(nullptr,cache.c_str(),options.Get(),Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([weak](HRESULT result,ICoreWebView2Environment* environment){
         const auto self=weak.lock();if(!self||self->closing)return S_OK;
         try{
-            require(result,"WEB_ENVIRONMENT");self->environment=environment;
+            if(result==HRESULT_FROM_WIN32(ERROR_INVALID_STATE))throw std::runtime_error("다른 ALTANG 실행을 모두 종료한 뒤 다시 실행하세요. WebView2 사용자 캐시의 실행 옵션이 다릅니다.");require(result,"WEB_ENVIRONMENT");self->environment=environment;
             require(environment->CreateCoreWebView2Controller(self->window,Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>([weak](HRESULT hr,ICoreWebView2Controller* controller){
                 const auto host=weak.lock();if(!host||host->closing)return S_OK;
                 try{require(hr,"WEB_CONTROLLER");host->controller=controller;require(controller->get_CoreWebView2(&host->view),"WEB_VIEW");host->configure();}catch(const std::exception& e){host->fail(e);}return S_OK;

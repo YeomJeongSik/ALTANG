@@ -80,7 +80,7 @@ class NativeBaselineView extends Render3D.View {
   const scope=[game.nativeGeneration,width,height,this.contextGeneration,data.key,JSON.stringify(appliedGraphics),visual.background,!!visual.reduced,game.s.phase,game.s.paused,game.s.stage,game.s.round,game.s.cursor,game.s.actorId,game.s.units.map(u=>u.id+':'+u.hp).join(';')].join('|');
   const key=scope+'|'+game.nativeRevision+'|'+JSON.stringify(this.nativeCamera)+'|'+NativeInput.sequence,now=NativeFramePacer.now();
   // Continuous camera and aim updates coalesce; new content, targets and resources remain immediate.
-  const rendered=this.nativeKey!==key&&NativeFramePacer.take(this,now,!this.nativeKey||!this.nativeFrame||this.nativeScope!==scope);
+  const rendered=this.nativeKey!==key&&NativeFramePacer.take(this,now,!this.nativeKey||!this.nativeFrame||this.nativeScope!==scope||this.nativeTransitionPacket?.progress===1);
   if(rendered){
    const actor=game.actor(),presentation={aim:actor?aimUncertainty(game,actor,game.s.power):null,abilityRadius:actor?game.abilityRadius(actor):0};
    try{this.nativeFrame=nativeFrame(width,height,'3d',false,{...visual,camera:this.nativeCamera,presentation,snapshotRevision:game.nativeRevision,pixelDestination:this.nativeFrame?.pixels});}
@@ -115,6 +115,7 @@ class NativeBaselineView extends Render3D.View {
    // Labels blend over an already encoded Native image; HP and aim blend in Native linear space.
    for(let i=0;i<geometry.labels.length;i+=9)for(let j=3;j<6;j++){const c=geometry.labels[i+j];geometry.labels[i+j]=c<=.0031308?12.92*c:1.055*c**(1/2.4)-.055;}
    gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,this.canvas.width,this.canvas.height);this.batch(geometry.labels,{atlas:true,depth:false});
+   this.costMs=this.nativeTimings.rpcMs+this.nativeTimings.copyMs+this.nativeTimings.uploadMs+this.nativeTimings.presentMs;
    this.nativeTimings.hudBuildMs=hudBuilt-hudStart;this.nativeTimings.hudSubmitMs=performance.now()-hudBuilt;
    NativeFrameStats.record('Native 3D',rendered,true,this.nativeTimings.frameAgeMs);this.nativeFrameCount=(this.nativeFrameCount||0)+Number(rendered);this.nativeHudVertices=geometry.status.length+geometry.aim.length+geometry.labels.length;return true;
   }finally{

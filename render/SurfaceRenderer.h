@@ -102,7 +102,7 @@ public:
     void composeUI(RenderTarget& target,const SceneView& view,std::span<const EffectVertex> vertices,std::string_view atlasKey,int atlasHeight,std::string_view pixels={},const AtlasPatch* patch=nullptr);
     void present(const RenderTarget& target,int width,int height);
     void presentRegion(const RenderTarget& target,int width,int height,glm::ivec4 region);
-    std::unique_ptr<RenderTarget> prepareTarget(int width,int height,ResourceDomain domain=ResourceDomain::Game,int samples=1);
+    std::unique_ptr<RenderTarget> prepareTarget(int width,int height,ResourceDomain domain=ResourceDomain::Game,int samples=1,std::unique_ptr<RenderTarget>* inactive=nullptr);
     SubmissionStats submissionStats()const{return submissionStats_;}
     const Program& unlit()const{return *unlit_;}
     const Program& pbr()const{return *pbr_;}

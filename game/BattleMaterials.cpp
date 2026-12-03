@@ -43,6 +43,7 @@ double abilityRadius(const BattleState& battle, const StoneState& stone) {
 void applyDamage(BattleState& battle, const std::vector<Damage>& hits) {
     auto& stones = battle.stones;
     std::vector<double> totals(stones.size());
+    std::vector<std::array<double,2>> attributed(stones.size());
     std::vector<std::pair<std::size_t, std::size_t>> growth;
     for (const auto& hit : hits) {
         const auto& target = stones[hit.target];
@@ -55,10 +56,14 @@ void applyDamage(BattleState& battle, const std::vector<Damage>& hits) {
             }
         }
         totals[hit.target] += amount;
+        // Other covers hostile fields/status/trails; their source index may be a sentinel.
+        const Team sourceTeam=hit.kind==DamageKind::Other?(target.team==Team::Player?Team::Enemy:Team::Player):stones[hit.source].team;
+        attributed[hit.target][sourceTeam==Team::Player?0:1]+=amount;
         if (target.material == StoneMaterial::Rock && hit.kind != DamageKind::Other) {
             const int tier = level(battle, target);
             if (tier >= 1) {
                 totals[hit.source] += amount * 0.2;
+                attributed[hit.source][target.team==Team::Player?0:1]+=amount * 0.2;
             }
             const auto pair = std::pair{hit.target, hit.source};
             if (tier >= 2 && std::find(growth.begin(), growth.end(), pair) == growth.end()) {
@@ -67,6 +72,7 @@ void applyDamage(BattleState& battle, const std::vector<Damage>& hits) {
         }
     }
     for (std::size_t i = 0; i < stones.size(); ++i) {
+        battle.damage.applied(stones[i].hp,totals[i],attributed[i]);
         stones[i].hp -= totals[i];
     }
     for (const auto& hit : growth) {

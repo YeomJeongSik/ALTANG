@@ -20,7 +20,7 @@ const NativeBoard={
     const scope=JSON.stringify([game.nativeGeneration,data.key,w,h,width,height,viewport,appliedGraphics,background,reduced,game.s.phase,game.s.paused,game.s.stage,game.s.round,game.s.cursor,game.s.actorId,game.s.units.map(u=>[u.id,u.hp])]),now=NativeFramePacer.now(),key=scope+'|'+game.nativeRevision+'|'+NativeInput.sequence;
     const rendered=this.key!==key&&NativeFramePacer.take(this,now,!NativeSceneStart.frame||!this.last||this.scope!==scope);
     const frame=rendered?NativeHost.call({op:'view-2d',generation:game.nativeGeneration,snapshotRevision:game.nativeRevision,surfaceIds,fieldSurface,graphics:appliedGraphics,width,height,viewport,labels:this.labels(game),background,reduced,presentation:{magneticFields:game.magneticFields(),aim,abilityRadius:actor?game.abilityRadius(actor):0}}):this.last;
-    if(rendered){this.scope=scope;this.key=key;this.renderedAt=now;}
+    if(rendered){this.costMs=NativeHost.timings['view-2d'];this.scope=scope;this.key=key;this.renderedAt=now;}
     if(frame.battleFrame&&game.applyNativeFrame(frame.battleFrame)){updateSounds();NativeBattleAudio.sync(game);NativeUI.refresh(game);}
     NativeSceneStart.overlaySuppressed=false;this.rejected="";
     NativeSceneStart.frame=frame;NativeSceneStart.visual=data;

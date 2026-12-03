@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 
 #include <array>
 #include <cstddef>
@@ -170,6 +171,15 @@ struct BattleEvent {
 
 inline constexpr std::size_t battleEventCapacity = 256;
 
+struct BattleDamageStatistics {
+    double player{},enemy{},stagePlayer{},stageEnemy{};
+    std::size_t outPlayer{},outEnemy{};
+    void applied(double hp,double total,const std::array<double,2>& sources){
+        if(total<=0||hp<=0)return;
+        const double actual=std::min(hp,total),p=actual*(sources[0]/total),q=actual*(sources[1]/total);
+        player+=p;enemy+=q;stagePlayer+=p;stageEnemy+=q;
+    }
+};
 struct BattleState {
     Team currentTurn;
     BattlePhase phase;
@@ -211,6 +221,7 @@ struct BattleState {
     std::uint64_t eventSequence = 0;
     std::uint64_t eventTick = 0;
     std::uint64_t roundStartEventTick = 0;
+    BattleDamageStatistics damage{},roundStartDamage{};
 
     void recordEvent(BattleEventKind kind, const StoneState& stone, std::size_t otherStoneId = 0,
                      std::optional<Position> position = std::nullopt, RemovalReason reason = RemovalReason::None);

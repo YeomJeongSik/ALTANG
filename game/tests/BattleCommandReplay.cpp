@@ -1,4 +1,5 @@
 #include "game/Alkkagi.h"
+#include "game/BattleMaterials.h"
 
 #include <cmath>
 #include <iostream>
@@ -134,6 +135,27 @@ bool checkEnemyShot(const std::vector<altang::StoneSetup>& setup, std::size_t ta
 }
 
 int main() {
+    altang::BattleDamageStatistics observed;
+    observed.applied(10,40,{10,30});
+    if(std::abs(observed.player-2.5)>1e-9||std::abs(observed.enemy-7.5)>1e-9)return 1;
+    observed.applied(-1,20,{20,0});
+    if(observed.player!=2.5||observed.enemy!=7.5)return 1;
+    auto restored=observed;restored.stagePlayer=restored.stageEnemy=0;
+    if(restored.player!=2.5||restored.enemy!=7.5)return 1;
+    {
+        altang::BattleState battle{};
+        if(!altang::startFirstBattle(altang::Team::Player,placement,battle,seed))return 1;
+        battle.stones[3].hp=10; battle.stones[3].material=altang::StoneMaterial::Rock;
+        battle.enemyMaterialLevels[static_cast<std::size_t>(altang::StoneMaterial::Rock)]=1;
+        std::vector<altang::materials::Damage> hits{{0,3,40,altang::materials::DamageKind::Basic}};
+        altang::materials::resolveContacts(battle,{},hits);
+        if(!near(battle.damage.player,10)||!near(battle.damage.enemy,8))return 1;
+        if(!altang::restartBattleRound(battle)||battle.damage.player!=0||battle.damage.enemy!=0)return 1;
+        battle.stones[0].material=altang::StoneMaterial::Water; battle.stones[1].hp=50;
+        hits={{0,1,5,altang::materials::DamageKind::Basic}};
+        altang::materials::resolveContacts(battle,{{0,1}},hits);
+        if(!near(battle.damage.player,5)||!near(battle.stones[1].hp,55))return 1;
+    }
     if (!checkPlayerCommands() || !checkPerfectShot()) {
         std::cerr << "Player commands, pause/resume, or the timed launch did not match the reference.\n";
         return 1;

@@ -200,7 +200,7 @@ void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int 
     require(width>=64&&height>=64&&width<=4096&&height<=4096&&std::size_t(width)*height<=8294400&&(!overlayOnly||!threeD)&&stones.size()<=20,"BASELINE_SIZE");
     auto& p=*impl_;const BattleGraphics graphics(options.value("graphics",Json::object()),options.value("reduced",false));
     GLint supported=1;glGetIntegerv(GL_MAX_SAMPLES,&supported);int aaSamples=threeD?graphics.samples:1;while(aaSamples>supported&&aaSamples>1)aaSamples/=2;
-    if(!p.target||p.target->width()!=width||p.target->height()!=height||p.target->samples()!=aaSamples){auto target=p.renderer.prepareTarget(width,height,ResourceDomain::Game,aaSamples);p.target.swap(target);}
+    if(!p.target||p.target->width()!=width||p.target->height()!=height||p.target->samples()!=aaSamples){auto target=p.renderer.prepareTarget(width,height,ResourceDomain::Game,aaSamples,&p.boardTarget);p.target.swap(target);}
     SceneView view=p.lighting;view.textureQuality=graphics.view.textureQuality;view.shadowSize=graphics.view.shadowSize;view.particleLimit=graphics.view.particleLimit;view.mipDistance=graphics.view.mipDistance;
     view.eye=threeD?glm::vec3(7,9,9):glm::vec3(0,10,0);view.target={0,0,0};view.orthographic=!threeD;view.span=overlayOnly?9.6f:10.2f;view.shadow=threeD&&view.shadowSize>0;view.background=overlayOnly?glm::vec4(0):linearColor(options.value("background",std::string("#26382c")));
     if(threeD&&state){
@@ -365,7 +365,7 @@ Json BaselineScene::board2D(Json state,const Json& request,std::span<std::uint8_
     std::vector<EffectSample> events;for(const auto& e:state.at("effects"))events.push_back({&e,state.at("effectAges").value(std::to_string(e.value("nativeSequence",0ull)),0.)});
     p.boardGeometry=game2DGeometry(state,events,graphics.reduced,state.at("presentation").value("active",false),std::move(p.boardGeometry),scale);
     GLint maximum=1;glGetIntegerv(GL_MAX_SAMPLES,&maximum);int samples=graphics.samples;while(samples>maximum&&samples>1)samples/=2;
-    if(!p.boardTarget||p.boardTarget->width()!=width||p.boardTarget->height()!=height||p.boardTarget->samples()!=samples)p.boardTarget=p.renderer.prepareTarget(width,height,ResourceDomain::Game,samples);
+    if(!p.boardTarget||p.boardTarget->width()!=width||p.boardTarget->height()!=height||p.boardTarget->samples()!=samples){p.boardTarget=p.renderer.prepareTarget(width,height,ResourceDomain::Game,samples,&p.target);}
     const auto geometry=Clock::now();const std::span<const EffectVertex> vertices(p.boardGeometry);const auto background=game2DBackgroundVertices();
     const std::array<EffectBatch,2> batches{{{vertices.first(background),false,false,false,false,true,true},{vertices.subspan(background),false,false,false,false,true,false}}};p.renderer.render(*p.boardTarget,items,view,batches,true);
     if(!p.boardText)p.boardText=std::make_unique<NativeText2D>(p.resources/"fonts/Pretendard-Regular.otf");

@@ -22,7 +22,7 @@ const NativeInput={
     if(!game?.nativeBaseline||!actor)return;
     const key=[game.nativeGeneration,game.s.stage,game.s.round,game.s.cursor,actor.id].join('|');
     if(this.observedTurn!==key){
-      this.observedTurn=key;this.warp=null;
+      this.observedTurn=key;this.warp=null;const released=this.userReleased;this.userReleased=false;if(released){aimLockEligible=false;syncAimPointer();}
       this.centeredTurn=null;
     }
     if(activeTab!==3||showSetup||focusedDialog||activeEditor!=='none'||SceneWorkspace.enabled||editorIO.busy||NativeIO.pending||globalThis.NativeRecovery?.failed)return;
@@ -33,7 +33,7 @@ const NativeInput={
     if(result.centered){this.centeredTurn=centerKey;this.warp={key,x:innerWidth/2,y:innerHeight/2,expires:performance.now()+250};}
   },
   beforeLayout(){
-    this.layoutPending=true;this.warp=null;this.keys.clear();resetPointerAim();
+    this.layoutPending=true;this.warp=null;this.focus(false);resetPointerAim();
     if(document.pointerLockElement)document.exitPointerLock?.();
     const captured=this.captured;this.captured=null;
     if(captured?.target.hasPointerCapture(captured.id))captured.target.releasePointerCapture(captured.id);
@@ -43,7 +43,7 @@ const NativeInput={
     this.layoutPending=true;const epoch=this.layoutEpoch=(this.layoutEpoch||0)+1;
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
       if(epoch!==this.layoutEpoch)return;
-      this.layoutPending=false;this.centeredTurn=null;this.warp=null;resetPointerAim();
+      this.layoutPending=false;this.centeredTurn=null;this.warp=null;resetPointerAim();this.focus(document.hasFocus()&&!document.hidden);
       this.restoreFocus();renderGame();this.centerTurn();
     }));
   },
@@ -120,3 +120,15 @@ document.addEventListener('fullscreenchange',()=>{NativeInput.beforeLayout();Nat
 addEventListener('resize',()=>{NativeInput.beforeLayout();NativeInput.settleLayout();});
 const originalNativeLockAim=canLockAim;
 canLockAim=function(){return !NativeInput.layoutPending&&document.hasFocus()&&originalNativeLockAim();};
+
+const originalNativeRequestAim=requestAimPointer;
+requestAimPointer=function(){if(NativeInput.userReleased||NativeInput.lockDenied)return;return originalNativeRequestAim();};
+document.addEventListener('pointerlockerror',()=>{NativeInput.lockDenied=true;});
+document.addEventListener('pointerlockchange',()=>{if(document.pointerLockElement===canvas)NativeInput.lockDenied=false;});
+addEventListener('keydown',event=>{if(event.code==='Escape')NativeInput.userReleased=true;},true);
+const retryNativeLock=event=>{
+  if(!event.isTrusted||event.isComposing||event.target!==canvas||event.code==='Escape'||!canLockAim())return;
+  NativeInput.userReleased=false;NativeInput.lockDenied=false;requestAimPointer();
+};
+canvas.addEventListener('pointerdown',retryNativeLock,true);
+canvas.addEventListener('keydown',retryNativeLock,true);

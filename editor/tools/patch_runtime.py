@@ -48,6 +48,7 @@ def patch(text,source_sizes):
     if engine.count(old)!=1:raise ValueError('LOCKED_2D_AIM_ANCHOR')
     engine=engine.replace(old,"function rotateToPointer(e){if(document.pointerLockElement===canvas)return;if(!canAim()",1)
     engine=engine.replace("const hidden=!locked;","const hidden=!locked||rendererMode==='2d';",1)
+    engine=engine.replace("3D 중앙 조준 · SPACE 발사 · Esc 커서 해제","중앙 조준 · SPACE 발사 · Esc 커서 해제",1)
     # A denied lock can be requested again by an explicit board click in either mode.
     engine=engine.replace("if(rendererMode==='3d')requestAimPointer();","requestAimPointer();",1)
     focus="if(activeTab===3&&!focusedDialog)canvas.focus({preventScroll:true});"

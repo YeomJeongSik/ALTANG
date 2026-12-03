@@ -4,8 +4,8 @@ const NativeFramePacer={
   now(){return this.time??performance.now();},
   frame(time,callback){this.time=time;NativeFrameStats.begin();try{return callback(time);}finally{this.time=null;}},
   take(state,now,urgent=false){
-    if(!urgent&&state.frameClock===now)return false;
-    state.frameClock=now;return true;
+    if(!urgent&&(state.frameClock===now||now<(state.nextBudgetAt??-Infinity)))return false;
+    state.frameClock=now;state.nextBudgetAt=now+Math.max(0,state.costMs||0)*2;return true;
   }
 };
 const NativeFrameStats={

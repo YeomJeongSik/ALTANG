@@ -70,6 +70,7 @@ Json BattlePresentation::update(const BattleState& battle,const BattleHud& hud,s
         const char* action=it->kind==BattleEventKind::Contact?" 충돌":it->kind==BattleEventKind::Removed?(it->removalReason==RemovalReason::FieldOut?" 필드 아웃":" HP 제거"):it->kind==BattleEventKind::BossLaunch?" 보스 발사":it->kind==BattleEventKind::BossSummon?" 보스 소환":" 보스 제거";
         log.push_back(name+action);
     }
+    const auto& d=battle.damage;data["damageStats"]={{"P",d.player},{"E",d.enemy},{"stageP",d.stagePlayer},{"stageE",d.stageEnemy},{"outP",d.outPlayer},{"outE",d.outEnemy}};
     data["log"]=std::move(log);data["progression"]=rewardView(battle,hud);
     data.update(hud.visual);
     const bool changed=replacement||data!=previous_;

@@ -66,6 +66,10 @@ function nativeBaselineGame(input={}){
       const unit=old||{...templates[record.side][number-1],number,vx:0,vy:0,mat:'none',buffs:{push:0,resist:0},corrosion:null,shock:null};
       Object.assign(unit,record,{number,nativeMaxHP:record.maxHP,baseHP:record.baseHP??record.maxHP});next.set(record.id,unit);return unit;
     });
+    if(frame.damageStats){
+      for(const key of ['P','E','stageP','stageE','outP','outE'])if(!Number.isFinite(frame.damageStats[key])||frame.damageStats[key]<0)throw Error('Native damage statistics');
+      view.s.stats={...frame.damageStats};view.s.nativeStatsUnavailable=false;
+    }else view.s.nativeStatsUnavailable=true;
     view.s.log=frame.log||[];
     view.nativeProgressionAvailable=reward.available;
     Object.assign(view.s,{stage:reward.stage,rewardSide:reward.rewardSide,choices:reward.choices,rewardSelected:reward.rewardSelected,rewardKey:reward.rewardKey,nativeView:reward.nativeView});
