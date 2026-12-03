@@ -90,6 +90,7 @@ class NativeBaselineView extends Render3D.View {
    this.nativeFrame.displayGame=Object.assign(Object.create(game),{nativeGeneration:this.nativeFrame.generation,nativeRevision:this.nativeFrame.revision,s:{...game.s,...display,units:display.units.map(u=>({...u,nativeMaxHP:u.maxHP}))}});
   }
   if(!this.nativeFrame)return false;
+  this.selectRenderView('A');
   const stateStart=performance.now(),frame=this.nativeFrame,gl=this.gl,{read,draw,active,texture,pbo,scissor,unpack}=NativePreview.capture(this);
   gl.activeTexture(gl.TEXTURE0);
   try{
@@ -147,7 +148,13 @@ class NativeBaselineView extends Render3D.View {
     scene_start=text.index('<script id="scene-editor-script">')+len('<script id="scene-editor-script">');scene_end=text.index('</script>',scene_start);scene=text[scene_start:scene_end]
     scene_return='return Object.assign(state,{applyAgentTicket,'
     if scene.count(scene_return)!=1:raise ValueError('SCENE_RECOVERY_ANCHOR')
-    scene=scene.replace(scene_return,"return Object.assign(state,{recoveryVisualRole(value){if(value!==undefined)visualDraft={role:value};return visualDraft?.role||'defaultStone';},applyAgentTicket,",1)
+    scene=scene.replace(scene_return,"return Object.assign(state,{redrawLayout(){lastSceneDraw=null;bridgePreviewDraw=null;sceneLayoutDirty=true;return frame(0);},recoveryVisualRole(value){if(value!==undefined)visualDraft={role:value};return visualDraft?.role||'defaultStone';},applyAgentTicket,",1)
+    cache="lastSceneDraw.context===renderer3D.contextGeneration&&!canvas3D.hidden"
+    if scene.count(cache)!=1:raise ValueError('SCENE_OUTPUT_SEQUENCE_ANCHOR')
+    scene=scene.replace(cache,"lastSceneDraw.context===renderer3D.contextGeneration&&lastSceneDraw.sequence===renderer3D.renderSequence&&lastSceneDraw.view===renderer3D.renderView&&!canvas3D.hidden",1)
+    cache="lastSceneDraw={project,inputs,key,target,settings:renderer3D.settings,context:renderer3D.contextGeneration}"
+    if scene.count(cache)!=1:raise ValueError('SCENE_OUTPUT_COMMIT_ANCHOR')
+    scene=scene.replace(cache,"lastSceneDraw={project,inputs,key,target,settings:renderer3D.settings,context:renderer3D.contextGeneration,sequence:renderer3D.renderSequence,view:renderer3D.renderView}",1)
     text=text[:scene_start]+scene+text[scene_end:]
     text=text.replace(tag,'<script src="native-surface.js"></script><script src="native-scene-game.js"></script><script src="native-scene-start.js"></script><script src="native-pixels.js"></script><script src="native-capabilities.js"></script><script src="native-transfer.js"></script><script src="native-host.js"></script><script src="native-battle-visual.js"></script><script src="native-ui.js"></script>\n'+tag,1)
     from patch_scene_bindings import patch

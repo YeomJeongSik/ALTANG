@@ -68,12 +68,15 @@ const NativeViewTransition={
     const p=this.pending;if(!p||!packet)return;
     const alpha=packet.alpha;p.alpha=alpha;
     if(alpha<=0){if(this.overlay)this.overlay.hidden=true;return;}
-    const display=view.nativeFrame?.displayGame||game;
-    if(p.overlapRevision!==display.nativeRevision||!this.overlay){
-      NativeBoard.key='';NativeBoard.nextBudgetAt=-Infinity;NativeBoard.draw(display,sceneMaterials(),true);
+    const frame=view.nativeFrame,currentNative=view.nativeVisualState&&frame?.generation===game.nativeGeneration&&frame.revision===game.nativeRevision;
+    const display=currentNative?frame.displayGame:game,rect=canvas.getBoundingClientRect();
+    const key=JSON.stringify([display.nativeGeneration,display.nativeRevision,rect.width,rect.height,canvas3D.width,canvas3D.height,devicePixelRatio,view.contextGeneration,editorDB.generation,editorDB.revision,editorRuntime.revision,appliedGraphics,playBackground(),view.nativeVisualState?.key]);
+    if(p.overlapKey!==key||!this.overlay){
+      NativeBoard.key='';NativeBoard.nextBudgetAt=-Infinity;
+      try{NativeBoard.draw(display,sceneMaterials(),true);}catch{sourceNativeBoardDraw();}
       this.overlay??=Object.assign(document.createElement('canvas'),{className:'native-view-overlap'});
       this.overlay.width=canvas.width;this.overlay.height=canvas.height;this.overlay.getContext('2d').drawImage(canvas,0,0);
-      canvas.parentElement.append(this.overlay);p.overlapRevision=display.nativeRevision;
+      canvas.parentElement.append(this.overlay);p.overlapKey=key;
     }
     this.overlay.hidden=false;this.overlay.style.opacity=String(alpha);
   },

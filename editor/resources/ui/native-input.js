@@ -32,7 +32,7 @@ const NativeInput={
   centerTurn(){this.syncAim();},
   beforeLayout(){
     if(this.layoutPending)return;
-    this.layoutPending=true;NativeLayout.freeze();this.focus(false);resetPointerAim();
+    this.layoutPending=true;this.focus(false);resetPointerAim();try{NativeLayout.freeze();}catch(error){NativeLayout.release();renderNotice('전환 영상 준비 보류 · '+error.message,true);}
     this.rawActive=false;canvas.classList.remove('native-aiming');$('aim-reticle').hidden=true;
     if(document.pointerLockElement)document.exitPointerLock?.();
     const captured=this.captured;this.captured=null;
@@ -41,22 +41,34 @@ const NativeInput={
   },
   settleLayout(){
     this.beforeLayout();if(this.layoutFrame)return;
-    let previous='',stable=0;
+    let previous='',stable=0;const started=performance.now();
+    const finish=error=>{
+      this.layoutFrame=null;this.layoutPending=false;
+      try{this.focus(document.hasFocus()&&!document.hidden);this.restoreFocus();renderGame();this.syncAim();}
+      catch(failure){error||=failure.message||String(failure);}
+      finally{NativeLayout.release();}
+      if(error)renderNotice('화면 복원 보류 · '+error,true);
+    };
     const settle=()=>{
-      this.layoutFrame=null;const key=NativeLayout.sizeKey();
-      stable=key===previous?stable+1:0;previous=key;
-      if(fullscreenBusy||stable<2){this.layoutFrame=requestAnimationFrame(settle);return;}
-      boardLayoutDirty=true;drawBoard();
-      if(!flushBoard(0)){this.layoutFrame=requestAnimationFrame(settle);return;}
-      this.layoutPending=false;this.focus(document.hasFocus()&&!document.hidden);
-      this.restoreFocus();renderGame();this.syncAim();NativeLayout.release();
+      this.layoutFrame=null;
+      try{
+        if(document.hidden||activeTab!==3){finish();return;}
+        if(renderer3D?.lost){finish('렌더 Context 복구 후 다시 시도하세요.');return;}
+        if(performance.now()-started>3000){finish('활성 뷰포트 준비가 지연됐습니다. 다시 시도하세요.');return;}
+        const key=NativeLayout.sizeKey();stable=key===previous?stable+1:0;previous=key;
+        if(fullscreenBusy||stable<2){this.layoutFrame=requestAnimationFrame(settle);return;}
+        if(!NativeLayout.draw()){this.layoutFrame=requestAnimationFrame(settle);return;}
+        finish();
+      }catch(error){finish(error.message||String(error));}
     };
     this.layoutFrame=requestAnimationFrame(settle);
   },
   restoreFocus(){
     if(focusedDialog||editorIO.busy||document.hidden)return;
     if(SceneWorkspace.enabled||activeEditor!=='none'){
-      if(this.editorFocus?.isConnected)this.editorFocus.focus({preventScroll:true});
+      const saved=this.editorFocus,visible=node=>node?.isConnected&&!node.disabled&&!node.closest?.('[inert],[hidden]')&&node.getClientRects().length>0;
+      const target=visible(saved)?saved:SceneWorkspace.enabled?$('scene-viewport'):editorPreview.host||document.querySelector(activeEditor==='node'?'.node-window':'.material-window');
+      if(target){if(!target.hasAttribute('tabindex')&&!target.matches('input,button,textarea,select,a[href]'))target.setAttribute('tabindex','-1');target.focus({preventScroll:true});}
       return;
     }
     if(activeTab===3)canvas.focus({preventScroll:true});
@@ -144,19 +156,33 @@ canvas.addEventListener('pointerdown',event=>{
   NativeInput.userReleased=false;NativeInput.syncAim();
 },true);
 const NativeLayout={
-  sizeKey(){const r=canvas.getBoundingClientRect();return [r.width,r.height,devicePixelRatio,!!document.fullscreenElement].join('|');},
-  freeze(){
-    this.canvas??=Object.assign(document.createElement('canvas'),{className:'native-layout-frame'});
-    const source=rendererMode==='3d'?canvas3D:canvas;
-    this.canvas.width=source.width;this.canvas.height=source.height;const context=this.canvas.getContext('2d');
-    if(rendererMode==='3d'&&renderer3D?.nativeFrame){
-      const frame=renderer3D.nativeFrame;this.buffer??=document.createElement('canvas');this.buffer.width=frame.width;this.buffer.height=frame.height;
-      this.buffer.getContext('2d').putImageData(new ImageData(frame.pixels,frame.width,frame.height),0,0);
-      context.save();if(frame.bottomUp){context.translate(0,this.canvas.height);context.scale(1,-1);}context.drawImage(this.buffer,0,0,this.canvas.width,this.canvas.height);context.restore();
-    }else context.drawImage(source,0,0);
-    $('play-screen').append(this.canvas);this.canvas.hidden=false;
+  owner(){return SceneWorkspace.enabled?'scene':editorPreview.host||editorPreview.pending||editorPreview.active?'preview':activeEditor!=='none'?'editor':'game';},
+  sizeKey(){const owner=this.owner(),r=canvas.getBoundingClientRect(),v=(owner==='scene'?$('scene-viewport'):owner==='preview'?editorPreview.host:null)?.getBoundingClientRect();return [owner,r.width,r.height,v?.width,v?.height,devicePixelRatio,!!document.fullscreenElement,renderer3D?.contextGeneration].join('|');},
+  draw(){
+    const owner=this.owner();
+    if(owner==='scene')return SceneWorkspace.redrawLayout();
+    if(owner==='preview'){
+      if(editorPreview.gpuFailed||editorPreview.error)throw Error(editorPreview.error||'Preview 준비 실패');
+      if(editorPreview.pending)return false;
+      editorPreview.dirty=true;editorPreview.last=-Infinity;return flushEditorPreview(performance.now());
+    }
+    if(owner==='editor'){renderGame();return !editorPreview.pending&&!editorPreview.host;}
+    boardLayoutDirty=true;drawBoard();return flushBoard(0);
   },
-  release(){if(this.canvas){this.canvas.hidden=true;this.canvas.width=this.canvas.height=1;}if(this.buffer)this.buffer.width=this.buffer.height=1;}
+  freeze(){
+    this.release();const owner=this.owner();
+    if(owner==='editor'||!renderer3D?.ready&&rendererMode==='3d')return;
+    // Read the active output in the same task; WebGL may discard it after presentation.
+    if(!this.draw())return;
+    const source=owner==='preview'||rendererMode==='3d'?canvas3D:canvas;
+    if(!source.width||!source.height)return;
+    this.canvas??=Object.assign(document.createElement('canvas'),{className:'native-layout-frame'});
+    this.canvas.width=source.width;this.canvas.height=source.height;const context=this.canvas.getContext('2d');context.drawImage(source,0,0);
+    const overlay=typeof NativeViewTransition!=='undefined'?NativeViewTransition.overlay:null;
+    if(owner==='game'&&overlay&&!overlay.hidden){context.globalAlpha=Number(overlay.style.opacity);context.drawImage(overlay,0,0,this.canvas.width,this.canvas.height);context.globalAlpha=1;}
+    source.parentElement.append(this.canvas);this.canvas.hidden=false;
+  },
+  release(){if(this.canvas){this.canvas.hidden=true;this.canvas.width=this.canvas.height=1;}}
 };
 
 canvas.setAttribute('aria-label','알까기 전장. 아군 조준 중 중앙 고정 조준, 마우스 상대 이동으로 방향 조절. SPACE 발사, Esc 커서 해제.');

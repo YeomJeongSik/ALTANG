@@ -324,6 +324,7 @@ async function runNativeSceneProof(){
   const priorConfirm=window.confirm;window.confirm=()=>true;
   try{
     check(await SceneWorkspace.enable(true),'editor open '+SceneWorkspace.status);
+    await verifyNativeEditorLayout();
     const initial=editorDB.snapshot,settings={targetScore:5,winMessage:"승리",winConditionEnabled:true,...EditorContractCore.clone(initial.gameSettings)};
     settings.runtimeKind='alkkagi';settings.alkkagi=EditorContractCore.clone(AlkkagiProject.definition(initial));
     Object.assign(settings.alkkagi.newGame,{difficulty:'easy',startMode:'material',randomPlacement:false,localTwoPlayer:false,customPriority:false});
@@ -431,4 +432,15 @@ function verifyNativeDisplayContracts(){
     if(frame.target[2]<0||frame.target[2]>1.5||frame.eye.some(v=>!Number.isFinite(v)))throw Error('Aim camera target detour');
   }
   for(const progress of [0,1]){const motion=NativeViewTransition.trajectory({...packet,progress});if([...motion.velocity,...motion.acceleration].some(v=>Math.abs(v)>1e-8))throw Error('Camera endpoint motion');}
+}
+
+async function verifyNativeEditorLayout(){
+  if(!SceneWorkspace.enabled||!SceneWorkspace.redrawLayout())throw Error('Editor frame unavailable');
+  const camera=JSON.stringify(SceneWorkspace.camera),selection=JSON.stringify(SceneWorkspace.selected),project=editorDB.snapshot,draw=renderer3D.draw;
+  let battleDraws=0;renderer3D.draw=function(){battleDraws++;return draw.apply(this,arguments);};
+  try{
+    NativeInput.beforeLayout();NativeInput.settleLayout();const deadline=performance.now()+2500;
+    while(NativeInput.layoutPending&&performance.now()<deadline)await new Promise(resolve=>requestAnimationFrame(resolve));
+    if(NativeInput.layoutPending||battleDraws||!renderer3D.renderView.includes('B')||JSON.stringify(SceneWorkspace.camera)!==camera||JSON.stringify(SceneWorkspace.selected)!==selection||editorDB.snapshot!==project)throw Error('Editor layout changed view or document');
+  }finally{renderer3D.draw=draw;}
 }

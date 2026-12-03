@@ -9,6 +9,5 @@ body.native-play-only > main,.native-play-only #page-3,.native-play-only #page-3
 .native-play-only #play-screen{width:min(100vw,calc(100vh * 16 / 9));height:auto;aspect-ratio:16/9;border-radius:0}
 
 .native-aiming{cursor:none!important}
-.native-layout-frame{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}
-.scene-active>.native-layout-frame{visibility:visible!important}
+.native-layout-frame{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}
 .board-shell>.native-view-overlap{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}
