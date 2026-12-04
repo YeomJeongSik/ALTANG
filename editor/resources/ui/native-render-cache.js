@@ -43,22 +43,3 @@
   P.cancelMaterials=function(ticket){if(ticket?.nativeRigScene)this.cancelScene(ticket.nativeRigScene);return cancel.call(this,ticket);};
   P.commitMaterials=function(ticket){this.checkMaterials(ticket);commit.call(this,ticket);if(ticket.nativeRigScene)this.commitScene(ticket.nativeRigScene,{prune:false});};
 })();
-
-// Native battle uploads its own images. Warm only default templates used by the current view.
-(()=>{
- const usage=EditorMaterials.usage;
- EditorMaterials.usage=function(project,entries=[]){
-  const rows=usage(project,entries);if(typeof NativeStoneMaterialRefs==='undefined')return rows;
-  const required=new Set(),collect=value=>{
-   if(!value||typeof value!=='object')return;
-   if(value.kind==='Instance'){required.add(value.id);return;}
-   for(const item of Object.values(value))if(item&&typeof item==='object')collect(item);
-  };
-  collect(project.sceneObjects);collect(FinderProject.data(project)?.gamePin?.content.sceneObjects);
-  collect(project.gameSettings?.codeGame?.resources);collect(project.extensions.alkkagiEditor.enhanced?.visuals);collect(entries);
-  for(const template of project.extensions.alkkagiEditor.visualTemplates)if(template.materialRef.id!==NativeStoneMaterialRefs[template.id])collect(template.materialRef);
-  if(!SceneWorkspace.enabled&&game)for(const unit of game.s.units){const role=unit.boss?'boss':unit.mat,id=NativeStoneMaterialRefs[role];if(id)required.add(id);}
-  const defaults=new Set(Object.values(NativeStoneMaterialRefs));
-  return rows.filter(m=>m.ref?.kind!=='Instance'||!defaults.has(m.ref.id)||required.has(m.ref.id));
- };
-})();

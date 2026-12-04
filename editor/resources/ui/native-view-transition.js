@@ -35,7 +35,7 @@ const NativeViewTransition={
     const p=this.pending;if(!p)return null;
     if(p.game!==game||p.generation!==game.nativeGeneration||rendererWanted!=='3d'||SceneWorkspace.enabled||showSetup||document.hidden||visual.reduced){this.cancel();return null;}
     const scope=JSON.stringify([width,height,view.settings.fov,view.settings.aimElevation,view.settings.overviewElevation,view.safeBottom,game.s.actorId,game.s.stage,game.s.round,game.s.cursor,game.s.phase,visual.cinematic?.key]);
-    const now=NativeFramePacer.now();p.start??=now;p.end??=p.start+this.duration;
+    const now=performance.now();p.start??=now;p.end??=p.start+this.duration;
     if(p.scope!==scope){
       if(p.destination){const previous=this.packet(p,now);const motion=this.trajectory(previous);p.velocity=motion.velocity;p.acceleration=motion.acceleration;p.origin=this.blend(previous);p.segmentStart=now;p.end=Math.max(p.end,now+120);p.alphaFrom=p.alpha??p.alphaFrom;p.fadeStart=now;p.fadeEnd=Math.min(p.end,now+this.overlapDuration);}
       p.scope=scope;p.camera={...view.camera,c:[...view.camera.c]};p.height=height;p.fov=view.settings.fov;
@@ -53,6 +53,7 @@ const NativeViewTransition={
   },
   drawn(packet){
     const p=this.pending;if(!p||!packet)return;
+    if(!p.presented){const delay=Math.max(0,performance.now()-p.start);for(const key of ['start','end','segmentStart','fadeStart','fadeEnd'])if(p[key]!=null)p[key]+=delay;}
     p.presented=this.blend(packet,p.height,p.fov);p.presentedPacket=packet;
     if(packet.progress===1){
       const mode=p.mode;this.cancel(false);
@@ -68,12 +69,12 @@ const NativeViewTransition={
     const p=this.pending;if(!p||!packet)return;
     const alpha=packet.alpha;p.alpha=alpha;
     if(alpha<=0){if(this.overlay)this.overlay.hidden=true;return;}
-    const frame=view.nativeFrame,currentNative=view.nativeVisualState&&frame?.generation===game.nativeGeneration&&frame.revision===game.nativeRevision;
+    const frame=view.nativeFrame,currentNative=view.nativeVisualState&&frame?.generation===game.nativeGeneration;
     const display=currentNative?frame.displayGame:game,rect=canvas.getBoundingClientRect();
-    const key=JSON.stringify([display.nativeGeneration,display.nativeRevision,rect.width,rect.height,canvas3D.width,canvas3D.height,devicePixelRatio,view.contextGeneration,editorDB.generation,editorDB.revision,editorRuntime.revision,appliedGraphics,playBackground(),view.nativeVisualState?.key]);
+    const key=JSON.stringify([NativeBoard.presentationKey(display),rect.width,rect.height,canvas3D.width,canvas3D.height,devicePixelRatio,view.contextGeneration,editorDB.generation,editorDB.revision,editorRuntime.revision,appliedGraphics,playBackground(),view.nativeVisualState?.key]);
     if(p.overlapKey!==key||!this.overlay){
       NativeBoard.key='';NativeBoard.nextBudgetAt=-Infinity;
-      try{NativeBoard.draw(display,sceneMaterials(),true);}catch{sourceNativeBoardDraw();}
+      try{NativeBoard.draw(display,sceneMaterials(),true,true);}catch{sourceNativeBoardDraw();}
       this.overlay??=Object.assign(document.createElement('canvas'),{className:'native-view-overlap'});
       this.overlay.width=canvas.width;this.overlay.height=canvas.height;this.overlay.getContext('2d').drawImage(canvas,0,0);
       canvas.parentElement.append(this.overlay);p.overlapKey=key;
@@ -134,7 +135,8 @@ const originalNativeTransitionDraw=NativeBaselineView.prototype.draw;
 NativeBaselineView.prototype.draw=function(owner,visual){
   this.nativeTransitionPacket=null;
   const result=originalNativeTransitionDraw.call(this,owner,visual);
-  if(result&&owner===game&&(!this.nativeVisualState||!this.nativeTimings?.deferred)){NativeViewTransition.overlap(this.nativeTransitionPacket,this);NativeViewTransition.drawn(this.nativeTransitionPacket);}
+  const packet=this.nativeVisualState?this.nativeFrame?.transition:this.nativeTransitionPacket;
+  if(result&&owner===game&&packet?.serial===NativeViewTransition.pending?.serial){NativeViewTransition.overlap(packet,this);NativeViewTransition.drawn(packet);}
   return result;
 };
 addEventListener('blur',()=>NativeViewTransition.cancel());

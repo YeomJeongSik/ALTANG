@@ -10,7 +10,7 @@ struct SceneView {
     glm::vec3 ambient{.18f},direction{4,9,6},directionColor{2,1.88f,1.66f};
     std::array<glm::vec3,4> pointPosition{},pointColor{};std::array<float,4> pointRange{};
     int textureQuality{2},shadowSize{2048};float mipDistance{1};std::size_t particleLimit{512};
-    bool orthographic{true},shadow{true};float span{11},time{},nearPlane{.05f},farPlane{100},fov{45},offset{};glm::vec4 background{.025f,.035f,.055f,1};
+    bool orthographic{true},shadow{true},opticsBackdrop{};float span{11},time{},nearPlane{.05f},farPlane{100},fov{45},offset{};glm::vec4 background{.025f,.035f,.055f,1};
     std::optional<glm::mat4> lightViewProjection;
     std::optional<glm::vec3> cameraUp;
 };

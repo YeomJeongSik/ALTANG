@@ -23,7 +23,7 @@ Json BaselineScene::editorScene(const Json& request,std::span<std::uint8_t> outp
         else source=std::make_shared<const Json>(row);
         const bool reused=old!=p.editorImageSources.end()&&(source==old->second||*source==*old->second);
         if(reused)source=old->second;const auto& value=*source;
-        images[id]=reused?p.editorImages.at(id):std::make_shared<Texture>(value.at("view"),value.at("sampler"),unbase64(value.at("pixelsBase64").get_ref<const std::string&>()));sources.emplace(id,std::move(source));}
+        images[id]=reused?p.editorImages.at(id):std::make_shared<Texture>(value.at("view"),value.at("sampler"),texturePixels(value));sources.emplace(id,std::move(source));}
     const auto& rows=request.at("draws");require(rows.is_array()&&rows.size()<=20000,"NATIVE_SCENE_DRAW_LIMIT");std::vector<RenderItem> items;std::vector<std::shared_ptr<Program>> programs;std::vector<std::array<glm::vec3,2>> receivers,casters;std::size_t vertices=0,polygons=0;
     for(const auto& row:rows){const auto found=meshes.find(row.at("mesh").get<std::string>());require(found!=meshes.end(),"NATIVE_SCENE_MESH_REFERENCE");const auto slot=row.at("slot").get<std::uint32_t>();require(slot<found->second->materialSlots(),"NATIVE_SCENE_SLOT");
         Surface surface;std::shared_ptr<Program> program;

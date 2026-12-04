@@ -62,7 +62,7 @@ public:
     int samples()const{return samples_;}
     std::vector<std::uint8_t> pixels()const;
     void pixels(std::span<std::uint8_t> destination,bool topDown=false)const;
-private:friend class Renderer;RenderTarget(int width,int height,ResourceDomain domain,int samples,bool depth);GLuint fbo_{},color_{},depth_{},msFbo_{},msColor_{},msDepth_{};int width_{},height_{},samples_{1};std::size_t bytes_{};ResourceDomain domain_;std::unique_ptr<RenderTarget> linear_;
+private:friend class Renderer;RenderTarget(int width,int height,ResourceDomain domain,int samples,bool depth,bool sampledDepth=false);GLuint fbo_{},color_{},depth_{},msFbo_{},msColor_{},msDepth_{};int width_{},height_{},samples_{1};std::size_t bytes_{};ResourceDomain domain_;bool sampledDepth_{};std::unique_ptr<RenderTarget> linear_,opaque_;
 };
 class PixelStream {
 public:
@@ -95,13 +95,13 @@ struct Surface {
     std::vector<SurfaceParameter> parameters;
     std::array<std::shared_ptr<const Texture>,7> images;
     glm::vec4 color{.35f,.65f,.85f,1};
-    glm::vec3 emission{0};float metallic{},roughness{.5f},ao{1},normalStrength{1},heightScale{},heightBias{},cutoff{.5f};
+    glm::vec3 emission{0};float metallic{},roughness{.5f},ao{1},normalStrength{1},heightScale{},heightBias{},cutoff{.5f},refractionPixels{};
     glm::vec2 tiling{1},offset{0};
     AlphaMode alpha{AlphaMode::Opaque};bool generic{},pbr{true},checker{},mip{true},flipGreen{},doubleSided{true},legacy{},wood{};float specular{.32f},shininess{72},reflection{.16f};
 };
 struct EffectBatch{std::span<const EffectVertex> vertices;bool clipField{},additive{},depth{true},surfaceOffset{},painterOrder{},beforeMeshes{};};
 struct RenderItem {const Mesh* mesh{};glm::mat4 model{1};Surface surface;const Program* program{};std::optional<std::uint32_t> materialSlot;const Mesh* shadowMesh{};bool visible{true},castShadow{true},wire{};std::optional<glm::mat3> normalMatrix;float modelParity{};std::optional<std::array<glm::vec3,2>> worldBounds;};
-struct SubmissionStats{std::size_t draws{},viewUpdates{},textureBinds{};};
+struct SubmissionStats{std::size_t draws{},viewUpdates{},textureBinds{};bool opaqueCopied{};};
 class Renderer {
 public:
     explicit Renderer(const std::filesystem::path& resourceRoot);
@@ -124,7 +124,7 @@ private:
     void finish(RenderTarget& target);
     void prepareShadow(int size);
     GLuint white_{},black_{},normal_{},checker_{},shadowTexture_{},shadowFbo_{},emptyVao_{},mipSampler_{},noMipSampler_{},fxVao_{},fxBuffer_{};
-    struct DrawState{GLuint program{};std::array<GLuint,9> textures{},samplers{};DrawState(){textures.fill(~GLuint{});samplers.fill(~GLuint{});}};
+    struct DrawState{GLuint program{},opaqueColor{},opaqueDepth{};const EnvironmentView* environment{};std::array<GLuint,9> textures{},samplers{};DrawState(){textures.fill(~GLuint{});samplers.fill(~GLuint{});}};
     SubmissionStats submissionStats_;std::vector<bool> cameraVisibility_;
     void draw(const RenderItem& item,const SceneView& view,const glm::mat4& projection,const glm::mat4& camera,const glm::mat4& light,bool depth,glm::vec2 resolution,DrawState& state);
 };

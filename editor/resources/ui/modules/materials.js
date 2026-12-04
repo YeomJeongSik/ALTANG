@@ -35,7 +35,7 @@ class Database{
  get initialSettings(){return this.#project.extensions.alkkagiEditor.initialSettings;}
  get history(){const project=this.#project,entries=this.#history.slice();let bytes;return {undo:this.#cursor,redo:this.#history.length-this.#cursor,commands:this.#history.length,get bytes(){return bytes??=historyBytes(project,entries);}};}
  setEditing(editing){if(this.editing!==!!editing){this.#editing=!!editing;this.#mode++;}}
- validate(project,{preserveLegacy=false}={}){Enhanced.validate(project,this.#schemas);if(preserveLegacy&&!Finder.data(project)&&this.#legacyBaseline?.sceneObjects.length&&[
+ validate(project,{preserveLegacy=false}={}){Enhanced.validate(project,this.#schemas);teamMaterialRefs(project);if(preserveLegacy&&!Finder.data(project)&&this.#legacyBaseline?.sceneObjects.length&&[
    project.assets!==this.#project.assets,project.masterMaterials!==this.#project.masterMaterials,project.materialInstances!==this.#project.materialInstances,project.schemaVersion!==this.#project.schemaVersion,project.extensions.alkkagiEditor.enhanced?.collisionAssets!==this.#project.extensions.alkkagiEditor.enhanced?.collisionAssets
   ].some(Boolean)){try{Enhanced.validate(Finder.project(project,this.#legacyBaseline),this.#schemas);}catch(error){C.fail('FINDER_SAVE_LEVEL_FIRST','이전 저장 레벨의 참조를 유지해야 합니다. 현재 레벨을 저장한 뒤 공유 리소스를 변경하세요. '+error.message);}}this.#storageCheck?.(project);return true;}
  resolve(ref){return C.resolveMaterial(this.#project,ref);}
@@ -208,6 +208,23 @@ function material(project,ref){
  const resolved=C.resolveMaterial(project,ref),master=project.masterMaterials.find(m=>m.id===resolved.masterId),bundle=master.committedBundle;
  if(!bundle)C.fail('NO_COMMITTED_BUNDLE');return {...resolved,ref:C.clone(ref),bundle,assets:project.assets};
 }
+function teamMaterialRefs(project){
+ const defaults=project.nonExecutableExtensions?.['altang.teamDefaultMaterials'];
+ if(defaults===undefined)return [];
+ if(defaults?.version!==1||!defaults.templateRef||!defaults.materials)C.fail('TEAM_MATERIAL_DEFAULTS');
+ const refs=[defaults.templateRef,defaults.materials.P,defaults.materials.E];
+ for(const ref of refs){
+  if(!ref||!['Master','Instance'].includes(ref.kind)||material(project,ref).bundle.extensions.alkkagiEditor.pass!=='Surface')C.fail('TEAM_MATERIAL_REFERENCE');
+ }
+ return refs;
+}
+function defaultUnitMaterial(project,unit){
+ const template=project.extensions.alkkagiEditor.visualTemplates.find(t=>t.id===(unit.boss?'boss':unit.mat));
+ if(!template)C.fail('SLOT_REFERENCE');
+ const defaults=project.nonExecutableExtensions?.['altang.teamDefaultMaterials'];
+ const useTeam=!unit.boss&&unit.mat==='none'&&defaults?.version===1&&same(template.materialRef,defaults.templateRef);
+ return material(project,useTeam?defaults.materials[unit.side]||template.materialRef:template.materialRef);
+}
 // Compare render dependencies, not the project's unrelated binary payloads.
 function sameMaterial(a,b){
  if(!a||!b||a.bundle!==b.bundle||a.masterId!==b.masterId||a.schemaRevision!==b.schemaRevision||!same(a.values,b.values)||!same(a.switches,b.switches)||!same(a.registry,b.registry))return false;
@@ -245,7 +262,7 @@ function editProject(project,command){
 function usage(project,entries=[]){
  const pinned=Finder.data(project)?.gamePin?.content.sceneObjects||[],e=project.extensions.alkkagiEditor;for(const target of e.visualTemplates)if(material(project,target.materialRef).bundle.extensions.alkkagiEditor.pass!=='Surface')C.fail('SLOT_PASS');const codeRefs=project.gameSettings?.runtimeKind==='script'?Object.values(project.gameSettings.codeGame?.resources||{}).filter(ref=>ref&&['Master','Instance'].includes(ref.kind)):[];const refs=[...codeRefs,...[...project.sceneObjects,...pinned].flatMap(o=>o.components.filter(c=>c.type==='MeshRenderer').flatMap(c=>Object.values(c.materialAssignments))),...(e.enhanced?.visuals||[]).flatMap(v=>Object.values(v.slotMaterialMap)),...e.visualTemplates.map(v=>v.materialRef),...Object.values(e.effectMaterialBinding).map(v=>v.materialRef),...entries.filter(v=>!v.local).map(v=>v.parentRef)];
  const virtual={...project,materialInstances:[...project.materialInstances,...entries.filter(v=>v.local).map(v=>({id:v.id,name:v.id,parentRef:v.parentRef,parameterOverrides:v.parameterOverrides,staticSwitchOverrides:v.staticSwitchOverrides,draftBinding:null,inactiveOverrides:[]}))]};
- const unique=new Map();for(const ref of [...refs,...entries.filter(v=>v.local).map(v=>({kind:'Instance',id:v.id}))]){const m=material(virtual,ref),key=C.canonical([m.masterId,m.bundle.semanticRevision,m.schemaRevision,m.switches,m.registry.filter(p=>['Texture2D','Normal'].includes(p.type)).map(p=>m.values[p.id])]);unique.set(key,m);}
+ const unique=new Map();for(const ref of [...refs,...teamMaterialRefs(project),...entries.filter(v=>v.local).map(v=>({kind:'Instance',id:v.id}))]){const m=material(virtual,ref),key=C.canonical([m.masterId,m.bundle.semanticRevision,m.schemaRevision,m.switches,m.registry.filter(p=>['Texture2D','Normal'].includes(p.type)).map(p=>m.values[p.id])]);unique.set(key,m);}
  const counts=new Map();for(const m of unique.values()){const set=counts.get(m.masterId)||new Set();set.add(C.canonical(m.switches));if(set.size>32)C.fail('VARIANT_BUDGET');counts.set(m.masterId,set);}return [...unique.values()];
 }
 class RuntimeState extends IdentityState{
@@ -256,7 +273,7 @@ class RuntimeState extends IdentityState{
  get history(){return {undo:this.cursor,redo:this.commands.length-this.cursor,commands:this.commands.length,bytes:historyBytes(this.entries,this.commands)};}
  virtual(project=this.database.snapshot,entries=this.entries){if(!entries.some(e=>e.local))return project;return {...project,materialInstances:[...project.materialInstances,...entries.filter(e=>e.local).map(e=>({id:e.id,name:e.id,parentRef:e.parentRef,parameterOverrides:e.parameterOverrides,staticSwitchOverrides:e.staticSwitchOverrides,draftBinding:null,inactiveOverrides:[]}))]};}
  entry(ref){return this.entries.find(e=>refKey(e.ref)===refKey(ref));}
- resolved(unit,project=this.database.snapshot,entries=this.entries){const ref=this.ref(unit),entry=entries.find(e=>refKey(e.ref)===refKey(ref)),template=project.extensions.alkkagiEditor.visualTemplates.find(t=>t.id===(unit.boss?'boss':unit.mat));if(!template)C.fail('SLOT_REFERENCE');return material(this.virtual(project,entries),entry?(entry.local?{kind:'Instance',id:entry.id}:entry.parentRef):template.materialRef);}
+ resolved(unit,project=this.database.snapshot,entries=this.entries){const ref=this.ref(unit),entry=entries.find(e=>refKey(e.ref)===refKey(ref));return entry?material(this.virtual(project,entries),entry.local?{kind:'Instance',id:entry.id}:entry.parentRef):defaultUnitMaterial(project,unit);}
  validate(project,entries=this.entries){
   for(const e of entries){if(![...(this.units||[])].some(u=>u.hp>0&&this.valid(e.ref,u)))C.fail('STALE_RUNTIME');C.resolveParent(project,e.parentRef);if(e.parentRef.kind==='Instance'&&!project.materialInstances.some(v=>v.id===e.parentRef.id))C.fail('RUNTIME_PARENT');}
   C.validateProject(this.virtual(project,entries));for(const e of entries){const m=material(this.virtual(project,entries),e.local?{kind:'Instance',id:e.id}:e.parentRef);if(m.bundle.extensions.alkkagiEditor.pass!=='Surface')C.fail('RUNTIME_PASS');if(project.extensions.alkkagiEditor.enhanced?.bridge.enabled)Bridge.vertex(m.bundle);if(Visual.build(project)?.source(Visual.role([...(this.units||[])].find(u=>this.valid(e.ref,u))))){Bridge.vertex(m.bundle);if(m.bundle.renderSettings.mode==='Blend')C.fail('VISUAL_BLEND_UNSUPPORTED');}}usage(project,entries);return true;
@@ -298,5 +315,5 @@ class RuntimeState extends IdentityState{
  resume(){super.resume();this.commands=[];this.cursor=0;}
 }
 
-return {Database,RuntimeState,freeze,historyBytes,editProject,material,sameMaterial,usage,slot,commandClock:()=>commandSerial};
+return {Database,RuntimeState,freeze,historyBytes,editProject,material,defaultUnitMaterial,teamMaterialRefs,sameMaterial,usage,slot,commandClock:()=>commandSerial};
 });

@@ -127,6 +127,7 @@ const NativeBattleVisual={
     }finally{view.tagEffects=tagged;}
   },
   skybox(view,game){
+    view.nativeOpticalEnvironment=null;
     const source=game?.nativeVisualSource;if(!source||!view.drawSkybox)return;
     let project=this.skyboxes.get(source);
     if(!project){

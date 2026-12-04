@@ -64,7 +64,7 @@ struct BaselineScene::Impl {
         for(const auto& row:rows){const auto id=row.at("id").get<std::string>();require(!images.contains(id),"NATIVE_PREVIEW_IMAGE_DUPLICATE");
             const auto old=std::find_if(previewImageRows.begin(),previewImageRows.end(),[&](const Json& value){return value.at("id")==id;});
             if(old!=previewImageRows.end()&&*old==row)images.emplace(id,previewImages.at(id));
-            else images.emplace(id,std::make_shared<Texture>(row.at("view"),row.at("sampler"),unbase64(row.at("pixelsBase64").get_ref<const std::string&>())));
+            else images.emplace(id,std::make_shared<Texture>(row.at("view"),row.at("sampler"),texturePixels(row)));
         }return images;
     }
     void readPreview(const RenderTarget& framebuffer,Json& reply,std::span<std::uint8_t> output){
@@ -155,7 +155,7 @@ void BaselineScene::setBindings(const Json& definition,std::shared_ptr<const Env
     }
     std::map<std::string,std::shared_ptr<Texture>> images;
     const auto& imageRows=definition.value("images",Json::array());require(imageRows.is_array()&&imageRows.size()<=128,"SCENE_IMAGES");
-    for(const auto& row:imageRows){const auto id=row.at("id").get<std::string>();require(!images.contains(id),"SCENE_DUPLICATE_IMAGE");const auto old=std::find_if(impl_->battleImageRows.begin(),impl_->battleImageRows.end(),[&](const Json& value){return value.at("id")==id;});if(old!=impl_->battleImageRows.end()&&*old==row)images.emplace(id,impl_->battleImages.at(id));else images.emplace(id,std::make_shared<Texture>(row.at("view"),row.at("sampler"),unbase64(row.at("pixelsBase64").get_ref<const std::string&>()),ResourceDomain::Game));}
+    for(const auto& row:imageRows){const auto id=row.at("id").get<std::string>();require(!images.contains(id),"SCENE_DUPLICATE_IMAGE");const auto old=std::find_if(impl_->battleImageRows.begin(),impl_->battleImageRows.end(),[&](const Json& value){return value.at("id")==id;});if(old!=impl_->battleImageRows.end()&&*old==row)images.emplace(id,impl_->battleImages.at(id));else images.emplace(id,std::make_shared<Texture>(row.at("view"),row.at("sampler"),texturePixels(row),ResourceDomain::Game));}
     const auto surface=[&](const Json& value){
         Impl::Bound result;
         if(value.contains("mesh")){const auto found=meshes.find(value.at("mesh").get<std::string>());require(found!=meshes.end(),"SCENE_MESH_REFERENCE");result.mesh=found->second;}
@@ -216,7 +216,7 @@ void BaselineScene::setBindings(const Json& definition,std::shared_ptr<const Env
     impl_->visualKey.clear();impl_->inactiveVisual.reset();
 }
 Json BaselineScene::bindingInfo()const{return impl_->bindings;}
-Json BaselineScene::displayInfo()const{return {{"vertices",impl_->frameVertices},{"polygons",impl_->framePolygons},{"models",impl_->models},{"lods",impl_->lodsUsed},{"samples",impl_->target?impl_->target->samples():1},{"shadowSize",impl_->lastView.shadowSize},{"textureQuality",impl_->lastView.textureQuality},{"mipDistance",impl_->lastView.mipDistance},{"particleLimit",impl_->lastView.particleLimit},{"drawCalls",impl_->renderer.submissionStats().draws},{"gpuMs",impl_->gpuTimer.milliseconds?Json(*impl_->gpuTimer.milliseconds):Json(nullptr)},{"gpuSampleFrame",impl_->gpuTimer.sample},{"renderFrame",impl_->gpuTimer.serial}};}
+Json BaselineScene::displayInfo()const{return {{"vertices",impl_->frameVertices},{"polygons",impl_->framePolygons},{"models",impl_->models},{"lods",impl_->lodsUsed},{"samples",impl_->target?impl_->target->samples():1},{"shadowSize",impl_->lastView.shadowSize},{"textureQuality",impl_->lastView.textureQuality},{"mipDistance",impl_->lastView.mipDistance},{"particleLimit",impl_->lastView.particleLimit},{"drawCalls",impl_->renderer.submissionStats().draws},{"opaqueCopied",impl_->renderer.submissionStats().opaqueCopied},{"gpuMs",impl_->gpuTimer.milliseconds?Json(*impl_->gpuTimer.milliseconds):Json(nullptr)},{"gpuSampleFrame",impl_->gpuTimer.sample},{"renderFrame",impl_->gpuTimer.serial}};}
 void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int width,int height,bool overlayOnly,const Json* state,const Json& options){
     require(width>=64&&height>=64&&width<=4096&&height<=4096&&std::size_t(width)*height<=8294400&&(!overlayOnly||!threeD)&&stones.size()<=20,"BASELINE_SIZE");
     auto& p=*impl_;const BattleGraphics graphics(options.value("graphics",Json::object()),options.value("reduced",false));
@@ -327,11 +327,11 @@ Json BaselineScene::materialCall(const Json& request,std::span<std::uint8_t> out
     if(!*mesh)*mesh=std::make_shared<Mesh>(shape=="sphere"?sphereMesh(24,16):shape=="stone"?stoneMesh():planeMesh(),ResourceDomain::Editor);
     const double yaw=request.value("yaw",.6),elevation=request.value("elevation",.35),distance=request.value("distance",3.4);require(std::isfinite(yaw)&&std::isfinite(elevation)&&std::isfinite(distance)&&distance>0,"NATIVE_PREVIEW_CAMERA");
     const double time=request.value("time",0.0);require(std::isfinite(time)&&std::abs(time)<=3.4e38,"NATIVE_PREVIEW_TIME");
-    SceneView view;view.time=float(time);view.orthographic=false;view.shadow=false;view.eye={float(std::sin(yaw)*distance*std::cos(elevation)),float(std::sin(elevation)*distance),float(std::cos(yaw)*distance*std::cos(elevation))};view.background=linearColor(request.value("background",std::string("#26382c")));
+    SceneView view;view.time=float(time);view.orthographic=false;view.shadow=false;view.opticsBackdrop=program&&program->uniform("u_AltangOpaque")>=0;view.eye={float(std::sin(yaw)*distance*std::cos(elevation)),float(std::sin(elevation)*distance),float(std::cos(yaw)*distance*std::cos(elevation))};view.background=linearColor(request.value("background",std::string("#26382c")));
     glm::mat4 model(1);if(request.contains("modelMatrix")&&!request.at("modelMatrix").is_null()){const auto& m=request.at("modelMatrix");require(m.is_array()&&m.size()==16,"NATIVE_PREVIEW_MATRIX");for(int i=0;i<16;i++)glm::value_ptr(model)[i]=m[i].get<float>();validatedNormalMatrix(model);}
     const auto owner=request.value("owner",0ull);const bool reused=p.preview&&p.previewOwner==owner&&p.preview->width()==width&&p.preview->height()==height;
     auto candidate=reused?nullptr:p.renderer.prepareTarget(width,height,ResourceDomain::Editor);auto* target=reused?p.preview.get():candidate.get();p.renderer.render(*target,{{mesh->get(),model,surface,program.get()}},view);
-    Json reply={{"ok",true},{"backend","Native OpenGL Graph Preview"},{"width",width},{"height",height},{"programId",program?program->id():p.renderer.pbr().id()},{"vertices",(*mesh)->triangles()*3},{"polygons",(*mesh)->triangles()},{"drawCalls",1},{"targetReused",reused},{"imagesReused",imagesReused}};
+    Json reply={{"ok",true},{"backend","Native OpenGL Graph Preview"},{"width",width},{"height",height},{"programId",program?program->id():p.renderer.pbr().id()},{"vertices",(*mesh)->triangles()*3},{"polygons",(*mesh)->triangles()},{"drawCalls",1},{"targetReused",reused},{"imagesReused",imagesReused},{"opaqueCopied",p.renderer.submissionStats().opaqueCopied}};
     p.readPreview(*target,reply,output);if(candidate)p.preview=std::move(candidate);p.previewOwner=owner;
     if(!imagesReused)p.previewImageRows=rows;p.previewImages=std::move(images);return reply;
 }
