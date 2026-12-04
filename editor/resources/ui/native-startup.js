@@ -86,6 +86,8 @@ globalThis.runNativeProof=async()=>{
   if(advance(1,true).phase!=='aim')throw Error('Aim at the remaining enemy was not applied');
   for(let i=0;i<360&&game.nativeGauge.power!==1;i++)advance();
   if(game.nativeGauge.power!==1)throw Error('Full power window was not reached');
+  renderGauge();
+  if(game.nativeDisplayedGauge.revision!==game.nativeRevision||game.nativeDisplayedGauge.gauge.power!==1)throw Error('Displayed power differs from the core');
   key('Space',' ');
   let result=advance(),sawRemoval=result.effects.some(e=>e.kind==='break'||e.kind==='out');
   for(let i=0;i<50&&result.phase==='physics';i++){result=advance(16);sawRemoval||=result.effects.some(e=>e.kind==='break'||e.kind==='out');}
@@ -215,6 +217,7 @@ globalThis.runNativeProof=async()=>{
     if(frame.phase!=='aim')throw Error('Replay aim did not reach the core');
     trace.push(sample(frame));
     for(let i=0;i<360&&game.nativeGauge.power!==1;i++)frame=advance();
+    renderGauge();
     if(game.nativeGauge.power!==1||!game.launchTimed())throw Error('Replay full-power launch failed');
     frame=advance();
     if(frame.phase!=='physics')throw Error('Replay launch did not reach the core');

@@ -110,7 +110,10 @@ matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>ren
     if engine.count(old)!=1:raise ValueError('SCENE_SHORTCUT_FOCUS_ANCHOR')
     engine=engine.replace(old,"!hosted&&['A','SUMMARY'].includes(target?.tagName)",1)
     old="if(document.pointerLockElement===canvas)return;if(!canAim()"
-    engine=engine.replace(old,"if(game?.nativeBaseline||document.pointerLockElement===canvas)return;if(!canAim()",1)
+    engine=engine.replace(old,"if(game?.nativeBaseline){if(!NativeInput.rawActive)NativeInput.aimHorizontal(e.movementX);return;}if(document.pointerLockElement===canvas)return;if(!canAim()",1)
+    old='function rotate3DPointer(e){'
+    if engine.count(old)!=1:raise ValueError('HORIZONTAL_AIM_ANCHOR')
+    engine=engine.replace(old,old+'if(game?.nativeBaseline){if(!NativeInput.rawActive)NativeInput.aimHorizontal(e.movementX);return;}',1)
     old="canvas3D.hidden=false;if(rendererMode!=='3d'"
     if engine.count(old)!=1:raise ValueError('VIEW_COMMIT_ANCHOR')
     engine=engine.replace(old,"    if(rendererWanted==='2d'){drawBoard2D();canvas3D.hidden=true;rendererMode='2d';boardDirty=false;return true;}canvas3D.hidden=false;if(rendererMode!=='3d'",1)

@@ -39,6 +39,10 @@ def build(source,output):
     if engine.count(speed)!=1:raise ValueError('ACTOR_SPEED_ANCHOR')
     engine=engine.replace(speed,'<div>속력<strong id="native-actor-speed">',1)
     engine=engine.replace('gaugeValues(game.s.clock-game.s.gaugeStarted)','(game.nativeGauge||gaugeValues(game.s.clock-game.s.gaugeStarted))')
+    gauge='timing=s?.timing||(preparing?gaugeValues(s.clock-s.gaugeStarted):gaugeValues(0))'
+    if engine.count(gauge)!=1:raise ValueError('NATIVE_GAUGE_DISPLAY_ANCHOR')
+    engine=engine.replace(gauge,'timing=s?.timing||game?.nativeGauge||(preparing?gaugeValues(s.clock-s.gaugeStarted):gaugeValues(0))',1)
+    engine=engine.replace('function renderGauge(){','function renderGauge(){if(game?.nativeBaseline&&!game.s.timing)game.nativeDisplayedGauge={generation:game.nativeGeneration,revision:game.nativeRevision,round:game.s.round,cursor:game.s.cursor,actor:game.s.actorId,gauge:{...game.nativeGauge}};',1)
     resume="if(battleResume)return false;const reason=battleResumeReason();if(reason){renderNotice('재개 보류 · '+reason,true);return false;}"
     if engine.count(resume)!=1:raise ValueError('BATTLE_RESUME_ANCHOR')
     engine=engine.replace(resume,resume+"if(game?.nativeBaseline){const result=game.s.phase==='order'?game.confirmPriorities():game.resume();syncInputs();renderGame();return result;}",1)

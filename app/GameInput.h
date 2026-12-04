@@ -3,15 +3,22 @@
 #include <cstdint>
 #include <deque>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 
 namespace altang {
 enum class HostAction { Aim, Fire, CancelAim, Pause, Resume };
+struct HostGauge {
+    std::uint64_t revision{},round{},cursor{};
+    double power{};
+    bool operator==(const HostGauge&)const=default;
+};
 struct HostCommand {
     std::uint64_t generation{},id{},actor{};
     HostAction action{};
     double angle{};
+    std::optional<HostGauge> gauge;
     bool operator==(const HostCommand&)const=default;
 };
 enum class InputResult { Queued, Duplicate, Stale, Invalid, Conflict, Full };
@@ -27,6 +34,8 @@ public:
         if(!command.id||command.id>9007199254740991ull||static_cast<unsigned>(command.action)>static_cast<unsigned>(HostAction::Resume))return InputResult::Invalid;
         if((command.action==HostAction::Aim||command.action==HostAction::Fire)&&!command.actor)return InputResult::Invalid;
         if(!std::isfinite(command.angle)||command.angle<0||command.angle>=360)return InputResult::Invalid;
+        if(command.gauge&&(command.action!=HostAction::Fire||!command.gauge->revision||!command.gauge->round||
+            !std::isfinite(command.gauge->power)||command.gauge->power<0.1||command.gauge->power>1))return InputResult::Invalid;
         for(const auto& old:recent_)if(old.id==command.id)return old==command?InputResult::Duplicate:InputResult::Conflict;
         if(command.id<=last_)return InputResult::Stale;
         if(pending_.size()>=32)return InputResult::Full;

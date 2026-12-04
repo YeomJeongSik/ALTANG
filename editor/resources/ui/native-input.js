@@ -27,7 +27,12 @@ const NativeInput={
     const reply=NativeHost.call({op:'aim-pointer',active,generation:game.nativeGeneration,actor:actor?.id||0});
     this.rawActive=!!reply.active;canvas.classList.toggle('native-aiming',this.rawActive);
     $('aim-reticle').hidden=!this.rawActive;
-    if(this.rawActive&&Number.isFinite(reply.dx)&&reply.dx){setAimAngle((game.s.angle+reply.dx*.15%360+360)%360);syncInputs();drawBoard();}
+    if(this.rawActive)this.aimHorizontal(reply.dx);
+  },
+  aimHorizontal(dx){
+    if(!this.aimOwner()||!Number.isFinite(dx)||!dx)return false;
+    const changed=setAimAngle(((game.s.angle+dx*.15)%360+360)%360);
+    if(changed){syncInputs();drawBoard();}return changed;
   },
   centerTurn(){this.syncAim();},
   beforeLayout(){
@@ -82,8 +87,13 @@ const NativeInput={
     if(typeof NativeIO!=='undefined'&&NativeIO.pending){if(kind==='Pause')NativeIO.pending.runtimeActive=false;return false;}
     if(!game?.nativeBaseline||game.nativeConnected===false)return false;
     if((kind==='Aim'||kind==='Fire')&&(!game.s.actorId||!canAim()))return false;
-    const reply=NativeHost.call({op:'input-command',generation:game.nativeGeneration,id:++this.sequence,actor:game.s.actorId||0,kind,...payload});
+    const shown=kind==='Fire'?game.nativeDisplayedGauge:null;
+    if(kind==='Fire'&&(!shown||shown.generation!==game.nativeGeneration||shown.round!==game.s.round||shown.cursor!==game.s.cursor||shown.actor!==game.s.actorId))return false;
+    let reply;
+    try{reply=NativeHost.call({op:'input-command',generation:game.nativeGeneration,id:++this.sequence,actor:game.s.actorId||0,kind,...payload,...(shown?{snapshotRevision:shown.revision}:{})});}
+    catch(error){if(kind!=='Fire')throw error;game.pullNative();renderGame();renderNotice('발사 보류 · '+error.message,true);return false;}
     game.lastNativeInput=reply;
+    if(reply.queued&&!reply.duplicate&&shown)game.s.timing={...shown.gauge};
     if(reply.queued&&!reply.duplicate&&kind==='Fire'&&game.actor()?.side==='P')holdAttackDockAfterShot(game);
     if(reply.queued&&kind==='Aim'){game.s.angle=payload.angle;game.s.phase='aim';}
     return reply.queued;
