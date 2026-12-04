@@ -57,6 +57,7 @@ function nativeBaselineGame(input={}){
     if(frame.actorId&&!ids.has(frame.actorId)||![frame.angle,frame.power,frame.clock].every(Number.isFinite))throw Error('Native frame HUD');
     const reward=nativeRewardState(frame);
     const replacement=frame.generation!==view.nativeGeneration;
+    if(replacement||frame.round!==view.s.round||frame.cursor!==view.s.cursor||frame.actorId!==view.s.actorId){view.s.timing=null;view.nativeDisplayedGauge=null;}
     const templates={P:view.s.units.filter(u=>u.side==='P'),E:view.s.units.filter(u=>u.side==='E')},next=new Map();
     if(replacement){view.nativeNumbers.clear();view.nativeCounts={P:0,E:0};}
     const units=frame.units.map(record=>{

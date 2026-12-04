@@ -238,6 +238,12 @@ struct State:std::enable_shared_from_this<State> {
             BattleCommand::CancelAim, BattleCommand::Pause, BattleCommand::Resume};
         for (const auto& command : commands.take()) {
             if(options.ordering&&command.action!=HostAction::Pause)continue;
+            if(command.gauge){
+                const auto& gauge=*command.gauge;
+                if(battle.currentTurn==Team::Player&&battle.round==gauge.round&&battle.actionIndex==gauge.cursor)
+                    launchStone(battle,static_cast<std::size_t>(command.actor),battle.aimAngleDegrees,gauge.power,gauge.power==1.0);
+                continue;
+            }
             applyBattleCommand(battle, actions[static_cast<unsigned>(command.action)],
                                static_cast<std::size_t>(command.actor), command.angle);
         }
@@ -417,6 +423,15 @@ struct State:std::enable_shared_from_this<State> {
             if(ioPause.active())throw std::runtime_error("INPUT_BLOCKED_IO");
             static constexpr const char* names[]={"Aim","Fire","CancelAim","Pause","Resume"};const auto kind=request.at("kind").get<std::string>();std::size_t action=0;while(action<std::size(names)&&kind!=names[action])++action;if(action==std::size(names))throw std::runtime_error("INPUT_COMMAND");
             HostCommand command{request.at("generation").get<std::uint64_t>(),request.at("id").get<std::uint64_t>(),request.value("actor",std::uint64_t{}),static_cast<HostAction>(action),request.value("angle",0.)};
+            if(command.action==HostAction::Fire&&request.contains("snapshotRevision")){
+                const auto shown=renderSnapshot(request);
+                const auto phase=shown.at("phase").get<std::string>();
+                if(shown.at("actorId")!=command.actor||shown.at("first")!="P"||shown.at("paused")==true||
+                    (phase!="prepare"&&phase!="aim"))throw std::runtime_error("INPUT_GAUGE_STALE");
+                // Use the Host-owned gauge the player saw, without rewinding simulation time.
+                command.gauge=HostGauge{request.at("snapshotRevision").get<std::uint64_t>(),shown.at("round").get<std::uint64_t>(),
+                    shown.at("cursor").get<std::uint64_t>(),shown.at("gauge").at("power").get<double>()};
+            }
             const auto result=commands.submit(command);if(result!=InputResult::Queued&&result!=InputResult::Duplicate)throw std::runtime_error("INPUT_REJECTED_"+std::to_string(static_cast<unsigned>(result)));
             if(result==InputResult::Queued&&(command.action==HostAction::Pause||command.action==HostAction::Fire))aimCursor(false);
             return {{"ok",true},{"queued",true},{"duplicate",result==InputResult::Duplicate},{"accepted",false},{"id",command.id},{"pending",commands.pending()}};
