@@ -2,6 +2,12 @@
 const sourceNativeBoardDraw=drawBoard2D;
 const NativeBoard={
   image:null,canvas:null,
+  presentationKey(game){
+    const s=game.s,materials=this.materials2D(sceneMaterials()),time=m=>!!m?.bundle?.extensions.alkkagiEditor.shadow.dependencies.time,data=NativeBattleVisual.views.get('2d');
+    const sceneTime=[data?.field,...[...(data?.descriptors.values()||[])].map(d=>d.high)].some(d=>d?.bindings?.some(b=>time(b.material)));
+    const animated=s.effects.length||game.magneticFields().length||time(materials.field)||s.units.some(u=>time(materials.unit(u)))||sceneTime;
+    return [game.nativeGeneration,s.units,s.phase,s.paused,s.actorId,s.stage,s.round,s.cursor,NativeInput.sequence,NativeInput.aimPower(game),animated?s.clock:0,s.effects];
+  },
   materialViews:new WeakMap(),
   materials2D(materials){
     const cached=this.materialViews.get(materials);if(cached)return cached;
@@ -25,7 +31,7 @@ const NativeBoard={
     const actor=game.actor(),radius=actor?game.abilityRadius(actor):0;if(radius&&!bossDirector&&['prepare','aim','ai'].includes(game.s.phase))text('현재 위치 기준 종료 범위 '+radius,actor.x,actor.y-radius-10,11,actor.mat==='water'?'#176d92':actor.mat==='ice'?'#87dcee':'#a54426');
     return rows;
   },
-  draw(game,materials=sceneMaterials(),force=false){
+  draw(game,materials=sceneMaterials(),force=false,composite=false){
     materials=this.materials2D(materials);
     const data=NativeBattleVisual.prepare(game,{materials,native2D:true});if(data.error)throw data.error;
     const surfaceIds=game.s.units.filter(u=>data.descriptors.get(u.id)?.high||materials.unit(u).masterId!=="legacy").map(u=>u.id),fieldSurface=!!data.field||materials.field.masterId!=="legacy";
@@ -44,9 +50,9 @@ const NativeBoard={
     NativeSceneStart.frame=frame;NativeSceneStart.visual=data;
     if(!this.image||this.image.width!==width||this.image.height!==height)this.image=new ImageData(width,height);if(rendered)NativePixels.read(frame,this.image.data);
     this.timings={rendered,transferredBytes:rendered?width*height*4:0,ageMs:performance.now()-this.renderedAt};
-    if(this.presentedFrame===frame){this.timings.submitted=false;NativeFrameStats.record('Native 2D',rendered,false,this.timings.ageMs);this.last=frame;return;}
+    if(this.presentedFrame===frame){this.timings.submitted=false;if(!composite)NativeFrameStats.record('Native 2D',rendered,false,this.timings.ageMs);this.last=frame;return;}
     this.timings.submitted=true;this.presentedFrame=frame;NativeInput.presentGauge(game,frame.gaugeReceipt);
-    NativeFrameStats.record('Native 2D',rendered,true,this.timings.ageMs);
+    if(!composite)NativeFrameStats.record('Native 2D',rendered,true,this.timings.ageMs);
     if(w===width&&h===height){ctx.setTransform(1,0,0,1,0,0);ctx.putImageData(this.image,0,0);this.last=frame;return;}
     this.canvas??=document.createElement('canvas');if(this.canvas.width!==width||this.canvas.height!==height){this.canvas.width=width;this.canvas.height=height;}this.canvas.getContext('2d').putImageData(this.image,0,0);
     ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,w,h);ctx.drawImage(this.canvas,0,0,w,h);this.last=frame;

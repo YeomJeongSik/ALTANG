@@ -5,8 +5,8 @@ const NativeSceneStart={
     const values=structuredClone(material.values),images=[];
     if(material.masterId==='MM_StandardPBR')for(const name of ['base_map','metallic_map','roughness_map','ao_map','emissive_map','normal_map','height_map']){
       const key='MM_StandardPBR_'+name,b=values[key];if(!b)continue;
-      const d=EditorImages.descriptor(material.assets||assets,b),id=EditorContractCore.sha256(EditorContractCore.canonical([d.view.canonical,d.view.policy,b.sampler]));
-      images.push(NativeSurface.image(d,b));values[key]=id;
+      const image=NativeSurface.binding(material.assets||assets,b);
+      images.push(image);values[key]=image.id;
     }
     return {row:{masterId:material.masterId,values,settings:material.bundle.renderSettings,graph:{...material.bundle.graph,layout:undefined}},images};
   },

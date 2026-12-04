@@ -62,7 +62,7 @@ public:
     int samples()const{return samples_;}
     std::vector<std::uint8_t> pixels()const;
     void pixels(std::span<std::uint8_t> destination,bool topDown=false)const;
-private:friend class Renderer;RenderTarget(int width,int height,ResourceDomain domain,int samples,bool depth);GLuint fbo_{},color_{},depth_{},msFbo_{},msColor_{},msDepth_{};int width_{},height_{},samples_{1};std::size_t bytes_{};ResourceDomain domain_;std::unique_ptr<RenderTarget> linear_,opaque_;
+private:friend class Renderer;RenderTarget(int width,int height,ResourceDomain domain,int samples,bool depth,bool sampledDepth=false);GLuint fbo_{},color_{},depth_{},msFbo_{},msColor_{},msDepth_{};int width_{},height_{},samples_{1};std::size_t bytes_{};ResourceDomain domain_;bool sampledDepth_{};std::unique_ptr<RenderTarget> linear_,opaque_;
 };
 class PixelStream {
 public:
@@ -124,7 +124,7 @@ private:
     void finish(RenderTarget& target);
     void prepareShadow(int size);
     GLuint white_{},black_{},normal_{},checker_{},shadowTexture_{},shadowFbo_{},emptyVao_{},mipSampler_{},noMipSampler_{},fxVao_{},fxBuffer_{};
-    struct DrawState{GLuint program{},opaqueColor{};std::array<GLuint,9> textures{},samplers{};DrawState(){textures.fill(~GLuint{});samplers.fill(~GLuint{});}};
+    struct DrawState{GLuint program{},opaqueColor{},opaqueDepth{};const EnvironmentView* environment{};std::array<GLuint,9> textures{},samplers{};DrawState(){textures.fill(~GLuint{});samplers.fill(~GLuint{});}};
     SubmissionStats submissionStats_;std::vector<bool> cameraVisibility_;
     void draw(const RenderItem& item,const SceneView& view,const glm::mat4& projection,const glm::mat4& camera,const glm::mat4& light,bool depth,glm::vec2 resolution,DrawState& state);
 };

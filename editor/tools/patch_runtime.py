@@ -1,6 +1,71 @@
 """Preserve the pinned UI while updating its recovery and derived Rig services."""
 from pathlib import Path
 
+def patch_optics(text):
+    import json
+    scene_blend="for(const d of visibleDraws){const blend=d.material.bundle.renderSettings.mode==='Blend';gl.depthMask(!blend);"
+    scene_start=text.index('<script id="scene-renderer-script">');scene_end=text.index('</script>',scene_start)
+    scene=text[scene_start:scene_end]
+    if scene.count(scene_blend)!=1:raise ValueError('SCENE_OPTICS_BLEND_ANCHOR')
+    scene=scene.replace(scene_blend,"this.opticalBackground=null;let opaquePending=!wire&&visibleDraws.some(d=>NativeSurface.refracts(d.material));"+scene_blend+"if(blend&&opaquePending){opaquePending=false;this.opticalBackground=NativeSurface.captureOpaque(this);}",1)
+    text=text[:scene_start]+scene+text[scene_end:]
+    # The packaged Web view prefers these embedded meshes over procedural fallbacks.
+    resource_tag='<script id="webgl-resources-script">const WEBGL_RESOURCES='
+    start=text.index(resource_tag)+len(resource_tag)
+    embedded,length=json.JSONDecoder().raw_decode(text[start:])
+    for name in ['stone','stoneLow']:
+        indices=embedded['meshes'][name]['indices']
+        if len(indices)%3:raise ValueError('STONE_WINDING_TRIANGLES')
+        indices[1::3],indices[2::3]=indices[2::3],indices[1::3]
+    text=text[:start]+json.dumps(embedded,separators=(',',':'))+text[start+length:]
+    start=text.index('<script id="render3d-script">');end=text.index('</script>',start);renderer=text[start:end]
+    optics_hooks=[
+        ("if(!artifact)throw Error('정상 Pass Source 없음');sources=artifact.sources;",
+         "if(!artifact)throw Error('정상 Pass Source 없음');artifact=NativeSurface.shader(m,artifact);sources=artifact.sources;"),
+        ('ticket.programs[name]=program;this.reflectMaterial(program,m,depth);',
+         'ticket.programs[name]=program;program.altangOptics=!!artifact?.optics;this.reflectMaterial(program,m,depth);'),
+        ('expected=p?pt[p.type]:abi.uniforms[name];',
+         'expected=p?pt[p.type]:abi.uniforms[name]||(program.altangOptics?NativeSurface.opticsUniforms[name]:undefined);'),
+        ('this.boundImageSamplers=sampler;return true;',
+         'this.boundImageSamplers=sampler;NativeSurface.bindOptics(this,m);return true;'),
+        ('t.w*t.h*(t.samples>1?4+t.samples*8:8)',
+         't.w*t.h*((t.samples>1?4+t.samples*8:8)+(t.opaque?8:0))'),
+        ('releaseTarget(t){const gl=this.gl;if(!t)return;',
+         'releaseTarget(t){const gl=this.gl;if(!t)return;if(t.opaque){gl.deleteFramebuffer(t.opaque.frame);gl.deleteTexture(t.opaque.texture);gl.deleteTexture(t.opaque.depth);t.opaque=null;}'),
+        ('const surfaceUnits=[...(game?.s.units||[])];',
+         'this.opticalBackground=null;const surfaceUnits=[...(game?.s.units||[])];'),
+        ("for(const u of surfaceUnits){const blend=this.sceneMaterials?.unit(u).bundle.renderSettings.mode==='Blend';if(blend){",
+         "let opaquePending=surfaceUnits.some(u=>NativeSurface.refracts(this.sceneMaterials?.unit(u)));for(const u of surfaceUnits){const blend=this.sceneMaterials?.unit(u).bundle.renderSettings.mode==='Blend';if(blend){if(opaquePending){opaquePending=false;this.opticalBackground=NativeSurface.captureOpaque(this);}"),
+        ('this.bindSurface(material?.bundle.extensions.alkkagiEditor.pass===\'Surface\'?material:null);',
+         "this.opticalBackground=null;if(NativeSurface.optical(material)){NativeSurface.previewBackdrop(this,rgb(background));if(NativeSurface.refracts(material))this.opticalBackground=NativeSurface.captureOpaque(this);}this.bindSurface(material?.bundle.extensions.alkkagiEditor.pass==='Surface'?material:null);"),
+    ]
+    for anchor,replacement in optics_hooks:
+        if renderer.count(anchor)!=1:raise ValueError('SCREEN_OPTICS_ANCHOR: '+anchor)
+        renderer=renderer.replace(anchor,replacement,1)
+    # Match the outward-facing Native stone meshes in both Web detail levels.
+    stone_start=renderer.index('function stoneMesh(){')
+    stone_end=renderer.index('function boxMesh(){',stone_start)
+    stones=renderer[stone_start:stone_end]
+    for old,new in [('indices.push(a,b,a+1)','indices.push(a,a+1,b)'),
+                    ('indices.push(a+1,b,b+1)','indices.push(a+1,b+1,b)'),
+                    ('indices.push(a,b,a+1,a+1,b,b+1,a+1,b+1,a+2)','indices.push(a,a+1,b,a+1,b+1,b,a+1,a+2,b+1)'),
+                    ('indices.push(lower+j,pole+j,lower+j+1)','indices.push(lower+j,lower+j+1,pole+j)')]:
+        if old not in stones:raise ValueError('STONE_WINDING_ANCHOR')
+        stones=stones.replace(old,new)
+    renderer=renderer[:stone_start]+stones+renderer[stone_end:]
+    return text[:start]+renderer+text[end:]
+
+
+def patch_team_materials(engine):
+    for anchor,replacement in [
+        ("key=u.mat+'|'+!!u.boss","key=u.mat+'|'+!!u.boss+'|'+u.side"),
+        ("const key=u.boss?'boss':u.mat;if(!baseUnits.has(key))baseUnits.set(key,EditorMaterials.material(project,e.visualTemplates.find(t=>t.id===key).materialRef));",
+         "const key=(u.boss?'boss':u.mat)+'|'+u.side;if(!baseUnits.has(key))baseUnits.set(key,EditorMaterials.defaultUnitMaterial(project,u));")]:
+        if engine.count(anchor)!=1:raise ValueError('TEAM_DEFAULT_MATERIAL_ANCHOR')
+        engine=engine.replace(anchor,replacement,1)
+    return engine
+
+
 def patch(text,source_sizes):
     resources=Path(__file__).resolve().parents[1]/'resources/ui'
     for name in ['contracts/rig/project.cjs','src/editor-hdri.js','src/enhanced-project.js','src/materials.js','src/persistence.js']:
@@ -35,12 +100,7 @@ def patch(text,source_sizes):
         scene=scene.replace(anchor,replacement,1)
     text=text[:start]+scene+text[end:]
     start=text.index('<script id="engine-script">');end=text.index('</script>',start);engine=text[start:end]
-    for anchor,replacement in [
-        ("key=u.mat+'|'+!!u.boss","key=u.mat+'|'+!!u.boss+'|'+u.side"),
-        ("const key=u.boss?'boss':u.mat;if(!baseUnits.has(key))baseUnits.set(key,EditorMaterials.material(project,e.visualTemplates.find(t=>t.id===key).materialRef));",
-         "const key=(u.boss?'boss':u.mat)+'|'+u.side;if(!baseUnits.has(key))baseUnits.set(key,EditorMaterials.defaultUnitMaterial(project,u));")]:
-        if engine.count(anchor)!=1:raise ValueError('TEAM_DEFAULT_MATERIAL_ANCHOR')
-        engine=engine.replace(anchor,replacement,1)
+    engine=patch_team_materials(engine)
     preview_label="desc.material?desc.material.masterId+' · 정상':'LegacyAppearance v1'"
     if engine.count(preview_label)!=1:raise ValueError('PREVIEW_MATERIAL_LABEL_ANCHOR')
     engine=engine.replace(preview_label,"desc.material?desc.material.masterId+(desc.material.ref.kind==='Master'?'':' / '+desc.material.ref.id)+' · 정상':'LegacyAppearance v1'",1)
@@ -168,56 +228,8 @@ matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>ren
     anchor=" const draw=(item,depth=false)=>this.drawSceneBatch(item,depth);"
     if text.count('\n'+anchor)!=1:raise ValueError('NATIVE_SCENE_DRAW_ANCHOR')
     text=text.replace('\n'+anchor,"\n if(globalThis.NativeScene?.draw(this,project,{draws:visibleDraws,shadowDraws,entries,selected,wire,grid,camera,runtime,script,debugMode,fieldSelection,background})){this.lightVP=savedLight;this.pbrLights=null;this.materialModel=null;return true;}\n"+anchor,1)
-    scene_blend="for(const d of visibleDraws){const blend=d.material.bundle.renderSettings.mode==='Blend';gl.depthMask(!blend);"
-    scene_start=text.index('\n'+anchor);scene_end=text.index('</script>',scene_start)
-    scene=text[scene_start:scene_end]
-    if scene.count(scene_blend)!=1:raise ValueError('SCENE_OPTICS_BLEND_ANCHOR')
-    scene=scene.replace(scene_blend,"this.opticalBackground=null;let opaquePending=!wire&&visibleDraws.some(d=>NativeSurface.refracts(d.material));"+scene_blend+"if(blend&&opaquePending){opaquePending=false;this.opticalBackground=NativeSurface.captureOpaque(this);}",1)
-    text=text[:scene_start]+scene+text[scene_end:]
-    # The packaged Web view prefers these embedded meshes over procedural fallbacks.
-    resource_tag='<script id="webgl-resources-script">const WEBGL_RESOURCES='
-    start=text.index(resource_tag)+len(resource_tag)
-    embedded,length=json.JSONDecoder().raw_decode(text[start:])
-    for name in ['stone','stoneLow']:
-        indices=embedded['meshes'][name]['indices']
-        if len(indices)%3:raise ValueError('STONE_WINDING_TRIANGLES')
-        indices[1::3],indices[2::3]=indices[2::3],indices[1::3]
-    text=text[:start]+json.dumps(embedded,separators=(',',':'))+text[start+length:]
+    text=patch_optics(text)
     start=text.index('<script id="render3d-script">');end=text.index('</script>',start);renderer=text[start:end]
-    optics_hooks=[
-        ("if(!artifact)throw Error('정상 Pass Source 없음');sources=artifact.sources;",
-         "if(!artifact)throw Error('정상 Pass Source 없음');artifact=NativeSurface.shader(m,artifact);sources=artifact.sources;"),
-        ('ticket.programs[name]=program;this.reflectMaterial(program,m,depth);',
-         'ticket.programs[name]=program;program.altangOptics=!!artifact?.optics;this.reflectMaterial(program,m,depth);'),
-        ('expected=p?pt[p.type]:abi.uniforms[name];',
-         'expected=p?pt[p.type]:abi.uniforms[name]||(program.altangOptics?NativeSurface.opticsUniforms[name]:undefined);'),
-        ('this.boundImageSamplers=sampler;return true;',
-         'this.boundImageSamplers=sampler;NativeSurface.bindOptics(this,m);return true;'),
-        ('t.w*t.h*(t.samples>1?4+t.samples*8:8)',
-         't.w*t.h*((t.samples>1?4+t.samples*8:8)+(t.opaque?4:0))'),
-        ('releaseTarget(t){const gl=this.gl;if(!t)return;',
-         'releaseTarget(t){const gl=this.gl;if(!t)return;if(t.opaque){gl.deleteFramebuffer(t.opaque.frame);gl.deleteTexture(t.opaque.texture);t.opaque=null;}'),
-        ('const surfaceUnits=[...(game?.s.units||[])];',
-         'this.opticalBackground=null;const surfaceUnits=[...(game?.s.units||[])];'),
-        ("for(const u of surfaceUnits){const blend=this.sceneMaterials?.unit(u).bundle.renderSettings.mode==='Blend';if(blend){",
-         "let opaquePending=surfaceUnits.some(u=>NativeSurface.refracts(this.sceneMaterials?.unit(u)));for(const u of surfaceUnits){const blend=this.sceneMaterials?.unit(u).bundle.renderSettings.mode==='Blend';if(blend){if(opaquePending){opaquePending=false;this.opticalBackground=NativeSurface.captureOpaque(this);}"),
-        ('this.bindSurface(material?.bundle.extensions.alkkagiEditor.pass===\'Surface\'?material:null);',
-         "this.opticalBackground=null;if(NativeSurface.optical(material)){NativeSurface.previewBackdrop(this,rgb(background));if(NativeSurface.refracts(material))this.opticalBackground=NativeSurface.captureOpaque(this);}this.bindSurface(material?.bundle.extensions.alkkagiEditor.pass==='Surface'?material:null);"),
-    ]
-    for anchor,replacement in optics_hooks:
-        if renderer.count(anchor)!=1:raise ValueError('SCREEN_OPTICS_ANCHOR: '+anchor)
-        renderer=renderer.replace(anchor,replacement,1)
-    # Match the outward-facing Native stone meshes in both Web detail levels.
-    stone_start=renderer.index('function stoneMesh(){')
-    stone_end=renderer.index('function boxMesh(){',stone_start)
-    stones=renderer[stone_start:stone_end]
-    for old,new in [('indices.push(a,b,a+1)','indices.push(a,a+1,b)'),
-                    ('indices.push(a+1,b,b+1)','indices.push(a+1,b+1,b)'),
-                    ('indices.push(a,b,a+1,a+1,b,b+1,a+1,b+1,a+2)','indices.push(a,a+1,b,a+1,b+1,b,a+1,a+2,b+1)'),
-                    ('indices.push(lower+j,pole+j,lower+j+1)','indices.push(lower+j,lower+j+1,pole+j)')]:
-        if old not in stones:raise ValueError('STONE_WINDING_ANCHOR')
-        stones=stones.replace(old,new)
-    renderer=renderer[:stone_start]+stones+renderer[stone_end:]
     distance="Math.max(10.4,6.4/(this.rect.width/this.rect.height))"
     if renderer.count(distance)!=1:raise ValueError('BATTLE_OVERVIEW_DISTANCE_ANCHOR')
     renderer=renderer.replace(distance,"Math.max(8.0,6.4/(this.rect.width/this.rect.height))",1)

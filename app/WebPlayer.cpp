@@ -579,6 +579,7 @@ struct State:std::enable_shared_from_this<State> {
             const auto matrix=[](const glm::mat4& m){return std::vector<float>(glm::value_ptr(m),glm::value_ptr(m)+16);};
             const auto vector=[](const glm::vec3& v){return std::array{v.x,v.y,v.z};};
             Json result={{"ok",true},{"mode",mode},{"width",width},{"height",height},{"generation",frame["generation"]},{"revision",frame["revision"]},{"view",matrix(camera.view)},{"projection",matrix(camera.projection)},{"vp",matrix(vp)},{"invVP",matrix(inverse)},{"eye",vector(camera.eye)},{"right",vector(camera.right)},{"up",vector(camera.up)}};
+            const auto transition=request.value("transition",Json());if(!transition.is_null()&&(!transition.is_object()||transition.dump().size()>8192))throw std::runtime_error("NATIVE_TRANSITION_PACKET");result["transition"]=transition;
             const auto readStart=std::chrono::steady_clock::now();
             result["display"]={{"units",frame.at("units")},{"effects",frame.at("effects")},{"effectAges",frame.at("effectAges")},{"actorId",frame.at("actorId")},{"phase",frame.at("phase")},
                 {"clock",frame.at("clock")},{"teams",frame.at("progression").at("teams")}};

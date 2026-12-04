@@ -1,6 +1,6 @@
 'use strict';
 const NativePreview={
-  owner:0,unsupported:new WeakSet(),encoded:new WeakMap(),validated:new WeakMap(),states:new WeakMap(),
+  owner:0,unsupported:new WeakSet(),encoded:new WeakMap(),validated:new WeakSet(),states:new WeakMap(),
   capture(view){
     const gl=view.gl;let record=this.states.get(gl);
     if(!record){
@@ -43,7 +43,7 @@ const NativePreview={
   supported:material=>NativeSurface.supported(material)&&!NativePreview.unsupported.has(material),
   prepare(material){
     if(!this.supported(material))return false;
-    try{const encoded=this.encode(material);if(this.validated.get(material)===encoded)return true;this.request(material,{},true);this.validated.set(material,encoded);return true;}
+    try{const encoded=this.encode(material);if(this.validated.has(encoded))return true;this.request(material,{},true);this.validated.add(encoded);return true;}
     catch{this.unsupported.add(material);return false;}
   },
   timing(view,backend){
@@ -51,9 +51,9 @@ const NativePreview={
     if(backend==='Native OpenGL')view.gpuStatus='Native GPU 미측정';
   },
   encode(material){
-    const key=JSON.stringify([editorDB.generation,editorDB.revision,material.values,material.bundle]),cached=this.encoded.get(material),assets=material.assets||editorDB.snapshot.assets;
-    if(cached?.key===key&&cached.assets===assets)return cached.value;
-    const value=NativeSceneStart.material(material);this.encoded.set(material,{key,assets,value});return value;
+    const key=JSON.stringify([material.values,material.switches]),cached=this.encoded.get(material),assets=material.assets||editorDB.snapshot.assets;
+    if(cached?.key===key&&cached.assets===assets&&cached.bundle===material.bundle&&cached.registry===material.registry)return cached.value;
+    const value=NativeSceneStart.material(material,assets);this.encoded.set(material,{key,assets,bundle:material.bundle,registry:material.registry,value});return value;
   },
   request(material,options={},validate=false,destination=null){
     const started=performance.now();
@@ -127,7 +127,7 @@ renderDebug=function(){
   if(debugPaintAt!==before&&debugEnabled&&t&&rendererMode==='3d'&&rendererWanted==='3d'&&activeEditor==='none'&&!SceneWorkspace.enabled&&renderer3D.nativeTimingBackend==='Native OpenGL'){
     const ms=value=>Number.isFinite(value)?value.toFixed(2)+' ms':'측정 대기';
     updateText('debug-timing','CPU 주 프레임 '+ms(frameCpuMs)+' · Native GPU '+ms(t.gpuMs));
-    $('debug-timing').title+=' Native 마지막 렌더: CPU 제출 '+ms(t.renderMs)+' / readback '+ms(t.readbackMs)+' / RPC 전체 '+ms(t.rpcMs)+' / 픽셀 복사 '+ms(t.copyMs)+'. 현재 표시: '+(t.rendered?'새 렌더':t.deferred?'60Hz 간격 내 최신 상태 대기':'캐시 재사용')+' / 전송 '+t.transferredBytes+' B / 업로드 '+t.uploadedBytes+' B / 결과 나이 '+ms(t.frameAgeMs)+' / 상태 준비 '+ms(t.stateMs)+' / 업로드 제출 '+ms(t.uploadMs)+' / 화면 복사 제출 '+ms(t.presentMs)+' / HUD 생성 '+ms(t.hudBuildMs)+' / HUD 제출 '+ms(t.hudSubmitMs)+'. Native GPU 렌더 '+ms(t.gpuMs)+' (과거 프레임 '+t.gpuSampleFrame+'/'+t.renderFrame+'). RPC는 CPU 제출·readback을 포함하며 합산하지 않습니다. Web HUD·업로드·합성은 Native GPU 시간에 포함하지 않습니다.';
+    $('debug-timing').title+=' Native 마지막 렌더: CPU 제출 '+ms(t.renderMs)+' / readback '+ms(t.readbackMs)+' / RPC 전체 '+ms(t.rpcMs)+' / 픽셀 복사 '+ms(t.copyMs)+'. 현재 표시: '+(t.rendered?'새 렌더':t.deferred?'전송·프레임 예산 대기':'캐시 재사용')+' / 전송 '+t.transferredBytes+' B / 업로드 '+t.uploadedBytes+' B / 결과 나이 '+ms(t.frameAgeMs)+' / 상태 준비 '+ms(t.stateMs)+' / 업로드 제출 '+ms(t.uploadMs)+' / 화면 복사 제출 '+ms(t.presentMs)+' / HUD 생성 '+ms(t.hudBuildMs)+' / HUD 제출 '+ms(t.hudSubmitMs)+'. Native GPU 렌더 '+ms(t.gpuMs)+' (과거 프레임 '+t.gpuSampleFrame+'/'+t.renderFrame+'). RPC는 CPU 제출·readback을 포함하며 합산하지 않습니다. Web HUD·업로드·합성은 Native GPU 시간에 포함하지 않습니다.';
   }
   return result;
 };
@@ -137,7 +137,7 @@ const originalNativeMemory=previewPrototype.memory;
 previewPrototype.memory=function(){
   const base=originalNativeMemory.call(this),native=NativeHost.renderMemory||{},buffers=new Set();
   for(const pixels of [this.nativeFrame?.pixels,this.nativePreviewFrame?.pixels,this.nativeSceneFrame?.pixels,typeof NativeBoard!=='undefined'?NativeBoard.image?.data:null,typeof NativeSceneStart!=='undefined'?NativeSceneStart.frame?.pixels:null])if(pixels?.buffer)buffers.add(pixels.buffer);
-  const gameTexture=this.nativeContext===this.contextGeneration&&this.nativeTexture?(this.nativeFrame?.pixels.byteLength||0):0;
+  const gameTexture=this.nativeContext===this.contextGeneration?(this.nativeOutputSlots||[]).reduce((sum,slot)=>sum+(slot.bytes||0),0):0;
   const nativePreviewTexture=this.nativePreviewContext===this.contextGeneration&&this.nativePreviewTexture?(this.nativePreviewFrame?.pixels.byteLength||this.nativeSceneFrame?.pixels.byteLength||0):0;
   const webGpu=base.total+gameTexture+nativePreviewTexture,cpuTransfer=(NativePixels.buffer?.byteLength||0)+[...buffers].reduce((sum,b)=>sum+b.byteLength,0)+(this.finderPreviewGPU?.native?this.finderPreviewGPU.bytes||0:0);
   return {...base,gameUsed:base.gameUsed+gameTexture,editorUsed:base.editorUsed+nativePreviewTexture,total:webGpu,webGpu,nativeGpu:native.gpuBytes||0,nativeGame:native.gameBytes||0,nativeEditor:native.editorBytes||0,nativePreviewTexture,cpuTransfer,combinedGpu:webGpu+(native.gpuBytes||0)};
@@ -190,6 +190,13 @@ FinderPreview.createGPU=function(main,description){
 
 const originalNativeMaterialPrepare=Render3D.View.prototype.prepareMaterials;
 Render3D.View.prototype.prepareMaterials=function(materials,options){
+  if(options?.nativeBattle&&game?.nativeBaseline&&NativeBattleVisual.lightingSupported(game)){
+    const visual=sceneMaterials();
+    if(!visual.customEffects&&!VisualBridge.build(editorDB.snapshot)){
+      const data=NativeBattleVisual.prepare(game,{materials:visual});
+      if(!data.error)return originalNativeMaterialPrepare.call(this,[],options);
+    }
+  }
   for(const material of materials)NativePreview.prepare(material);
   return originalNativeMaterialPrepare.call(this,materials,options);
 };

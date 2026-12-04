@@ -64,7 +64,7 @@ struct BaselineScene::Impl {
         for(const auto& row:rows){const auto id=row.at("id").get<std::string>();require(!images.contains(id),"NATIVE_PREVIEW_IMAGE_DUPLICATE");
             const auto old=std::find_if(previewImageRows.begin(),previewImageRows.end(),[&](const Json& value){return value.at("id")==id;});
             if(old!=previewImageRows.end()&&*old==row)images.emplace(id,previewImages.at(id));
-            else images.emplace(id,std::make_shared<Texture>(row.at("view"),row.at("sampler"),unbase64(row.at("pixelsBase64").get_ref<const std::string&>())));
+            else images.emplace(id,std::make_shared<Texture>(row.at("view"),row.at("sampler"),texturePixels(row)));
         }return images;
     }
     void readPreview(const RenderTarget& framebuffer,Json& reply,std::span<std::uint8_t> output){
@@ -155,7 +155,7 @@ void BaselineScene::setBindings(const Json& definition,std::shared_ptr<const Env
     }
     std::map<std::string,std::shared_ptr<Texture>> images;
     const auto& imageRows=definition.value("images",Json::array());require(imageRows.is_array()&&imageRows.size()<=128,"SCENE_IMAGES");
-    for(const auto& row:imageRows){const auto id=row.at("id").get<std::string>();require(!images.contains(id),"SCENE_DUPLICATE_IMAGE");const auto old=std::find_if(impl_->battleImageRows.begin(),impl_->battleImageRows.end(),[&](const Json& value){return value.at("id")==id;});if(old!=impl_->battleImageRows.end()&&*old==row)images.emplace(id,impl_->battleImages.at(id));else images.emplace(id,std::make_shared<Texture>(row.at("view"),row.at("sampler"),unbase64(row.at("pixelsBase64").get_ref<const std::string&>()),ResourceDomain::Game));}
+    for(const auto& row:imageRows){const auto id=row.at("id").get<std::string>();require(!images.contains(id),"SCENE_DUPLICATE_IMAGE");const auto old=std::find_if(impl_->battleImageRows.begin(),impl_->battleImageRows.end(),[&](const Json& value){return value.at("id")==id;});if(old!=impl_->battleImageRows.end()&&*old==row)images.emplace(id,impl_->battleImages.at(id));else images.emplace(id,std::make_shared<Texture>(row.at("view"),row.at("sampler"),texturePixels(row),ResourceDomain::Game));}
     const auto surface=[&](const Json& value){
         Impl::Bound result;
         if(value.contains("mesh")){const auto found=meshes.find(value.at("mesh").get<std::string>());require(found!=meshes.end(),"SCENE_MESH_REFERENCE");result.mesh=found->second;}

@@ -6,4 +6,4 @@ include("${PROJECT_SOURCE_DIR}/cmake/SurfaceRender.cmake")
 
 include("${PROJECT_SOURCE_DIR}/cmake/Environment.cmake")
 target_sources(altang_renderer PRIVATE Game2D.cpp NativeText2D.cpp)
-target_link_libraries(altang_renderer PRIVATE dwrite)
+target_link_libraries(altang_renderer PRIVATE dwrite windowscodecs ole32)

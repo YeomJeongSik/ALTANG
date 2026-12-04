@@ -29,7 +29,8 @@ def stone_materials(text,output):
 
 def source_sizes(text):
     tag='<script id="editor-source" type="application/json">';start=text.index(tag)+len(tag)
-    source=json.loads(text[start:text.index('</script>',start)])
+    from patch_play_shell import compatible_source
+    source=compatible_source(json.loads(text[start:text.index('</script>',start)]))
     safe=lambda v:json.dumps(v,ensure_ascii=False,separators=(',',':')).replace('<','\\u003c').replace('\u2028','\\u2028').replace('\u2029','\\u2029')
     src=safe(source);shell=source['prefix']+tag+src+'</script>\n<script id="editor-project" type="application/json"></script>\n'+source['suffix']
     units=lambda v:len(v.encode('utf-16-le'))//2
@@ -56,6 +57,7 @@ def build(source,output):
     fps_start=engine.index('function updateFPS(time,rendered=false){');fps_end=engine.index('\n}',fps_start)+2
     engine=engine[:fps_start]+"function updateFPS(time,rendered=false){NativeFrameStats.sample(time,rendered);}"+engine[fps_end:]
     engine=engine.replace('projectEngine.start(animationFrame);','projectEngine.start(time=>NativeFramePacer.frame(time,animationFrame));',1)
+    engine=engine.replace('prepareMaterialUsage(editorDB.snapshot,editorRuntime.entries,[],true,true,scene)', 'prepareMaterialUsage(editorDB.snapshot,editorRuntime.entries,[],true,true,scene,{nativeBattle:!scene&&!!game?.nativeBaseline})')
     toggle="setRendererMode(rendererWanted==='3d'?'2d':'3d').then"
     if engine.count(toggle)!=1:raise ValueError('VIEW_TRANSITION_ANCHOR')
     engine=engine.replace(toggle,"setRendererMode((NativeViewTransition.pending?.mode||rendererWanted)==='3d'?'2d':'3d').then",1)
@@ -114,7 +116,7 @@ class NativeBaselineView extends Render3D.View {
   let rendered=this.nativeKey!==key&&NativeFramePacer.take(this,now,!this.nativeKey||!this.nativeFrame||this.nativeScope!==scope||this.nativeTransitionPacket?.progress===1);
   if(rendered){
    const actor=game.actor(),presentation={angle:game.s.angle,power:NativeInput.aimPower(game),aim:actor?NativeInput.aimRange(game,actor):null,abilityRadius:actor?game.abilityRadius(actor):0};
-   try{const next=nativeFrame(width,height,'3d',false,{...visual,camera:this.nativeCamera,presentation,snapshotRevision:game.nativeRevision,pixelDestination:this.nativeFrame?.pixels,pixelScope:scope,pixelKey:key,asyncPixels:this.nativeScope===scope&&!NativeViewTransition.active()&&!NativeInput.layoutPending});if(next)this.nativeFrame=next;else rendered=false;}
+   try{const transition=this.nativeTransitionPacket,immediate=transition&&(transition.progress===0||transition.progress===1);const next=nativeFrame(width,height,'3d',false,{...visual,camera:this.nativeCamera,transition,presentation,snapshotRevision:game.nativeRevision,pixelDestination:this.nativeFrame?.pixels,pixelScope:scope,pixelKey:key,asyncPixels:this.nativeScope===scope&&!immediate&&!NativeInput.layoutPending});if(next)this.nativeFrame=next;else rendered=false;}
    catch(error){if(error.message!=='NATIVE_DISPLAY_STALE')throw error;game.pullNative();this.nativeKey='';boardDirty=true;return false;}
    if(rendered){this.nativeKey=this.nativeFrame.pixelKey||key;this.nativeScope=scope;}
    const display=this.nativeFrame.display;
@@ -127,6 +129,7 @@ class NativeBaselineView extends Render3D.View {
   try{
    if(this.nativeContext!==this.contextGeneration){this.nativeTexture=this.nativeBuffer=null;this.nativeSize='';this.nativeUploadedFrame=null;this.nativeOutputSlots=[];this.nativeContext=this.contextGeneration;}
    this.nativeOutputSlots??=[];
+   this.nativeOutputSlots=this.nativeOutputSlots.filter(slot=>{if(!slot.size||slot.size===width+'x'+height||slot.texture===texture)return true;if(slot.fence)gl.deleteSync(slot.fence);gl.deleteTexture(slot.texture);if(this.nativeAttachedTexture===slot.texture)this.nativeAttachedTexture=null;return false;});
    let output=this.nativeOutputSlots.find(slot=>slot.frame===frame);
    if(!output){
     output=this.nativeOutputSlots.find(slot=>!slot.fence||[gl.ALREADY_SIGNALED,gl.CONDITION_SATISFIED].includes(gl.clientWaitSync(slot.fence,0,0)));
@@ -139,7 +142,7 @@ class NativeBaselineView extends Render3D.View {
    for(const key of [gl.UNPACK_ROW_LENGTH,gl.UNPACK_SKIP_PIXELS,gl.UNPACK_SKIP_ROWS,gl.UNPACK_FLIP_Y_WEBGL,gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL])gl.pixelStorei(key,0);gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL,gl.NONE);
    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
    const uploadStart=performance.now(),changed=output.size!==width+'x'+height,uploadedFrame=output.frame!==frame;
-   if(uploadedFrame){if(!changed)gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,frame.pixels);else gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,width,height,0,gl.RGBA,gl.UNSIGNED_BYTE,frame.pixels);}
+   if(uploadedFrame){if(!changed)gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,frame.pixels);else gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,width,height,0,gl.RGBA,gl.UNSIGNED_BYTE,frame.pixels);output.bytes=width*height*4;}
    const uploaded=performance.now();
    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,this.nativeBuffer);if(changed||this.nativeAttachedTexture!==this.nativeTexture){this.nativeAttachedTexture=this.nativeTexture;gl.framebufferTexture2D(gl.READ_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.nativeTexture,0);if(gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Native presentation target');}
    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,null);gl.disable(gl.SCISSOR_TEST);NativePreview.initializeOutput(gl);
