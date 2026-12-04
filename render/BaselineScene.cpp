@@ -245,9 +245,10 @@ void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int 
             const double radius=presentation.at("abilityRadius").get<double>();require(std::isfinite(radius)&&radius>=0&&radius<=10000,"NATIVE_3D_RANGE");visual["nativeView"]=presentation;
         }
         const auto& ages=state->at("effectAges");for(const auto& e:state->at("effects")){const auto key=std::to_string(e.value("nativeSequence",0ull));samples.push_back({&e,ages.value(key,0.0)});}
-        static const auto falling=stoneMesh(true);geometry=buildEffects(visual,samples,view,width,height,falling,p.lods,state->at("presentation").value("active",false));
+        static const auto falling=stoneMesh(true);geometry=buildEffects(visual,samples,view,width,height,falling,p.lods,state->at("presentation").value("active",false),graphics.reduced);
         batches={{geometry.ground,false,false,true,true},{geometry.aim,false,false,true,true},{geometry.status,false,false,true,true},
-            {geometry.particles,false,false,true},{geometry.additive,false,true,true},{geometry.outside,false,false,false},{geometry.outsideAdditive,false,true,false}};
+            {geometry.particles,false,false,true},{geometry.additive,false,true,true},{geometry.magneticLinks,false,true,false},
+            {geometry.outside,false,false,false},{geometry.outsideAdditive,false,true,false}};
     }
     p.frameVertices=p.framePolygons=0;for(const auto& item:items){const auto count=item.materialSlot?item.mesh->slotTriangles(*item.materialSlot):item.mesh->triangles();p.frameVertices+=count*3;p.framePolygons+=count;}for(const auto& batch:batches){p.frameVertices+=batch.vertices.size();p.framePolygons+=batch.vertices.size()/3;}
     if(view.shadow){std::vector<std::array<glm::vec3,2>> receivers,casters;

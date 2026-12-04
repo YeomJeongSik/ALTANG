@@ -88,8 +88,10 @@ function nativeBaselineGame(input={}){
     for(const effect of view.s.effects)outEffectAges.set(effect,frame.effectAges?.[String(effect.nativeSequence)]||0);
     const p=frame.presentation;bossDirector=p?.active?{key:p.id,x:p.x,y:p.y,r:38,elapsed:p.elapsed,duration:p.duration,scale:p.scale}:null;
     view.nativeScene=frame.sceneBindings;
+    view.nativeMagneticFields=(frame.magneticFields||[]).map(field=>({...field,members:field.points}));
     view.nativeGauge=frame.gauge;view.nativeGeneration=frame.generation;view.nativeRevision=frame.revision;view.nativeConnected=frame.gameplayConnected;return true;
   };
+  view.magneticFields=()=>view.nativeMagneticFields||[];
   view.pullNative=(paced=false)=>{
     view.nativePoll??={};if(paced&&!NativeFramePacer.take(view.nativePoll,NativeFramePacer.now()))return false;
     return view.applyNativeFrame(NativeHost.call({op:'snapshot'}));

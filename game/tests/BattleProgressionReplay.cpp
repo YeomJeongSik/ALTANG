@@ -353,11 +353,41 @@ bool checkContactEffects() {
     using altang::StoneMaterial;
     auto fire = materialBattle(StoneMaterial::Fire, 0);
     placeForImpact(fire, 3);
-    if (!near(fire.stones[3].hp, 44.4)) {
+    if (!near(fire.stones[3].hp, 52.4) || fire.materialBattle.fireHits.size() != 1 ||
+        fire.events.back().kind != altang::BattleEventKind::Contact) {
         return false;
     }
     placeForImpact(fire, 3);
-    if (!near(fire.stones[3].hp, 44.4)) {
+    if (!near(fire.stones[3].hp, 52.4) || fire.materialBattle.fireHits.size() != 1) {
+        return false;
+    }
+    for (auto& stone : fire.stones) {
+        stone.position = stone.id == 4 ? altang::Position{430, 300} : stone.position;
+        stone.velocity = {};
+    }
+    fire.stones[2].velocity = {300, 0};
+    altang::stepBattleMotion(fire);
+    if (!near(fire.stones[3].hp, 52.4) || fire.ignitionTicks != 0) {
+        return false;
+    }
+    fire.stones[2].velocity = {};
+    altang::stepBattleMotion(fire);
+    if (!near(fire.stones[3].hp, 44.4) || !fire.materialBattle.fireHits.empty() ||
+        fire.ignitionTicks == 0 || fire.events.back().kind != altang::BattleEventKind::FireIgnition ||
+        fire.events.back().position != fire.stones[3].position ||
+        fire.events.back().otherPosition != fire.stones.front().position ||
+        altang::finishBattleAction(fire)) {
+        return false;
+    }
+    const auto pending = fire.ignitionTicks;
+    for (std::size_t i = 1; i < pending; ++i) {
+        altang::stepBattleTick(fire);
+        if (fire.phase != altang::BattlePhase::MotionSettled || !near(fire.stones[3].hp, 44.4)) {
+            return false;
+        }
+    }
+    altang::stepBattleTick(fire);
+    if (fire.ignitionTicks != 0 || fire.phase == altang::BattlePhase::MotionSettled) {
         return false;
     }
     auto rock = materialBattle(StoneMaterial::None, 0);
@@ -382,7 +412,19 @@ bool checkContactEffects() {
     auto water = materialBattle(StoneMaterial::Water, 3);
     water.stones[1].hp = 70;
     placeForImpact(water, 1);
-    if (water.stones[1].hp != 88) {
+    if (water.stones[1].hp != 70 || water.materialBattle.waterHeals.size() != 1) {
+        return false;
+    }
+    for (auto& stone : water.stones) stone.velocity = {};
+    water.stones[2].velocity = {300,0};
+    altang::stepBattleMotion(water);
+    if (water.stones[1].hp != 70 || water.materialBattle.waterHeals.size() != 1) {
+        return false;
+    }
+    water.stones[2].velocity = {};
+    altang::stepBattleMotion(water);
+    if (water.stones[1].hp != 88 || !water.materialBattle.waterHeals.empty() ||
+        water.events.back().kind != altang::BattleEventKind::WaterHeal || water.events.back().amount != 18) {
         return false;
     }
     auto ice = materialBattle(StoneMaterial::Ice, 3);
@@ -394,9 +436,56 @@ bool checkContactEffects() {
     electric.stones[4].position = {380, 300};
     electric.stones[3].velocity = {10, 0};
     placeForImpact(electric, 3);
-    return electric.stones[3].shock && electric.stones[3].shock->canRelay &&
-        electric.stones[4].shock && !electric.stones[4].shock->canRelay &&
-        electric.stones[4].shock->expiresAfterAction == electric.materialBattle.action + 1;
+    if (!(electric.stones[3].shock && electric.stones[3].shock->relayAction == electric.materialBattle.action &&
+        electric.stones[4].shock && electric.stones[4].shock->relayAction == 0 &&
+        electric.stones[4].shock->transmitted &&
+        electric.stones[4].shock->sourceStoneId == electric.stones[0].id)) {
+        return false;
+    }
+
+    auto defender = materialBattle(StoneMaterial::None, 0);
+    defender.stones[3].material = StoneMaterial::Electric;
+    defender.enemyMaterialLevels[static_cast<std::size_t>(StoneMaterial::Electric)] = 1;
+    placeForImpact(defender,3);
+    if (defender.stones[0].shock) return false;
+
+    auto carrier = materialBattle(StoneMaterial::None, 0);
+    carrier.stones[3].position = {340,300};
+    carrier.stones[3].shock = altang::ShockState{carrier.stones[0].id,carrier.materialBattle.action,false};
+    carrier.stones[4].position = {380,300};
+    carrier.stones[4].velocity = {-120,0};
+    carrier.phase = altang::BattlePhase::Moving;
+    carrier.launchedStoneId = 1;
+    altang::stepBattleMotion(carrier);
+    if (carrier.stones[4].shock) return false;
+
+    auto field = materialBattle(StoneMaterial::Electric, 3);
+    field.stones[1].material = StoneMaterial::Electric;
+    field.stones[2].material = StoneMaterial::Electric;
+    field.stones[0].position = {480,380};
+    field.stones[1].position = {400,241};
+    field.stones[2].position = {560,241};
+    field.stones[3].position = {480,287};
+    for (int tick=0;tick<60;++tick) altang::stepBattleTick(field);
+    if (field.stones[3].hp != 70) return false;
+    field.stones[1].position = {300,241};
+    field.stones[2].position = {660,241};
+    field.stones[3].position = {480,241};
+    altang::stepBattleTick(field);
+    if (field.stones[3].hp != 68) return false;
+    for (int tick=0;tick<120;++tick) altang::stepBattleTick(field);
+    if (field.stones[3].hp != 68) return false;
+    field.stones[3].position = {480,287};
+    altang::stepBattleTick(field);
+    field.stones[3].position = {480,241};
+    altang::stepBattleTick(field);
+    if (field.stones[3].hp != 68) return false;
+
+    field.launchedStoneId = 1;
+    field.phase = altang::BattlePhase::MotionSettled;
+    if (!altang::finishBattleAction(field)) return false;
+    altang::stepBattleTick(field);
+    return field.stones[3].hp == 66;
 }
 
 bool checkAreaAndActiveEffects() {
@@ -448,6 +537,51 @@ bool checkAreaAndActiveEffects() {
         !useBattleActive(active, ActiveItem::Push, 1) && active.playerGrowth.activeCharges == std::array{0, 1, 1};
 }
 
+bool checkShockDuration(int level) {
+    using altang::BattlePhase;
+    using altang::StoneMaterial;
+    using altang::Team;
+    auto battle = materialBattle(StoneMaterial::Electric, level);
+    battle.settings.noise = false;
+    const auto sourceId = battle.stones.front().id;
+    const auto startingStones = battle.stones;
+    battle.stones[4].position = {380, 300};
+    battle.stones[3].velocity = {10, 0};
+    placeForImpact(battle, 3);
+    const auto& direct = battle.stones[3];
+    const auto& relayed = battle.stones[4];
+    if (!direct.shock || direct.shock->transmitted || direct.shock->sourceStoneId != sourceId ||
+        relayed.shock.has_value() != (level >= 1)) return false;
+    if (relayed.shock && (!relayed.shock->transmitted || relayed.shock->sourceStoneId != sourceId)) return false;
+    for (std::size_t i = 0; i < battle.stones.size(); ++i) {
+        battle.stones[i].position = startingStones[i].position;
+        battle.stones[i].velocity = {};
+    }
+    double directHp = direct.hp;
+    double relayedHp = relayed.hp;
+    const auto matchHealth = [&] { return near(direct.hp, directHp) && near(relayed.hp, relayedHp); };
+    const auto turnCount = battle.actionQueue.size();
+    for (std::size_t turn = 0; turn < turnCount; ++turn) {
+        if (turn != 0 && battle.currentTurn == Team::Player) {
+            for (int tick = 0; tick < 240; ++tick) stepBattleTick(battle);
+            if (!matchHealth()) return false;
+        }
+        const auto actorId = battle.actionQueue[battle.actionIndex].stoneId;
+        if (turn != 0 && !launchStone(battle, actorId, 90.0, .001)) return false;
+        for (int tick = 0; tick < 120 && battle.phase == BattlePhase::Moving; ++tick) stepBattleMotion(battle);
+        --directHp;
+        if (level >= 1) --relayedHp;
+        if (battle.phase != BattlePhase::MotionSettled || !matchHealth()) return false;
+        if (!finishBattleAction(battle)) return false;
+        const bool sourceReturned = battle.actionQueue[battle.actionIndex].stoneId == sourceId;
+        if (sourceReturned != (turn + 1 == turnCount) || direct.shock.has_value() == sourceReturned ||
+            relayed.shock.has_value() != (level >= 1 && !sourceReturned)) return false;
+    }
+    if (!launchStone(battle, sourceId, 90.0, .001)) return false;
+    for (int tick = 0; tick < 120 && battle.phase == BattlePhase::Moving; ++tick) stepBattleMotion(battle);
+    return battle.phase == BattlePhase::MotionSettled && matchHealth();
+}
+
 }
 
 int main() {
@@ -461,6 +595,10 @@ int main() {
     }
     if (!checkContactEffects()) {
         std::cerr << "Material contact effects differ.\n";
+        return 1;
+    }
+    if (!checkShockDuration(0) || !checkShockDuration(1)) {
+        std::cerr << "Direct or relayed shock damage or source-turn expiry differs.\n";
         return 1;
     }
     if (!checkAreaAndActiveEffects()) {

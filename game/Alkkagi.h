@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <deque>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -58,6 +59,7 @@ struct PowerGauge {
 
 inline constexpr std::uint32_t defaultBattleSeed = 20261007;
 inline constexpr double motionStepSeconds = 1.0 / 120.0;
+inline constexpr double fireIgnitionSeconds = 0.45;
 
 struct Position {
     double x;
@@ -95,9 +97,9 @@ struct StoneSetup {
 };
 
 struct ShockState {
-    Team sourceTeam;
-    bool canRelay;
-    std::size_t expiresAfterAction;
+    std::size_t sourceStoneId{};
+    std::size_t relayAction{};
+    bool transmitted{};
 };
 
 struct StoneState {
@@ -121,7 +123,7 @@ struct StoneState {
     double resistBuff = 0.0;
     bool activeUsed = false;
     int corrosionTier = 0;
-    std::size_t corrosionExpires = 0;
+    std::size_t corrosionSourceId = 0;
     double iceContact = 0.0;
     std::size_t iceContactExpires = 0;
     bool iceZone = false;
@@ -134,10 +136,23 @@ struct StoneTrail {
     Position to;
 };
 
+struct PendingFireHit {
+    std::size_t sourceId, targetId;
+    double damage;
+    Position sourcePosition;
+};
+
+struct PendingWaterHeal {
+    std::size_t targetId;
+    double amount;
+};
+
 struct MaterialBattleState {
+    std::vector<PendingFireHit> fireHits;
+    std::vector<PendingWaterHeal> waterHeals;
     std::vector<StoneTrail> trails;
+    std::set<std::array<std::size_t,2>> magneticLinks;
     std::size_t iceTicks = 0;
-    std::size_t electricTicks = 0;
     std::size_t action = 0;
 };
 
@@ -146,7 +161,7 @@ struct ActionSlot {
     Team team;
 };
 
-enum class BattleEventKind { Contact, Removed, BossLaunch, BossSummon, BossBurst };
+enum class BattleEventKind { Contact, Removed, BossLaunch, BossSummon, BossBurst, FireIgnition, FirePillar, FireTrailStart, FireTrailEnd, WaterWave, WaterPush, WaterHeal, ElectricRelay, RockResist, RockReflect };
 enum class RemovalReason { None, Health, FieldOut };
 
 struct BattleEvent {
@@ -165,6 +180,8 @@ struct BattleEvent {
     StoneMaterial material;
     bool boss;
     RemovalReason removalReason;
+    double amount = 0.0;
+    std::optional<Position> otherPosition{};
 
     bool operator==(const BattleEvent&) const = default;
 };
@@ -216,6 +233,7 @@ struct BattleState {
     MaterialBattleState roundStartMaterialBattle{};
     std::vector<std::array<std::size_t, 3>> materialContacts{};
     bool endAbilityApplied = false;
+    std::size_t ignitionTicks = 0;
     BattleSettings settings{};
     std::deque<BattleEvent> events{};
     std::uint64_t eventSequence = 0;
@@ -224,7 +242,9 @@ struct BattleState {
     BattleDamageStatistics damage{},roundStartDamage{};
 
     void recordEvent(BattleEventKind kind, const StoneState& stone, std::size_t otherStoneId = 0,
-                     std::optional<Position> position = std::nullopt, RemovalReason reason = RemovalReason::None);
+                     std::optional<Position> position = std::nullopt, RemovalReason reason = RemovalReason::None,
+                     std::optional<Position> approach = std::nullopt, double amount = 0.0,
+                     std::optional<Position> otherPosition = std::nullopt);
     void recordRemoval(const StoneState& stone, RemovalReason reason);
 };
 
