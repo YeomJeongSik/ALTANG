@@ -10,6 +10,7 @@ addEventListener('DOMContentLoaded',async()=>{
 });
 
 globalThis.runNativeProof=async()=>{
+  Object.defineProperty(document,'hasFocus',{value:()=>true,configurable:true});
   const report=step=>chrome.webview.postMessage({kind:'proof-step',step});
   const advance=(ticks=1,draw=false)=>{
     const frame=NativeHost.call({op:'proof-ticks',ticks});
@@ -55,9 +56,14 @@ globalThis.runNativeProof=async()=>{
   const repeat=NativeHost.call({op:'input-key',key:'Fire',down:true,repeat:true,capture});
   NativeHost.call({op:'input-key',key:'Fire',down:false,capture});
   if(pressed.intent!=='Fire'||repeat.intent!==null)throw Error('Input edge/repeat differs');
-  key('Space',' ');
+  canvas.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,code:'Space',key:' '}));
+  if(!NativeInput.charging()||game.s.phase==='physics')throw Error('Press fired before release');
+  const releasePower=game.nativeDisplayedGauge.gauge.power;
+  canvas.dispatchEvent(new KeyboardEvent('keyup',{bubbles:true,code:'Space',key:' '}));
   const fired=advance(1,true);
   if(fired.phase!=='physics'||fired.units[0].y===aimed.units[0].y)throw Error('Keyboard fire did not move the native stone');
+  const releaseSpeed=Math.hypot(fired.units[0].vx,fired.units[0].vy)*Math.exp(1.4/120);
+  if(Math.abs(releaseSpeed-720*releasePower)>1e-6)throw Error('Release shot power differed from the displayed gauge');
 
   const sequence=NativeInput.sequence;
   key('Space',' ');
@@ -133,13 +139,14 @@ globalThis.runNativeProof=async()=>{
   if(!renderer3D.nativeFrameCount||!renderer3D.nativeHudVertices)throw Error('Native 3D HUD missing');
 
   report('native-loss-hud');
+  lossDismissed=true;
   await finishNativeProofView('2d');
   game.applyNativeFrame(NativeHost.call({op:'proof-battle',loss:true}));
   NativeInput.sequence=0;
   let loss=advance(60);
   for(let i=0;i<50&&loss.phase==='physics';i++)loss=advance(16);
   renderGame();
-  if(loss.phase!=='lost'||loss.units.some(u=>u.side==='P')||$('loss-actions').hidden)throw Error('Loss result did not reach the HUD');
+  if(loss.phase!=='lost'||loss.units.some(u=>u.side==='P')||$('loss-actions').hidden||$('board-cover').hidden)throw Error('Loss result did not reach the HUD');
   report('native-boss-and-active-state');
   game.applyNativeFrame(NativeHost.call({op:'proof-boss'}));renderGame();
   const boss=game.s.units.find(u=>u.boss);
@@ -218,8 +225,12 @@ globalThis.runNativeProof=async()=>{
     if(frame.phase!=='aim')throw Error('Replay aim did not reach the core');
     trace.push(sample(frame));
     for(let i=0;i<360&&game.nativeGauge.power!==1;i++)frame=advance();
+    NativeBoard.draw(game,sceneMaterials(),true);
     renderGauge();
-    if(game.nativeGauge.power!==1||!game.launchTimed())throw Error('Replay full-power launch failed');
+    if(game.nativeDisplayedGauge?.revision!==frame.revision||game.nativeDisplayedGauge.gauge.power!==1||
+       !game.launchTimed())throw Error('Replay full-power launch failed: '+JSON.stringify({
+         frame:frame.revision,receipt:game.nativeDisplayedGauge,phase:game.s.phase
+       }));
     frame=advance();
     if(frame.phase!=='physics')throw Error('Replay launch did not reach the core');
     trace.push(sample(frame));

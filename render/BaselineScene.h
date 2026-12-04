@@ -19,7 +19,8 @@ public:
     ~BaselineScene();
     BaselineScene(const BaselineScene&)=delete;
     BaselineScene& operator=(const BaselineScene&)=delete;
-    void setBindings(const Json& definition,std::shared_ptr<const EnvironmentData> environment={},bool visual=false);
+    void setBindings(const Json& definition,std::shared_ptr<const EnvironmentData> environment={},bool visual=false,const std::string& cacheKey={});
+    bool useVisual(const std::string& key);
     Json displayInfo()const;
     Json bindingInfo() const;
     Json materialCall(const Json& request,std::span<std::uint8_t> output={});

@@ -3,6 +3,29 @@ from pathlib import Path
 import argparse,hashlib,json
 
 SOURCE_SHA='c8613f7c0af2a62b6a5f4863fc278013ab90da2e9319e2161773539016daef97'
+def stone_materials(text,output):
+    import re
+    seed=json.loads((Path(__file__).resolve().parents[1]/'assets/stone-materials.json').read_text(encoding='utf-8'))
+    pattern=r'(<script id="editor-project" type="application/json">)(.*?)(</script>)'
+    match=re.search(pattern,text,re.S)
+    if not match:raise ValueError('STONE_MATERIAL_PROJECT_ANCHOR')
+    document=json.loads(match[2]);project=document['project']
+    builtins={m['id']:{k:v for k,v in m['committedBundle']['graph'].items() if k!='layout'} for m in project['masterMaterials'] if m['id'] in ['MM_Unlit','MM_StandardPBR']}
+    for key,rows in [('assets',seed['assets']),('masterMaterials',[seed['master']]),('materialInstances',seed['instances'])]:
+        if {row['id'] for row in project[key]}&{row['id'] for row in rows}:raise ValueError('STONE_MATERIAL_ID_COLLISION')
+        project[key].extend(rows)
+    for template in project['extensions']['alkkagiEditor']['visualTemplates']:
+        if template['id'] in seed['bindings']:template['materialRef']={'kind':'Instance','id':seed['bindings'][template['id']]}
+    safe=lambda value:json.dumps(value,ensure_ascii=False,separators=(',',':')).replace('<','\\u003c').replace('\u2028','\\u2028').replace('\u2029','\\u2029')
+    (output/'native-default-project.js').write_text('globalThis.NativeStoneMaterialRefs='+safe(seed['bindings'])+';\nglobalThis.NativeBuiltinGraphs='+safe(builtins)+';\nglobalThis.NativeDefaultProject='+safe(project)+';\n',encoding='utf-8')
+    begin=text.index('<script id="engine-script">');end=text.index('</script>',begin)
+    engine=text[begin:end];old="EditorPersistence.project($('editor-project').textContent)"
+    if engine.count(old)!=1:raise ValueError('DEFAULT_PROJECT_BOOT_ANCHOR')
+    engine=engine.replace(old,'NativeDefaultProject',1)
+    engine=engine.replace('try{return new EditorMaterials.Database(NativeDefaultProject,','try{const project=NativeDefaultProject;delete globalThis.NativeDefaultProject;return new EditorMaterials.Database(project,',1)
+    engine=engine.replace('const editorDB=bootEditorDatabase();','const editorDB=bootEditorDatabase();delete globalThis.NativeDefaultProject;',1)
+    return text[:begin]+'<script src="native-default-project.js"></script>'+engine+text[end:]
+
 def source_sizes(text):
     tag='<script id="editor-source" type="application/json">';start=text.index(tag)+len(tag)
     source=json.loads(text[start:text.index('</script>',start)])
@@ -48,8 +71,8 @@ def build(source,output):
     engine=engine.replace('gaugeValues(game.s.clock-game.s.gaugeStarted)','(game.nativeGauge||gaugeValues(game.s.clock-game.s.gaugeStarted))')
     gauge='timing=s?.timing||(preparing?gaugeValues(s.clock-s.gaugeStarted):gaugeValues(0))'
     if engine.count(gauge)!=1:raise ValueError('NATIVE_GAUGE_DISPLAY_ANCHOR')
-    engine=engine.replace(gauge,'timing=s?.timing||game?.nativeGauge||(preparing?gaugeValues(s.clock-s.gaugeStarted):gaugeValues(0))',1)
-    engine=engine.replace('function renderGauge(){','function renderGauge(){if(game?.nativeBaseline&&!game.s.timing)game.nativeDisplayedGauge={generation:game.nativeGeneration,revision:game.nativeRevision,round:game.s.round,cursor:game.s.cursor,actor:game.s.actorId,gauge:{...game.nativeGauge}};',1)
+    engine=engine.replace(gauge,'timing=s?.timing||(game?.nativeBaseline?NativeInput.gauge(game):null)||(preparing?gaugeValues(s.clock-s.gaugeStarted):gaugeValues(0))',1)
+    engine=engine.replace('function renderGauge(){','function renderGauge(){if(game?.nativeBaseline&&!game.s.timing)game.nativeDisplayedGauge=NativeInput.gaugeReceipt(game);',1)
     engine=engine.replace('powerError=perfect?0:basePowerError','powerError=perfect||(g.nativeBaseline&&g.humanControlled(u))?0:basePowerError',1)
     engine=engine.replace("'현재 기준 세기 '","'현재 발사 세기 '",1)
     engine=engine.replace(":'가능 세기 '+(range.lowPower*100).toFixed(0)",":game.nativeBaseline&&game.humanControlled(actor)?'발사 세기 '+(nominal*100).toFixed(0)+'%':'가능 세기 '+(range.lowPower*100).toFixed(0)",1)
@@ -76,8 +99,11 @@ class NativeBaselineView extends Render3D.View {
   if(this.canvas.width!==size.w)this.canvas.width=size.w;if(this.canvas.height!==size.h)this.canvas.height=size.h;return true;
  }
  webDraw(game,visual){
+  if(game?.nativeBaseline){game.nativePresentedGauge=null;renderGauge();}
   this.nativeCameraSize=null;
   if(this.nativeResize){super.resize(...this.nativeResize);if(this.target){if(this.canvas.width!==this.target.w)this.canvas.width=this.target.w;if(this.canvas.height!==this.target.h)this.canvas.height=this.target.h;}}
+  const scope=[editorDB.generation,editorDB.revision,editorRuntime.revision,game.s.units.map(u=>u.mat+':'+!!u.boss).join('|')].join('|');
+  if(this.nativeWebMaterials!==scope){const ticket=prepareMaterialUsage();if(ticket){this.commitMaterials(ticket);this.pruneMaterials();}this.nativeWebMaterials=scope;}
   return super.draw(game,visual);
  }
  prepareVisuals(game){super.prepareVisuals(game);NativeBattleVisual.webLinked(this,this.nativeRenderGame);}
@@ -95,12 +121,12 @@ class NativeBaselineView extends Render3D.View {
   if(!this.rect||this.rect.height<=0){const rect=this.canvas.getBoundingClientRect();this.layout(rect.width>0&&rect.height>0?rect:{left:0,top:0,width:this.canvas.width,height:this.canvas.height},[]);}
   const scale=Math.min(1,4096/this.canvas.width,4096/this.canvas.height,Math.sqrt(8294400/(this.canvas.width*this.canvas.height))),width=Math.max(64,Math.floor(this.canvas.width*scale)),height=Math.max(64,Math.floor(this.canvas.height*scale));
   this.nativeCameraSize=[width,height];this.prepareCamera(game,visual);
-  const scope=[game.nativeGeneration,width,height,this.contextGeneration,data.key,JSON.stringify(appliedGraphics),visual.background,!!visual.reduced,game.s.phase,game.s.paused,game.s.stage,game.s.round,game.s.cursor,game.s.actorId,game.s.units.map(u=>u.id+':'+u.hp).join(';')].join('|');
+  const scope=[game.nativeGeneration,width,height,this.contextGeneration,data.key,JSON.stringify(appliedGraphics),visual.background,!!visual.reduced,game.s.phase,game.s.paused,game.s.stage,game.s.round,game.s.cursor,game.s.actorId,game.s.units.map(u=>u.id+':'+u.hp).join(';'),NativeInput.charging(game)].join('|');
   const key=scope+'|'+game.nativeRevision+'|'+JSON.stringify(this.nativeCamera)+'|'+NativeInput.sequence,now=NativeFramePacer.now();
   // Continuous camera and aim updates coalesce; new content, targets and resources remain immediate.
   let rendered=this.nativeKey!==key&&NativeFramePacer.take(this,now,!this.nativeKey||!this.nativeFrame||this.nativeScope!==scope||this.nativeTransitionPacket?.progress===1);
   if(rendered){
-   const actor=game.actor(),presentation={aim:actor?aimUncertainty(game,actor,game.s.power):null,abilityRadius:actor?game.abilityRadius(actor):0};
+   const actor=game.actor(),presentation={angle:game.s.angle,power:NativeInput.aimPower(game),aim:actor?NativeInput.aimRange(game,actor):null,abilityRadius:actor?game.abilityRadius(actor):0};
    try{const next=nativeFrame(width,height,'3d',false,{...visual,camera:this.nativeCamera,presentation,snapshotRevision:game.nativeRevision,pixelDestination:this.nativeFrame?.pixels,pixelScope:scope,pixelKey:key,asyncPixels:this.nativeScope===scope&&!NativeViewTransition.active()&&!NativeInput.layoutPending});if(next)this.nativeFrame=next;else rendered=false;}
    catch(error){if(error.message!=='NATIVE_DISPLAY_STALE')throw error;game.pullNative();this.nativeKey='';boardDirty=true;return false;}
    if(rendered){this.nativeKey=this.nativeFrame.pixelKey||key;this.nativeScope=scope;}
@@ -131,7 +157,7 @@ class NativeBaselineView extends Render3D.View {
    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,this.nativeBuffer);if(changed||this.nativeAttachedTexture!==this.nativeTexture){this.nativeAttachedTexture=this.nativeTexture;gl.framebufferTexture2D(gl.READ_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.nativeTexture,0);if(gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Native presentation target');}
    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,null);gl.disable(gl.SCISSOR_TEST);NativePreview.initializeOutput(gl);
    gl.blitFramebuffer(0,frame.bottomUp?0:height,width,frame.bottomUp?height:0,0,0,this.canvas.width,this.canvas.height,gl.COLOR_BUFFER_BIT,gl.LINEAR);
-   NativePreview.checkError(this,changed,'Native presentation failed');output.size=width+'x'+height;output.frame=frame;this.nativeSize=output.size;this.nativeUploadedFrame=frame;
+   NativePreview.checkError(this,changed,'Native presentation failed');NativeInput.presentGauge(game,frame.gaugeReceipt);output.size=width+'x'+height;output.frame=frame;this.nativeSize=output.size;this.nativeUploadedFrame=frame;
    this.nativeTimings={...frame.timings,rendered,deferred:this.nativeKey!==key,frameAgeMs:performance.now()-frame.receivedAt,transferredBytes:rendered?frame.timings.bytes:0,uploadedBytes:uploadedFrame?frame.timings.bytes:0,stateMs:uploadStart-stateStart,uploadMs:uploaded-uploadStart,presentMs:performance.now()-uploaded};
    this.gpuMs=frame.timings?.gpuMs??null;this.gpuStatus=this.gpuMs===null?'Native GPU 측정 대기':'Native OpenGL';
    this.view=new Float32Array(frame.view);this.projection=new Float32Array(frame.projection);this.vp=new Float32Array(frame.vp);this.invVP=new Float32Array(frame.invVP);this.eye=frame.eye;this.right=frame.right;this.up=frame.up;this.frustum=this.clipPlanes();
@@ -193,11 +219,12 @@ class NativeBaselineView extends Render3D.View {
         return match[1]+match[2].replace('document.fullscreenElement',"document.querySelector('.window-fullscreen')")+match[3]
     text=re.sub(r'(<script\b[^>]*>)(.*?)(</script>)',fullscreen_script,text,flags=re.S)
     text=re.sub(r'(<style[^>]*>)(.*?)(</style>)',lambda m:m[1]+m[2].replace(':fullscreen','.window-fullscreen')+m[3],text,flags=re.S)
+    text=stone_materials(text,output.parent)
     encoded=text.encode('utf-8');output.write_bytes(encoded)
     startup=(Path(__file__).resolve().parents[1]/'resources/ui/native-startup.js').read_text(encoding='utf-8')
     split=startup.index('globalThis.runNativeProof=')
     (output.parent/'native-startup.js').write_text(startup[:split].rstrip()+'\n',encoding='utf-8')
     (output.parent/'native-proof.js').write_text(startup[split:],encoding='utf-8')
-    (output.parent/'native-ui-manifest.json').write_text(json.dumps({'sourceSHA256':SOURCE_SHA,'nativeUISHA256':hashlib.sha256(encoded).hexdigest(),'scope':'Play/settings/HUD/Scene/material/node UI','backend':'WebView2 UI; native battle rules and OpenGL view','runtimeRequiresPrototypeSource':False},indent=2)+'\n',encoding='utf-8')
+    (output.parent/'native-ui-manifest.json').write_text(json.dumps({'sourceSHA256':SOURCE_SHA,'nativeUISHA256':hashlib.sha256(encoded).hexdigest(),'defaultProjectSHA256':hashlib.sha256((output.parent/'native-default-project.js').read_bytes()).hexdigest(),'scope':'Play/settings/HUD/Scene/material/node UI','backend':'WebView2 UI; native battle rules and OpenGL view','runtimeRequiresPrototypeSource':False},indent=2)+'\n',encoding='utf-8')
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--source',type=Path,required=True);p.add_argument('--output',type=Path,required=True);a=p.parse_args();build(a.source,a.output)

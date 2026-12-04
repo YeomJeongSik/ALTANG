@@ -57,7 +57,11 @@ function nativeBaselineGame(input={}){
     if(frame.actorId&&!ids.has(frame.actorId)||![frame.angle,frame.power,frame.clock].every(Number.isFinite))throw Error('Native frame HUD');
     const reward=nativeRewardState(frame);
     const replacement=frame.generation!==view.nativeGeneration;
-    if(replacement||frame.round!==view.s.round||frame.cursor!==view.s.cursor||frame.actorId!==view.s.actorId){view.s.timing=null;view.nativeDisplayedGauge=null;}
+    const motion=NativeInput.aimMotion;
+    const localAim=motion?.game===view&&motion.generation===frame.generation&&motion.actor===frame.actorId&&motion.round===frame.round&&motion.cursor===frame.cursor&&!frame.paused&&['prepare','aim'].includes(frame.phase);
+    if(localAim&&Math.abs(((motion.target-motion.angle+540)%360)-180)<.001&&Math.abs(((frame.angle-motion.angle+540)%360)-180)<.001)NativeInput.aimMotion=null;
+    if(replacement||frame.phase==='lost'&&view.s.phase!=='lost')lossDismissed=false;
+    if(replacement||frame.round!==view.s.round||frame.cursor!==view.s.cursor||frame.actorId!==view.s.actorId){view.s.timing=null;view.nativeDisplayedGauge=null;view.nativePresentedGauge=null;}
     const templates={P:view.s.units.filter(u=>u.side==='P'),E:view.s.units.filter(u=>u.side==='E')},next=new Map();
     if(replacement){view.nativeNumbers.clear();view.nativeCounts={P:0,E:0};}
     const units=frame.units.map(record=>{
@@ -77,6 +81,7 @@ function nativeBaselineGame(input={}){
     if(reward.teams)view.s.teams=reward.teams;
     if(replacement){view.nativeRewardError='';NativeInput.sequence=0;}
     view.nativeUnits=next;view.s.units=units;Object.assign(view.s,{actorId:frame.actorId,firstSide:frame.first,phase:frame.phase,paused:frame.paused,angle:frame.angle,power:frame.power,clock:frame.clock,ticks:frame.tick,round:frame.round,queue:frame.queue,cursor:frame.cursor});
+    if(localAim)view.s.angle=motion.angle;
     if(frame.nativeOptions)Object.assign(view.s.config,frame.nativeOptions);
     if(replacement)view.nativeEffects=new Map();
     const nextEffects=new Map();
@@ -86,7 +91,7 @@ function nativeBaselineGame(input={}){
     });
     view.nativeEffects=nextEffects;view.s.actionId=frame.round+':'+frame.cursor;
     for(const effect of view.s.effects)outEffectAges.set(effect,frame.effectAges?.[String(effect.nativeSequence)]||0);
-    const p=frame.presentation;bossDirector=p?.active?{key:p.id,x:p.x,y:p.y,r:38,elapsed:p.elapsed,duration:p.duration,scale:p.scale}:null;
+    const p=frame.presentation;bossDirector=p?.active&&frame.phase!=='lost'?{key:p.id,x:p.x,y:p.y,r:38,elapsed:p.elapsed,duration:p.duration,scale:p.scale}:null;
     view.nativeScene=frame.sceneBindings;
     view.nativeMagneticFields=(frame.magneticFields||[]).map(field=>({...field,members:field.points}));
     view.nativeGauge=frame.gauge;view.nativeGeneration=frame.generation;view.nativeRevision=frame.revision;view.nativeConnected=frame.gameplayConnected;return true;

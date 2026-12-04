@@ -40,7 +40,7 @@ const NativePreview={
     gl.colorMask(true,true,true,true);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);
     gl.clearColor(...color);gl.colorMask(...mask);
   },
-  supported:material=>['MM_Unlit','MM_StandardPBR'].includes(material?.masterId)&&material.bundle.sourceKind==='Graph'&&!NativePreview.unsupported.has(material),
+  supported:material=>NativeSurface.supported(material)&&!NativePreview.unsupported.has(material),
   prepare(material){
     if(!this.supported(material))return false;
     try{const encoded=this.encode(material);if(this.validated.get(material)===encoded)return true;this.request(material,{},true);this.validated.set(material,encoded);return true;}
@@ -127,7 +127,7 @@ Render3D.View.prototype.drawPreview=function(options={}){
   this.selectRenderView('Preview');
   NativePreview.timing(this,'Native OpenGL');
   this.nativePreviewOwner??=++NativePreview.owner;
-  const frame=NativePreview.request(options.material,{owner:this.nativePreviewOwner,width:this.target.w,height:this.target.h,shape:options.shape||'sphere',yaw:options.yaw??.6,elevation:options.elevation??.35,distance:options.distance??3.4,background:options.background||'#26382c',modelMatrix:options.modelMatrix?Array.from(options.modelMatrix):null},false,this.nativePreviewFrame?.pixels);
+  const frame=NativePreview.request(options.material,{owner:this.nativePreviewOwner,time:options.time??0,width:this.target.w,height:this.target.h,shape:options.shape||'sphere',yaw:options.yaw??.6,elevation:options.elevation??.35,distance:options.distance??3.4,background:options.background||'#26382c',modelMatrix:options.modelMatrix?Array.from(options.modelMatrix):null},false,this.nativePreviewFrame?.pixels);
   NativePreview.blit(this,frame);this.nativePreviewFrame=frame;this.nativePreviewBackend=frame.backend;this.frameStats={vertices:frame.vertices,polygons:frame.polygons,drawCalls:frame.drawCalls};return true;
 };
 Render3D.View.prototype.endPreview=function(){
