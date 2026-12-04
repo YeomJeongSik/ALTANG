@@ -238,7 +238,9 @@ void stepBattleMotion(BattleState& battle);
 bool finishBattleAction(BattleState& battle);
 bool restartBattleRound(BattleState& battle);
 PowerGauge getBattlePowerGauge(const BattleState& battle);
-bool applyBattleCommand(BattleState& battle, BattleCommand command, std::size_t stoneId = 0, double angleDegrees = 0.0);
+double previewBattlePlayerPower(const BattleState& battle,double nominalPower);
+bool applyBattleCommand(BattleState& battle, BattleCommand command, std::size_t stoneId = 0, double angleDegrees = 0.0,
+                        std::optional<std::size_t> displayedGaugeTick = std::nullopt);
 void stepBattleTick(BattleState& battle);
 double battleMaxHP(const BattleState& battle, const StoneState& stone);
 bool confirmBattleReward(BattleState& battle, std::size_t expectedStage, std::string_view key, std::size_t targetId = 0);

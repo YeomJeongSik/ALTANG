@@ -722,8 +722,10 @@ bool advanceBattleStage(BattleState& battle, std::size_t expectedStage) {
     return true;
 }
 
-PowerGauge getBattlePowerGauge(const BattleState& battle) {
-    const double elapsed = static_cast<double>(battle.actionTicks) * motionStepSeconds;
+namespace {
+
+PowerGauge powerGaugeAt(std::size_t actionTicks) {
+    const double elapsed = static_cast<double>(actionTicks) * motionStepSeconds;
     const double marker = 0.5 - 0.5 * std::cos(elapsed * std::numbers::pi / 2.7);
     const double center = 0.5 + 0.3 * std::sin(elapsed * std::numbers::pi * 2.0 / 3.2);
     constexpr double halfWidth = 0.07;
@@ -731,7 +733,22 @@ PowerGauge getBattlePowerGauge(const BattleState& battle) {
     return {marker, center, halfWidth, power};
 }
 
-bool applyBattleCommand(BattleState& battle, BattleCommand command, std::size_t stoneId, double angleDegrees) {
+}
+
+PowerGauge getBattlePowerGauge(const BattleState& battle) {
+    return powerGaugeAt(battle.actionTicks);
+}
+
+double previewBattlePlayerPower(const BattleState& battle,double nominalPower) {
+    if (!battle.settings.noise || nominalPower == 1.0) return nominalPower;
+    auto rng = battle.rngState;
+    progression::nextRandom(rng); // The shot draws its direction error before its power error.
+    const double offset = (progression::nextRandom(rng) * 2.0 - 1.0) * battle.playerGrowth.powerError;
+    return std::clamp(nominalPower + offset,0.0,1.0);
+}
+
+bool applyBattleCommand(BattleState& battle, BattleCommand command, std::size_t stoneId, double angleDegrees,
+                        std::optional<std::size_t> displayedGaugeTick) {
     if (battle.round == 0 || isTerminal(battle)) {
         return false;
     }
@@ -776,7 +793,9 @@ bool applyBattleCommand(BattleState& battle, BattleCommand command, std::size_t 
         battle.aiming = true;
         return true;
     case BattleCommand::Fire: {
-        const auto gauge = getBattlePowerGauge(battle);
+        const auto tick = displayedGaugeTick.value_or(battle.actionTicks);
+        if (tick > battle.actionTicks) return false;
+        const auto gauge = powerGaugeAt(tick);
         return launchStone(battle, stoneId, battle.aimAngleDegrees, gauge.power, gauge.power == 1.0);
     }
     default:

@@ -43,6 +43,9 @@ def build(source,output):
     if engine.count(gauge)!=1:raise ValueError('NATIVE_GAUGE_DISPLAY_ANCHOR')
     engine=engine.replace(gauge,'timing=s?.timing||game?.nativeGauge||(preparing?gaugeValues(s.clock-s.gaugeStarted):gaugeValues(0))',1)
     engine=engine.replace('function renderGauge(){','function renderGauge(){if(game?.nativeBaseline&&!game.s.timing)game.nativeDisplayedGauge={generation:game.nativeGeneration,revision:game.nativeRevision,round:game.s.round,cursor:game.s.cursor,actor:game.s.actorId,gauge:{...game.nativeGauge}};',1)
+    engine=engine.replace('powerError=perfect?0:basePowerError','powerError=perfect||(g.nativeBaseline&&g.humanControlled(u))?0:basePowerError',1)
+    engine=engine.replace("'현재 기준 세기 '","'현재 발사 세기 '",1)
+    engine=engine.replace(":'가능 세기 '+(range.lowPower*100).toFixed(0)",":game.nativeBaseline&&game.humanControlled(actor)?'발사 세기 '+(nominal*100).toFixed(0)+'%':'가능 세기 '+(range.lowPower*100).toFixed(0)",1)
     resume="if(battleResume)return false;const reason=battleResumeReason();if(reason){renderNotice('재개 보류 · '+reason,true);return false;}"
     if engine.count(resume)!=1:raise ValueError('BATTLE_RESUME_ANCHOR')
     engine=engine.replace(resume,resume+"if(game?.nativeBaseline){const result=game.s.phase==='order'?game.confirmPriorities():game.resume();syncInputs();renderGame();return result;}",1)

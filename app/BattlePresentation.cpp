@@ -62,7 +62,7 @@ Json BattlePresentation::update(const BattleState& battle,const BattleHud& hud,s
     for (const auto& slot : battle.actionQueue) {
         queue.push_back({{"id", slot.stoneId}, {"side", slot.team == Team::Player ? "P" : "E"}});
     }
-    Json data={{"generation",generation},{"first",battle.currentTurn==Team::Player?"P":"E"},{"actorId",actor},{"phase",hud.phase},{"paused",hud.paused},{"gameplayConnected",hud.connected},{"angle",hud.angle},{"power",hud.power},{"clock",hud.clock},{"tick",hud.tick},{"round",battle.round},{"queue",std::move(queue)},{"cursor",battle.actionIndex},{"gauge",{{"marker",hud.marker},{"center",hud.center},{"halfWidth",hud.halfWidth},{"power",hud.power}}},{"units",std::move(units)}};
+    Json data={{"generation",generation},{"first",battle.currentTurn==Team::Player?"P":"E"},{"actorId",actor},{"phase",hud.phase},{"paused",hud.paused},{"gameplayConnected",hud.connected},{"angle",hud.angle},{"power",hud.power},{"clock",hud.clock},{"tick",hud.tick},{"round",battle.round},{"queue",std::move(queue)},{"cursor",battle.actionIndex},{"gauge",{{"marker",hud.marker},{"center",hud.center},{"halfWidth",hud.halfWidth},{"power",hud.power},{"tick",hud.gaugeTick}}},{"units",std::move(units)}};
     Json log=Json::array();
     for(auto it=battle.events.rbegin();it!=battle.events.rend()&&log.size()<30;++it){
         if(it->stage!=battle.stage)continue;const auto found=numbers.find(it->stoneId);

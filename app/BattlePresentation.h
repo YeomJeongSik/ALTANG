@@ -10,6 +10,7 @@ struct BattleHud {
     bool paused{true},connected{};
     double angle{270},power{.5},clock{},marker{.5},center{.5},halfWidth{.07};
     std::uint64_t tick{};
+    std::size_t gaugeTick{};
     std::string rewardKey;
     Json visual=Json::object();
 };
