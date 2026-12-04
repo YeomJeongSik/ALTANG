@@ -14,6 +14,14 @@
 namespace altang {
 namespace {
 void require(bool value,const char* message){if(!value)throw std::runtime_error(message);}
+void displayAim(Json& state,const Json& presentation){
+    if(!presentation.contains("angle"))return;
+    const double angle=presentation.at("angle"),power=presentation.at("power");
+    require(std::isfinite(angle)&&angle>=0&&angle<360&&std::isfinite(power)&&power>=0&&power<=1,"NATIVE_DISPLAY_AIM");
+    if(state.at("first")=="P"&&!state.at("paused").get<bool>()&&(state.at("phase")=="prepare"||state.at("phase")=="aim")){
+        state["angle"]=angle;state["power"]=power;
+    }
+}
 // Timestamp pairs are polled only after availability; never wait on the GPU for telemetry.
 struct BattleGpuTimer {
     struct Slot{GLuint query[2]{};std::uint64_t frame{};};std::array<Slot,3> slots{};
@@ -241,6 +249,7 @@ void BaselineScene::render(std::span<const DisplayStone> stones,bool threeD,int 
     if(state&&!overlayOnly){Json visual=*state;visual["stage"]=state->at("progression").at("stage");std::vector<EffectSample> samples;
         if(options.contains("presentation")){
             const auto& presentation=options.at("presentation");require(presentation.is_object()&&presentation.dump().size()<65536,"NATIVE_3D_PRESENTATION");
+            displayAim(visual,presentation);
             if(!presentation.at("aim").is_null())for(const auto* key:{"startRadius","maxRadius","angleError"}){const double value=presentation.at("aim").at(key).get<double>();require(std::isfinite(value)&&value>=0&&value<=(std::string_view(key)=="angleError"?180:10000),"NATIVE_3D_AIM");}
             const double radius=presentation.at("abilityRadius").get<double>();require(std::isfinite(radius)&&radius>=0&&radius<=10000,"NATIVE_3D_RANGE");visual["nativeView"]=presentation;
         }
@@ -356,6 +365,7 @@ Json BaselineScene::board2D(Json state,const Json& request,std::span<std::uint8_
     view.ambient=p.lighting.ambient;view.direction=p.lighting.direction;view.directionColor=p.lighting.directionColor;view.pointPosition=p.lighting.pointPosition;view.pointColor=p.lighting.pointColor;view.pointRange=p.lighting.pointRange;
     const BattleGraphics graphics(request.value("graphics",Json::object()),request.value("reduced",false));view.textureQuality=graphics.view.textureQuality;view.mipDistance=graphics.view.mipDistance;view.time=float(state.value("clock",0.));
     const auto& presentation=request.at("presentation");require(presentation.dump().size()<65536,"NATIVE_2D_PRESENTATION");state["nativeView"]=presentation;
+    displayAim(state,presentation);
     const auto ids=request.value("surfaceIds",Json::array());require(ids.is_array()&&ids.size()<=20,"NATIVE_2D_SURFACES");std::set<std::uint64_t> surfaces;for(const auto& id:ids){require(id.is_number_unsigned()||id.is_number_integer(),"NATIVE_2D_SURFACE_ID");const auto value=id.get<std::uint64_t>();require(value>0&&surfaces.insert(value).second,"NATIVE_2D_SURFACE_ID");}
     std::vector<RenderItem> items;auto append=[&](const Impl::Bound& bound,const glm::mat4& model){for(std::size_t slot=0;slot<bound.surfaces.size();++slot){RenderItem item{bound.mesh.get(),model,bound.surfaces[slot],bound.programs[slot].get(),static_cast<std::uint32_t>(slot)};item.castShadow=false;items.push_back(std::move(item));}};
     if(request.value("fieldSurface",false)){require(bool(p.visualField),"NATIVE_2D_FIELD");append(*p.visualField,p.visualField->model);}

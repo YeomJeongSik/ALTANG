@@ -84,10 +84,11 @@ class NativeBaselineView extends Render3D.View {
   const scope=[game.nativeGeneration,width,height,this.contextGeneration,data.key,JSON.stringify(appliedGraphics),visual.background,!!visual.reduced,game.s.phase,game.s.paused,game.s.stage,game.s.round,game.s.cursor,game.s.actorId,game.s.units.map(u=>u.id+':'+u.hp).join(';')].join('|');
   const key=scope+'|'+game.nativeRevision+'|'+JSON.stringify(this.nativeCamera)+'|'+NativeInput.sequence,now=NativeFramePacer.now();
   // Continuous camera and aim updates coalesce; new content, targets and resources remain immediate.
-  let rendered=this.nativeKey!==key&&NativeFramePacer.take(this,now,!this.nativeKey||!this.nativeFrame||this.nativeScope!==scope||this.nativeTransitionPacket?.progress===1);
+  const aiming=NativeInput.aimUpdating(game)||NativeInput.charging(game);
+  let rendered=this.nativeKey!==key&&NativeFramePacer.take(this,now,aiming&&this.frameClock!==now||!this.nativeKey||!this.nativeFrame||this.nativeScope!==scope||this.nativeTransitionPacket?.progress===1);
   if(rendered){
-   const actor=game.actor(),presentation={aim:actor?aimUncertainty(game,actor,game.s.power):null,abilityRadius:actor?game.abilityRadius(actor):0};
-   try{const next=nativeFrame(width,height,'3d',false,{...visual,camera:this.nativeCamera,presentation,snapshotRevision:game.nativeRevision,pixelDestination:this.nativeFrame?.pixels,pixelScope:scope,pixelKey:key,asyncPixels:this.nativeScope===scope&&!NativeViewTransition.active()&&!NativeInput.layoutPending});if(next)this.nativeFrame=next;else rendered=false;}
+   const actor=game.actor(),presentation={angle:game.s.angle,power:NativeInput.aimPower(game),aim:actor?NativeInput.aimRange(game,actor):null,abilityRadius:actor?game.abilityRadius(actor):0};
+   try{const next=nativeFrame(width,height,'3d',false,{...visual,camera:this.nativeCamera,presentation,snapshotRevision:game.nativeRevision,pixelDestination:this.nativeFrame?.pixels,pixelScope:scope,pixelKey:key,asyncPixels:!aiming&&this.nativeScope===scope&&!NativeViewTransition.active()&&!NativeInput.layoutPending});if(next)this.nativeFrame=next;else rendered=false;}
    catch(error){if(error.message!=='NATIVE_DISPLAY_STALE')throw error;game.pullNative();this.nativeKey='';boardDirty=true;return false;}
    if(rendered){this.nativeKey=this.nativeFrame.pixelKey||key;this.nativeScope=scope;}
    const display=this.nativeFrame.display;

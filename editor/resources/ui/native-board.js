@@ -4,7 +4,7 @@ const NativeBoard={
   image:null,canvas:null,
   labels(game){
     const rows=[],text=(value,x,y,size,color,bold=false,alpha=1)=>rows.push({text:String(value),x,y,size,color,bold,alpha});
-    for(const unit of game.s.units){text(game.label(unit),unit.x,unit.y+4,unit.boss?15:12,'#142319',true);if(unit.mat!=='none')text(NAMES[unit.mat]+' '+game.level(unit),unit.x,unit.y+unit.r+31,10,materialInk(unit.x,unit.y+unit.r+31));}
+    for(const unit of game.s.units)text(game.label(unit),unit.x,unit.y+4,unit.boss?15:12,'#142319',true);
     for(const e of game.s.effects){const t=clamp(Math.max(game.s.clock-e.at,outEffectAges.get(e)||0)/.6,0,1);if(e.kind==='number'&&t<1)text(e.text,e.x,e.y-e.r-24-t*30,17,e.text.startsWith('+')?'#277749':e.side==='P'?'#a681cf':'#ef526c',true,1-t);}
     const actor=game.actor(),radius=actor?game.abilityRadius(actor):0;if(radius&&!bossDirector&&['prepare','aim','ai'].includes(game.s.phase))text('현재 위치 기준 종료 범위 '+radius,actor.x,actor.y-radius-10,11,actor.mat==='water'?'#176d92':actor.mat==='ice'?'#87dcee':'#a54426');
     return rows;
@@ -15,11 +15,12 @@ const NativeBoard={
     const rect=canvas.getBoundingClientRect(),ratio=devicePixelRatio||1,w=Math.max(64,Math.round(rect.width*ratio)),h=Math.max(64,Math.round(rect.height*ratio)),scale=Math.min(1,4096/w,4096/h,Math.sqrt(8294400/(w*h))),width=Math.max(64,Math.floor(w*scale)),height=Math.max(64,Math.floor(h*scale));
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;this.presentedFrame=null;}
     const actor=game.actor(),viewport=visibleBoardViewport(width,height,ratio*scale);
-    const aim=actor&&!bossDirector&&['prepare','aim','ai'].includes(game.s.phase)?aimUncertainty(game,actor,game.s.power):null;
+    const aim=actor&&!bossDirector&&['prepare','aim','ai'].includes(game.s.phase)?NativeInput.aimRange(game,actor):null;
     const background=playBackground(),reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
     const scope=JSON.stringify([game.nativeGeneration,data.key,w,h,width,height,viewport,appliedGraphics,background,reduced,game.s.phase,game.s.paused,game.s.stage,game.s.round,game.s.cursor,game.s.actorId,game.s.units.map(u=>[u.id,u.hp])]),now=NativeFramePacer.now(),key=scope+'|'+game.nativeRevision+'|'+NativeInput.sequence;
-    let rendered=this.key!==key&&NativeFramePacer.take(this,now,force||!NativeSceneStart.frame||!this.last||this.scope!==scope);
-    let frame=rendered?NativeHost.call({op:'view-2d',generation:game.nativeGeneration,snapshotRevision:game.nativeRevision,surfaceIds,fieldSurface,graphics:appliedGraphics,width,height,viewport,pixelScope:scope,pixelKey:key,asyncPixels:!force&&this.scope===scope&&!(typeof NativeViewTransition!=='undefined'&&NativeViewTransition.active())&&!NativeInput.layoutPending,labels:this.labels(game),background,reduced,presentation:{magneticFields:game.magneticFields(),aim,abilityRadius:actor?game.abilityRadius(actor):0}}):this.last;
+    const aiming=NativeInput.aimUpdating(game)||NativeInput.charging(game);
+    let rendered=this.key!==key&&NativeFramePacer.take(this,now,aiming&&this.frameClock!==now||force||!NativeSceneStart.frame||!this.last||this.scope!==scope);
+    let frame=rendered?NativeHost.call({op:'view-2d',generation:game.nativeGeneration,snapshotRevision:game.nativeRevision,surfaceIds,fieldSurface,graphics:appliedGraphics,width,height,viewport,pixelScope:scope,pixelKey:key,asyncPixels:!aiming&&!force&&this.scope===scope&&!(typeof NativeViewTransition!=='undefined'&&NativeViewTransition.active())&&!NativeInput.layoutPending,labels:this.labels(game),background,reduced,presentation:{angle:game.s.angle,power:NativeInput.aimPower(game),magneticFields:game.magneticFields(),aim,abilityRadius:actor?game.abilityRadius(actor):0}}):this.last;
     if(rendered){this.costMs=NativeHost.timings['view-2d'];if(frame.pending){frame=this.last;rendered=false;}else{this.scope=scope;this.key=frame.pixelKey||key;this.renderedAt=now;}}
     if(!frame)return;
     if(frame.battleFrame&&game.applyNativeFrame(frame.battleFrame)){updateSounds();NativeBattleAudio.sync(game);NativeUI.refresh(game);}
