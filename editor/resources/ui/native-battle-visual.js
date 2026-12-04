@@ -128,7 +128,18 @@ const NativeBattleVisual={
   },
   skybox(view,game){
     view.nativeOpticalEnvironment=null;
-    const source=game?.nativeVisualSource;if(!source||!view.drawSkybox)return;
+    let source=game?.nativeVisualSource;if(!view.drawSkybox)return;
+    if(!NativeAssets.environment(source)){
+      if(this.defaultSkyboxAsset&&!view.environmentTextures?.has(this.defaultSkyboxAsset.metadata.sourceSHA256)){
+        try{EditorHDRI.decoded(this.defaultSkyboxAsset);}catch{this.defaultSkyboxAsset=null;this.defaultSkyboxJob=null;}
+      }
+      if(!this.defaultSkyboxJob)this.defaultSkyboxJob=fetch('environments/autumn_field_puresky_2k.exr').then(r=>{if(!r.ok)throw Error('DEFAULT_SKYBOX_FILE');return r.arrayBuffer();}).then(bytes=>sourceNativeEnvironmentImport(new Uint8Array(bytes),'autumn_field_puresky_2k.exr',()=>{})).then(asset=>{
+        const object=SceneProject.object('default_battle_skybox');object.components=[{id:'skybox',type:'Skybox',environmentId:asset.id,yaw:0,intensity:1,rotation:[0,0,0]}];
+        this.defaultSkyboxAsset=asset;this.defaultSkyboxObject=object;boardDirty=true;
+      }).catch(error=>renderNotice('기본 Skybox 준비 실패 · '+error.message,true));
+      if(!this.defaultSkyboxAsset)return;
+      const project=editorDB.snapshot;source={...project,assets:[...project.assets.filter(a=>a.id!==this.defaultSkyboxAsset.id),this.defaultSkyboxAsset],sceneObjects:[this.defaultSkyboxObject]};
+    }
     let project=this.skyboxes.get(source);
     if(!project){
       const objects=[...SceneProject.world(source).values()].filter(e=>e.active&&e.visible&&e.collectionVisible!==false)

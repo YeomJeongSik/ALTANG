@@ -56,6 +56,7 @@ function nativeBaselineGame(input={}){
     for(const u of frame.units){if(!Number.isSafeInteger(u.id)||u.id<1||ids.has(u.id)||!['P','E'].includes(u.side)||![u.x,u.y,u.r,u.hp,u.maxHP,u.vx,u.vy].every(Number.isFinite)||u.r<=0||u.maxHP<=0)throw Error('Native frame unit');ids.add(u.id);}
     if(frame.actorId&&!ids.has(frame.actorId)||![frame.angle,frame.power,frame.clock].every(Number.isFinite))throw Error('Native frame HUD');
     const reward=nativeRewardState(frame);
+    if(view.nativeGeneration>0&&reward.stage!==view.s.stage)NativeInput.blockStageClick(view);
     const replacement=frame.generation!==view.nativeGeneration;
     const motion=NativeInput.aimMotion;
     const localAim=motion?.game===view&&motion.generation===frame.generation&&motion.actor===frame.actorId&&motion.round===frame.round&&motion.cursor===frame.cursor&&!frame.paused&&['prepare','aim'].includes(frame.phase);

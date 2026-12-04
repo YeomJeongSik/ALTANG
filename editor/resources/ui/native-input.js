@@ -20,12 +20,16 @@ const NativeInput={
   aimOwner(){return !!(game?.nativeBaseline&&canLockAim()&&!this.layoutPending&&!this.userReleased&&!NativeIO.pending&&!NativeRecovery.failed&&!editorIO.busy&&activeEditor==='none'&&!SceneWorkspace.enabled&&!editorTextTarget(document.activeElement));},
   chargeOwner(){return !!(game?.nativeBaseline&&canAim()&&activeTab===3&&!document.hidden&&document.hasFocus()&&!showSetup&&!focusedDialog&&!this.layoutPending&&!NativeIO.pending&&!NativeRecovery.failed&&!editorIO.busy&&activeEditor==='none'&&!SceneWorkspace.enabled&&!editorTextTarget(document.activeElement));},
   charging(owner=game){const c=this.charge;return !!(c&&c.game===owner&&c.generation===owner.nativeGeneration&&c.actor===owner.s.actorId&&c.round===owner.s.round&&c.cursor===owner.s.cursor);},
+  blockStageClick(owner){owner.nativeMouseReadyAt=performance.now()+1000;if(this.charge?.game===owner&&this.charge.source==='Mouse')this.charge=null;},
+  mouseReady(owner=game,now=performance.now()){return now>=(owner?.nativeMouseReadyAt??0);},
   beginCharge(source){
+    if(source==='Mouse'&&!this.mouseReady())return false;
     if(this.charge||!this.chargeOwner()||!validControls())return false;
     this.charge={source,game,generation:game.nativeGeneration,actor:game.s.actorId,round:game.s.round,cursor:game.s.cursor};renderGame();return true;
   },
   endCharge(source){
     if(this.charge?.source!==source)return false;
+    if(source==='Mouse'&&!this.mouseReady()){this.charge=null;renderGame();return false;}
     const fire=this.charging()&&this.chargeOwner();this.charge=null;
     if(fire)fireControl();renderGame();return fire;
   },

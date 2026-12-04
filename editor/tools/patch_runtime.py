@@ -183,7 +183,7 @@ matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>ren
     engine=engine.replace(inert,"node.inert=(node.classList.contains('battle-dock')&&node.dataset.attackInactive==='true')||!!panel",1)
     dock="$('fire').disabled=!playable||!validControls();"
     if engine.count(dock)!=1:raise ValueError('BATTLE_ATTACK_DOCK_ANCHOR')
-    engine=engine.replace(dock,"document.querySelector('.battle-dock').dataset.gaugeVisible=String((typeof NativeInput!=='undefined'&&NativeInput.charging(game))||attackDockShot?.owner===game);const hideAttackDock=!playable||u?.side!=='P'||showSetup||activeEditor!=='none'||!!window.SceneWorkspace?.enabled||activeTab!==3;renderAttackDock(!hideAttackDock,showSetup||activeEditor!=='none'||!!window.SceneWorkspace?.enabled||activeTab!==3||document.hidden);"+dock,1)
+    engine=engine.replace(dock,"document.querySelector('.battle-dock').dataset.gaugeVisible=String((typeof NativeInput!=='undefined'&&NativeInput.charging(game))||attackDockShot?.owner===game);const items=document.querySelector('.battle-dock>.dock-actives');items.inert=document.querySelector('.battle-dock').dataset.gaugeVisible==='false';items.setAttribute('aria-hidden',String(items.inert));const hideAttackDock=!playable||u?.side!=='P'||showSetup||activeEditor!=='none'||!!window.SceneWorkspace?.enabled||activeTab!==3;renderAttackDock(!hideAttackDock,showSetup||activeEditor!=='none'||!!window.SceneWorkspace?.enabled||activeTab!==3||document.hidden);"+dock,1)
     inventory="const type=b.dataset.active,count=(u?s?.teams[u.side].inventory[type]:0)||0;"
     if engine.count(inventory)!=1:raise ValueError('PLAYER_ITEM_INVENTORY_ANCHOR')
     engine=engine.replace(inventory,"const type=b.dataset.active,count=s?.teams.P.inventory[type]||0;",1)

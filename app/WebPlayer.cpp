@@ -143,7 +143,7 @@ struct State:std::enable_shared_from_this<State> {
     bool battleStarted{};
     struct ParkedBattle{BattleState battle;std::uint64_t generation,ticks;double remainder;std::string reward;Json bindings;std::shared_ptr<const EnvironmentData> environment;BattlePresentation presentation;BattleOptions options;};
     std::optional<ParkedBattle> parked;std::string activeMode="normal";
-    Json activeBindings={{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}};std::shared_ptr<const EnvironmentData> activeEnvironment;
+    Json activeBindings={{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}};std::shared_ptr<const EnvironmentData> activeEnvironment;std::shared_ptr<const EnvironmentData> defaultEnvironment;
     std::string confirmedRewardKey;
     std::uint64_t battleTicks{};
     double tickRemainder{};
@@ -503,11 +503,17 @@ struct State:std::enable_shared_from_this<State> {
                 sceneBattle(request) : baselineBattle(request.value("seed", defaultBattleSeed));
             const auto settings=request.value("settings",Json::object());
             BattleOptions nextOptions{settings.value("randomPlacement",false),settings.value("customPriority",false)};
-            const Json bindings=request.value("sceneBindings",Json{{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}});
+            Json bindings=request.value("sceneBindings",Json{{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}});
+            std::shared_ptr<const EnvironmentData> fallbackEnvironment;
+            if(!bindings.contains("environment")||bindings.at("environment").is_null()){
+                if(!defaultEnvironment)defaultEnvironment=std::make_shared<const EnvironmentData>(decodeEnvironment(readFile(resources/"ui/environments/autumn_field_puresky_2k.exr",32ull*1024*1024),"autumn_field_puresky_2k.exr"));
+                fallbackEnvironment=defaultEnvironment;
+                bindings["environment"]={{"hash",defaultEnvironment->asset.at("metadata").at("sourceSHA256")},{"yaw",0},{"intensity",1},{"rotationMatrix",{1,0,0,0,1,0,0,0,1}}};
+            }
             const auto mode=request.value("settings",Json::object()).value("mode",std::string("normal"));
             std::optional<ParkedBattle> suspended;if(mode=="material"&&request.value("preserveCurrent",false)&&battleStarted&&activeMode=="normal"){suspended=ParkedBattle{battle,commands.generation(),battleTicks,tickRemainder,confirmedRewardKey,activeBindings,activeEnvironment,presentation,options};suspended->battle.paused=true;}
             if(!scene&&(!bindings.at("meshes").empty()||!bindings.at("stones").empty()||!bindings.at("field").is_null()||(bindings.contains("environment")&&!bindings.at("environment").is_null())))ensureScene();
-            auto environmentData=assets.environment(bindings);const auto environmentHash=AssetJobs::hash(bindings);if(!environmentData&&activeEnvironment&&activeEnvironment->asset.at("metadata").at("sourceSHA256")==environmentHash)environmentData=activeEnvironment;if(!environmentData&&parked&&parked->environment&&parked->environment->asset.at("metadata").at("sourceSHA256")==environmentHash)environmentData=parked->environment;if(bindings.contains("environment")&&!bindings.at("environment").is_null()&&!environmentData)throw std::runtime_error("ENVIRONMENT_PREWARM_REQUIRED");if(scene)scene->setBindings(bindings,environmentData);
+            auto environmentData=fallbackEnvironment?fallbackEnvironment:assets.environment(bindings);const auto environmentHash=AssetJobs::hash(bindings);if(!environmentData&&activeEnvironment&&activeEnvironment->asset.at("metadata").at("sourceSHA256")==environmentHash)environmentData=activeEnvironment;if(!environmentData&&parked&&parked->environment&&parked->environment->asset.at("metadata").at("sourceSHA256")==environmentHash)environmentData=parked->environment;if(bindings.contains("environment")&&!bindings.at("environment").is_null()&&!environmentData)throw std::runtime_error("ENVIRONMENT_PREWARM_REQUIRED");if(scene)scene->setBindings(bindings,environmentData);
             activeBindings=bindings;activeEnvironment=environmentData;activeMode=mode;if(suspended)parked=std::move(suspended);else if(mode=="normal")parked.reset();
             options=nextOptions;beginBattle(std::move(next));
         }

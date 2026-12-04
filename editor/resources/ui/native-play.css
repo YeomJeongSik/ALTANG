@@ -29,8 +29,8 @@ body.native-play-only > main,.native-play-only #page-3,.native-play-only #page-3
 
 .native-play-only #aim-reticle{display:none!important}
 
-.native-play-only .battle-dock>.timing-panel,.native-play-only .battle-dock>p{opacity:1;filter:blur(0px);visibility:inherit;transition:opacity 360ms cubic-bezier(.22,.61,.36,1),filter 360ms cubic-bezier(.22,.61,.36,1),visibility 0s}
-.native-play-only .battle-dock[data-gauge-visible="false"]>.timing-panel,.native-play-only .battle-dock[data-gauge-visible="false"]>p{opacity:0;filter:blur(6px);visibility:hidden;pointer-events:none;transition-delay:0s,0s,360ms}
+.native-play-only .battle-dock>.timing-panel,.native-play-only .battle-dock>p,.native-play-only .battle-dock>.dock-actives{opacity:1;filter:blur(0px);visibility:inherit;transition:opacity 360ms cubic-bezier(.22,.61,.36,1),filter 360ms cubic-bezier(.22,.61,.36,1),visibility 0s}
+.native-play-only .battle-dock[data-gauge-visible="false"]>.timing-panel,.native-play-only .battle-dock[data-gauge-visible="false"]>p,.native-play-only .battle-dock[data-gauge-visible="false"]>.dock-actives{opacity:0;filter:blur(6px);visibility:hidden;pointer-events:none;transition-delay:0s,0s,360ms}
 /* The dock already animates its children when the whole HUD leaves. */
-.native-play-only .battle-dock[data-attack-inactive="true"][data-gauge-visible="false"]>.timing-panel,.native-play-only .battle-dock[data-attack-inactive="true"][data-gauge-visible="false"]>p{opacity:1;filter:blur(0px);visibility:inherit;transition:none}
-@media(prefers-reduced-motion:reduce){.native-play-only .battle-dock>.timing-panel,.native-play-only .battle-dock>p{transition:none!important;filter:none!important}}
+.native-play-only .battle-dock[data-attack-inactive="true"][data-gauge-visible="false"]>.timing-panel,.native-play-only .battle-dock[data-attack-inactive="true"][data-gauge-visible="false"]>p,.native-play-only .battle-dock[data-attack-inactive="true"][data-gauge-visible="false"]>.dock-actives{opacity:1;filter:blur(0px);visibility:inherit;transition:none}
+@media(prefers-reduced-motion:reduce){.native-play-only .battle-dock>.timing-panel,.native-play-only .battle-dock>p,.native-play-only .battle-dock>.dock-actives{transition:none!important;filter:none!important}}
