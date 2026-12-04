@@ -1,0 +1,35 @@
+{
+  "format": "altang-campaign-stage",
+  "schemaVersion": 1,
+  "stage": 10,
+  "base": {
+    "firstTurn": "player",
+    "enemyDefaults": {
+      "baseHP": 300,
+      "baseResistance": 60,
+      "basePush": 0
+    },
+    "enemyMaterialLevels": {},
+    "enemies": [
+      { "id": "boss", "material": "none", "x": 480, "y": 130, "priority": 11, "boss": true, "radius": 38 }
+    ]
+  },
+  "variants": {
+    "easy": {
+      "enemyDefaults": {
+        "baseHP": 240,
+        "baseResistance": 45
+      }
+    },
+    "medium": {},
+    "hard": {
+      "enemyDefaults": {
+        "baseHP": 340,
+        "baseResistance": 70
+      },
+      "enemies": [
+        { "id": "boss", "material": "none", "x": 530, "y": 130, "priority": 11, "boss": true, "radius": 38 }
+      ]
+    }
+  }
+}

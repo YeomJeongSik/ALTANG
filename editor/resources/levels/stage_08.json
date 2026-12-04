@@ -1,0 +1,64 @@
+{
+  "format": "altang-campaign-stage",
+  "schemaVersion": 1,
+  "stage": 8,
+  "base": {
+    "firstTurn": "player",
+    "enemyDefaults": {
+      "baseHP": 85,
+      "baseResistance": 3,
+      "basePush": 2
+    },
+    "enemyMaterialLevels": {
+      "fire": 1,
+      "water": 1,
+      "rock": 0
+    },
+    "enemies": [
+      { "id": "enemy_01", "material": "rock", "x": 480, "y": 220, "priority": 10 },
+      { "id": "enemy_02", "material": "fire", "x": 280, "y": 170, "priority": 9 },
+      { "id": "enemy_03", "material": "water", "x": 680, "y": 170, "priority": 8 },
+      { "id": "enemy_04", "material": "none", "x": 400, "y": 128, "priority": 7 },
+      { "id": "enemy_05", "material": "none", "x": 560, "y": 128, "priority": 6 },
+      { "id": "enemy_06", "material": "none", "x": 480, "y": 150, "priority": 5 }
+    ]
+  },
+  "variants": {
+    "easy": {
+      "enemyDefaults": {
+        "baseHP": 75
+      },
+      "enemyMaterialLevels": {
+        "fire": 1,
+        "water": 1
+      },
+      "enemies": [
+        { "id": "enemy_01", "material": "fire", "x": 255, "y": 166, "priority": 10 },
+        { "id": "enemy_02", "material": "water", "x": 705, "y": 167, "priority": 9 },
+        { "id": "enemy_03", "material": "none", "x": 322, "y": 128, "priority": 8 },
+        { "id": "enemy_04", "material": "none", "x": 375, "y": 194, "priority": 7 },
+        { "id": "enemy_05", "material": "none", "x": 585, "y": 195, "priority": 6 },
+        { "id": "enemy_06", "material": "none", "x": 640, "y": 128, "priority": 5 }
+      ]
+    },
+    "medium": {},
+    "hard": {
+      "enemyDefaults": {
+        "baseHP": 95
+      },
+      "enemyMaterialLevels": {
+        "fire": 1,
+        "water": 1,
+        "rock": 1
+      },
+      "enemies": [
+        { "id": "enemy_01", "material": "rock", "x": 480, "y": 250, "priority": 10 },
+        { "id": "enemy_02", "material": "fire", "x": 295, "y": 185, "priority": 9 },
+        { "id": "enemy_03", "material": "water", "x": 670, "y": 210, "priority": 8 },
+        { "id": "enemy_04", "material": "none", "x": 382, "y": 160, "priority": 7 },
+        { "id": "enemy_05", "material": "none", "x": 580, "y": 160, "priority": 6 },
+        { "id": "enemy_06", "material": "none", "x": 480, "y": 158, "priority": 5 }
+      ]
+    }
+  }
+}

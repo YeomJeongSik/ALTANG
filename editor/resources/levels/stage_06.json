@@ -1,0 +1,50 @@
+{
+  "format": "altang-campaign-stage",
+  "schemaVersion": 1,
+  "stage": 6,
+  "base": {
+    "firstTurn": "player",
+    "enemyDefaults": {
+      "baseHP": 80,
+      "baseResistance": 3,
+      "basePush": 2
+    },
+    "enemyMaterialLevels": {
+      "fire": 1
+    },
+    "enemies": [
+      { "id": "enemy_01", "material": "fire", "x": 480, "y": 205, "priority": 10 },
+      { "id": "enemy_02", "material": "none", "x": 300, "y": 145, "priority": 9 },
+      { "id": "enemy_03", "material": "none", "x": 375, "y": 128, "priority": 8 },
+      { "id": "enemy_04", "material": "none", "x": 596, "y": 141, "priority": 7 },
+      { "id": "enemy_05", "material": "none", "x": 715, "y": 160, "priority": 6 }
+    ]
+  },
+  "variants": {
+    "easy": {
+      "enemyDefaults": {
+        "baseHP": 70
+      },
+      "enemies": [
+        { "id": "enemy_01", "material": "fire", "x": 225, "y": 171, "priority": 10 },
+        { "id": "enemy_02", "material": "none", "x": 303, "y": 129, "priority": 9 },
+        { "id": "enemy_03", "material": "none", "x": 565, "y": 140, "priority": 8 },
+        { "id": "enemy_04", "material": "none", "x": 663, "y": 170, "priority": 7 },
+        { "id": "enemy_05", "material": "none", "x": 740, "y": 127, "priority": 6 }
+      ]
+    },
+    "medium": {},
+    "hard": {
+      "enemyDefaults": {
+        "baseHP": 90
+      },
+      "enemies": [
+        { "id": "enemy_01", "material": "fire", "x": 450, "y": 235, "priority": 10 },
+        { "id": "enemy_02", "material": "none", "x": 330, "y": 205, "priority": 9 },
+        { "id": "enemy_03", "material": "none", "x": 568, "y": 200, "priority": 8 },
+        { "id": "enemy_04", "material": "none", "x": 391, "y": 143, "priority": 7 },
+        { "id": "enemy_05", "material": "none", "x": 526, "y": 132, "priority": 6 }
+      ]
+    }
+  }
+}
