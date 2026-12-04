@@ -11,11 +11,12 @@ def stone_materials(text,output):
     if not match:raise ValueError('STONE_MATERIAL_PROJECT_ANCHOR')
     document=json.loads(match[2]);project=document['project']
     builtins={m['id']:{k:v for k,v in m['committedBundle']['graph'].items() if k!='layout'} for m in project['masterMaterials'] if m['id'] in ['MM_Unlit','MM_StandardPBR']}
-    for key,rows in [('assets',seed['assets']),('masterMaterials',[seed['master']]),('materialInstances',seed['instances'])]:
+    for key,rows in [('assets',seed['assets']),('masterMaterials',seed['masters']),('materialInstances',seed['instances'])]:
         if {row['id'] for row in project[key]}&{row['id'] for row in rows}:raise ValueError('STONE_MATERIAL_ID_COLLISION')
         project[key].extend(rows)
     for template in project['extensions']['alkkagiEditor']['visualTemplates']:
         if template['id'] in seed['bindings']:template['materialRef']={'kind':'Instance','id':seed['bindings'][template['id']]}
+    project['nonExecutableExtensions']['altang.teamDefaultMaterials']=seed['teamDefaults']
     safe=lambda value:json.dumps(value,ensure_ascii=False,separators=(',',':')).replace('<','\\u003c').replace('\u2028','\\u2028').replace('\u2029','\\u2029')
     (output/'native-default-project.js').write_text('globalThis.NativeStoneMaterialRefs='+safe(seed['bindings'])+';\nglobalThis.NativeBuiltinGraphs='+safe(builtins)+';\nglobalThis.NativeDefaultProject='+safe(project)+';\n',encoding='utf-8')
     begin=text.index('<script id="engine-script">');end=text.index('</script>',begin)

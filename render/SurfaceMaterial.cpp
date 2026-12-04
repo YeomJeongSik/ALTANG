@@ -16,7 +16,7 @@ Json surfaceParameterABI(const Json& parameters){
 Surface customSurface(const Json& parameters,const Json& settings,const std::map<std::string,std::shared_ptr<Texture>>& images){
     (void)surfaceParameterABI(parameters);Surface surface;surface.pbr=false;surface.generic=true;
     const auto mode=settings.at("mode").get<std::string>();if(mode!="Opaque"&&mode!="Mask"&&mode!="Blend")throw std::runtime_error("SURFACE_ALPHA_MODE");surface.alpha=mode=="Blend"?AlphaMode::Blend:mode=="Mask"?AlphaMode::Mask:AlphaMode::Opaque;surface.cutoff=settings.at("alphaCutoff");surface.doubleSided=settings.at("doubleSided");if(!std::isfinite(surface.cutoff)||surface.cutoff<0||surface.cutoff>1)throw std::runtime_error("SURFACE_ALPHA_CUTOFF");
-    std::size_t textures=0;
+    std::size_t textures=0;float refractionIndex=1;
     for(const auto& row:parameters){SurfaceParameter parameter;parameter.name=row.at("name");const auto type=row.at("type").get<std::string>();parameter.type=parameterType(type);parameter.normal=type=="Normal";const auto& value=row.at("value");
         if(parameter.type==GL_SAMPLER_2D){if(++textures>15)throw std::runtime_error("SURFACE_TEXTURE_LIMIT");if(!value.is_null()){const auto found=images.find(value.get<std::string>());if(found==images.end())throw std::runtime_error("SURFACE_IMAGE_REFERENCE");if(parameter.normal&&found->second->role()!="Normal")throw std::runtime_error("SURFACE_IMAGE_ROLE");parameter.image=found->second;}}
         else{const auto add=[&](const Json& v){if(!v.is_number())throw std::runtime_error("SURFACE_PARAMETER_VALUE");const double n=v.get<double>();if(!std::isfinite(n)||std::abs(n)>std::numeric_limits<float>::max())throw std::runtime_error("SURFACE_PARAMETER_VALUE");parameter.value.push_back(float(n));};
@@ -24,8 +24,13 @@ Surface customSurface(const Json& parameters,const Json& settings,const std::map
             if(parameter.type==GL_BOOL){if(!value.is_boolean())throw std::runtime_error("SURFACE_PARAMETER_VALUE");parameter.integer=value.get<bool>()?1:0;}
             else if(parameter.type==GL_INT){if(!value.is_number_integer()||value.get<double>()<std::numeric_limits<GLint>::min()||value.get<double>()>std::numeric_limits<GLint>::max())throw std::runtime_error("SURFACE_PARAMETER_VALUE");parameter.integer=value.get<GLint>();}
             else if(count==1)add(value);else{if(!value.is_array()||value.size()!=count)throw std::runtime_error("SURFACE_PARAMETER_VALUE");for(const auto& v:value)add(v);}
-        }surface.parameters.push_back(std::move(parameter));
-    }return surface;
+        }
+        if(parameter.type==GL_FLOAT&&row.at("id")=="MM_ClearPBR_refraction_pixels")surface.refractionPixels=parameter.value.front();
+        if(parameter.type==GL_FLOAT&&row.at("id")=="MM_ClearPBR_ior")refractionIndex=parameter.value.front();
+        surface.parameters.push_back(std::move(parameter));
+    }
+    if(refractionIndex<=1)surface.refractionPixels=0;
+    return surface;
 }
 Surface readSurface(const Json& color){
     if(!color.is_array()||color.size()!=4)throw std::runtime_error("NATIVE_UNLIT_COLOR");Surface surface;surface.pbr=false;

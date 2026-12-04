@@ -24,7 +24,7 @@ void validateShaderLayout(const Json& reflection,std::string_view layout){
         add(GL_FLOAT_VEC3,{"u_CameraPosition","u_AmbientColor","u_DirectionalDirection","u_DirectionalColor","uCameraPosition","uLightDirection","uLightColor","uEmissive","uDebugColor","uWireColor"});
         add(GL_FLOAT_VEC2,{"u_Resolution","u_ShadowTexel"});add(GL_FLOAT_VEC4,{"uBaseColor","u_ShadowRegion","u_PointShadowAtlas"});add(GL_FLOAT,{"u_ModelParity","u_Time","u_TextureLODBias","u_AlphaCutoff","uSpecularStrength","uShininess","uReflectionStrength","uNormalScale","uMipBias"});
         add(GL_BOOL,{"u_HasUV0","u_HasTangentFrame","u_ShadowEnabled","u_Encode","uUseNormalMap","uShadowEnabled","uWood","uInstanced","uClipField","uUseAtlas"});add(GL_INT,{"u_AlphaMode","uDebugMode","uDebugMipCount","uTextureQuality","uLightCount"});
-        add(GL_SAMPLER_2D,{"u_Image","uBaseColorMap","uNormalMap","uAtlas","uSceneColor"});add(GL_SAMPLER_2D_SHADOW,{"u_ShadowMap","uShadowMap"});
+        add(GL_SAMPLER_2D,{"u_Image","uBaseColorMap","uNormalMap","uAtlas","uSceneColor","u_AltangOpaque"});add(GL_BOOL,{"u_AltangHasOpaque"});add(GL_SAMPLER_2D_SHADOW,{"u_ShadowMap","uShadowMap"});
         for(int i=0;i<4;i++){values.emplace("u_PointPosition"+std::to_string(i),GL_FLOAT_VEC3);values.emplace("u_PointColor"+std::to_string(i),GL_FLOAT_VEC3);values.emplace("u_PointRange"+std::to_string(i),GL_FLOAT);values.emplace("u_PointShadowFar"+std::to_string(i),GL_FLOAT);values.emplace("u_PointShadowNear"+std::to_string(i),GL_FLOAT);}
         values.emplace(parameterUniform("MM_Unlit_color"),GL_FLOAT_VEC4);values.emplace(parameterUniform("MM_Transparent_color"),GL_FLOAT_VEC4);
         for(const auto* id:{"base_map","metallic_map","roughness_map","ao_map","emissive_map","normal_map","height_map"})values.emplace(parameterUniform("MM_StandardPBR_"+std::string(id)),GL_SAMPLER_2D);
@@ -32,7 +32,7 @@ void validateShaderLayout(const Json& reflection,std::string_view layout){
         for(const auto* id:{"color","emissive"})values.emplace(parameterUniform("MM_StandardPBR_"+std::string(id)),GL_FLOAT_VEC4);
         for(const auto* id:{"tiling","offset"})values.emplace(parameterUniform("MM_StandardPBR_"+std::string(id)),GL_FLOAT_VEC2);values.emplace(parameterUniform("MM_StandardPBR_green_flip"),GL_BOOL);return values;
     }();
-    for(const auto& uniform:reflection["uniforms"]){const auto name=uniform.at("name").get<std::string>();if(name.starts_with("uSky")&&layout!="Fullscreen")throw std::runtime_error("SHADER_SKYBOX_FULLSCREEN_ONLY");const auto expected=uniforms.find(name);if(expected==uniforms.end()||uniform["type"]!=expected->second||uniform["arrayLength"]!=1)throw std::runtime_error("SHADER_UNIFORM_ABI:"+name);}
+    for(const auto& uniform:reflection["uniforms"]){const auto name=uniform.at("name").get<std::string>();if(name.starts_with("uSky")&&layout!="Fullscreen")throw std::runtime_error("SHADER_SKYBOX_FULLSCREEN_ONLY");if(name.starts_with("u_Altang")&&layout!="Surface")throw std::runtime_error("SHADER_OPTICS_SURFACE_ONLY");const auto expected=uniforms.find(name);if(expected==uniforms.end()||uniform["type"]!=expected->second||uniform["arrayLength"]!=1)throw std::runtime_error("SHADER_UNIFORM_ABI:"+name);}
     if(!layout.starts_with("Depth")){if(reflection["outputs"].size()!=1||reflection["outputs"][0]["location"]!=0)throw std::runtime_error("SHADER_OUTPUT_ABI");}
 }
 }

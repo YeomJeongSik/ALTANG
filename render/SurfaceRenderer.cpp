@@ -311,8 +311,13 @@ void Renderer::draw(const RenderItem& item,const SceneView& view,const glm::mat4
     for(int i=0;i<7;i++){bind(i,s.images[i]?s.images[i]->id():images[i],s.images[i]?s.images[i]->sampler():i==0&&s.checker&&s.mip?mipSampler_:noMipSampler_);if(common&&!s.generic)glUniform1i(location(names[i]),i);}bind(8,shadowTexture_,0);
     if(!isDepth){unsigned texture=0;for(const auto& parameter:s.parameters){const auto uniformLocation=p.uniform(parameter.name.c_str());if(uniformLocation<0)continue;const auto* data=parameter.value.data();
         switch(parameter.type){case GL_FLOAT:glUniform1fv(uniformLocation,1,data);break;case GL_INT:case GL_BOOL:glUniform1i(uniformLocation,parameter.integer);break;case GL_FLOAT_VEC2:glUniform2fv(uniformLocation,1,data);break;case GL_FLOAT_VEC3:glUniform3fv(uniformLocation,1,data);break;case GL_FLOAT_VEC4:glUniform4fv(uniformLocation,1,data);break;case GL_FLOAT_MAT4:glUniformMatrix4fv(uniformLocation,1,GL_FALSE,data);break;
-        case GL_SAMPLER_2D:{if(texture>=15)throw std::runtime_error("SURFACE_TEXTURE_LIMIT");const auto slot=texture<8?texture:texture+1;glActiveTexture(GL_TEXTURE0+slot);glBindTexture(GL_TEXTURE_2D,parameter.image?parameter.image->id():parameter.normal?normal_:white_);glBindSampler(slot,parameter.image?parameter.image->sampler():0);glUniform1i(uniformLocation,slot);++texture;break;}default:throw std::runtime_error("SURFACE_PARAMETER_TYPE");}}
+        case GL_SAMPLER_2D:{if(texture>=unsigned(p.uniform("u_AltangOpaque")>=0?14:15))throw std::runtime_error("SURFACE_TEXTURE_LIMIT");const auto slot=texture<8?texture:texture+1;glActiveTexture(GL_TEXTURE0+slot);glBindTexture(GL_TEXTURE_2D,parameter.image?parameter.image->id():parameter.normal?normal_:white_);glBindSampler(slot,parameter.image?parameter.image->sampler():0);glUniform1i(uniformLocation,slot);++texture;break;}default:throw std::runtime_error("SURFACE_PARAMETER_TYPE");}}
         if(texture){state.textures.fill(~GLuint{});state.samplers.fill(~GLuint{});}
+        if(const auto slot=p.uniform("u_AltangOpaque");slot>=0){
+            const bool enabled=state.opaqueColor&&s.alpha==AlphaMode::Blend&&s.refractionPixels>0;
+            glActiveTexture(GL_TEXTURE15);glBindTexture(GL_TEXTURE_2D,enabled?state.opaqueColor:white_);glBindSampler(15,0);
+            glUniform1i(slot,15);glUniform1i(p.uniform("u_AltangHasOpaque"),enabled);
+        }
     }
     glFrontFace((determinant<0?-1:1)*mesh->windingParity()<0?GL_CW:GL_CCW);if(s.doubleSided||mesh->windingParity()==0)glDisable(GL_CULL_FACE);else glEnable(GL_CULL_FACE);if(item.wire)mesh->drawWire();else mesh->draw(item.materialSlot);
 }
@@ -340,6 +345,13 @@ void Renderer::render(RenderTarget& target,const std::vector<RenderItem>& items,
     const glm::vec2 resolution(float(target.width()),float(target.height()));glDisable(GL_SCISSOR_TEST);glDisable(GL_FRAMEBUFFER_SRGB);glEnable(GL_MULTISAMPLE);glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);glDisable(GL_SAMPLE_COVERAGE);glDisable(GL_POLYGON_OFFSET_FILL);glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);glDepthMask(GL_TRUE);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glCullFace(GL_BACK);glDisable(GL_BLEND);
     if(view.shadow&&view.shadowSize){prepareShadow(view.shadowSize);glBindFramebuffer(GL_FRAMEBUFFER,shadowFbo_);glViewport(0,0,shadowSize_,shadowSize_);glClear(GL_DEPTH_BUFFER_BIT);for(const auto& item:items)if(item.castShadow&&!item.wire&&item.surface.alpha!=AlphaMode::Blend)draw(item,view,projection,cameraMatrix,light,true,resolution,depthState);}
     glBindFramebuffer(GL_FRAMEBUFFER,target.msFbo_?target.msFbo_:linear.fbo());glViewport(0,0,target.width(),target.height());glClearColor(view.background.r,view.background.g,view.background.b,view.background.a);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    if(view.opticsBackdrop){
+        GLint scissor[4];glGetIntegerv(GL_SCISSOR_BOX,scissor);glEnable(GL_SCISSOR_TEST);
+        const auto color=glm::mix(glm::vec3(view.background),glm::vec3(.65f,.72f,.78f),.36f);
+        glClearColor(color.r,color.g,color.b,1);
+        for(int i=1;i<12;i+=2){const int x=target.width()*i/12;glScissor(x,0,target.width()*(i+1)/12-x,target.height());glClear(GL_COLOR_BUFFER_BIT);}
+        glScissor(scissor[0],scissor[1],scissor[2],scissor[3]);glDisable(GL_SCISSOR_TEST);
+    }
     if(environment&&environment->texture){
         if(!std::isfinite(environment->rotation)||std::abs(environment->rotation)>360000||!std::isfinite(environment->exposure)||std::abs(environment->exposure)>16)throw std::runtime_error("ENVIRONMENT_DISPLAY_RANGE");
         glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);glDepthMask(GL_FALSE);glUseProgram(sky_->id());const auto skyProjection=glm::perspective(glm::radians(45.f),float(target.width())/target.height(),.05f,100.f);mat4(*sky_,"uSkyInverseProjection",glm::inverse(skyProjection));mat4(*sky_,"uSkyInverseView",glm::inverse(cameraMatrix));glUniform1f(sky_->uniform("uSkyRotation"),environment->rotation);glUniform1f(sky_->uniform("uSkyExposure"),environment->exposure);glUniform1f(sky_->uniform("uSkyIntensity"),environment->intensity);glUniformMatrix3fv(sky_->uniform("uSkyRotationMatrix"),1,GL_FALSE,glm::value_ptr(environment->rotationMatrix));glUniform1i(sky_->uniform("uSky"),0);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,environment->texture->id());glBindSampler(0,0);glBindVertexArray(emptyVao_);glDrawArrays(GL_TRIANGLES,0,3);glEnable(GL_DEPTH_TEST);glDepthMask(GL_TRUE);
@@ -352,6 +364,17 @@ void Renderer::render(RenderTarget& target,const std::vector<RenderItem>& items,
     drawEffects(true);glDisable(GL_POLYGON_OFFSET_FILL);glEnable(GL_DEPTH_TEST);glDepthMask(GL_TRUE);glDisable(GL_BLEND);
     for(const auto& item:items)if(visible(item)&&!item.wire&&item.surface.alpha!=AlphaMode::Blend)draw(item,view,projection,cameraMatrix,light,false,resolution,colorState);
     std::vector<const RenderItem*> transparent;for(const auto& i:items)if(visible(i)&&!i.wire&&i.surface.alpha==AlphaMode::Blend)transparent.push_back(&i);
+    const bool needsOpaque=std::any_of(transparent.begin(),transparent.end(),[](const RenderItem* item){return item->surface.refractionPixels>0&&item->program&&item->program->uniform("u_AltangOpaque")>=0;});
+    if(needsOpaque){
+        if(!target.opaque_)try{target.opaque_=std::make_unique<RenderTarget>(target.width(),target.height(),target.domain_);}catch(const std::runtime_error&){/* Keep alpha blending when the extra target is unavailable. */}
+        if(target.opaque_){
+            const auto source=target.msFbo_?target.msFbo_:linear.fbo();
+            glBindFramebuffer(GL_READ_FRAMEBUFFER,source);glBindFramebuffer(GL_DRAW_FRAMEBUFFER,target.opaque_->fbo());
+            glBlitFramebuffer(0,0,target.width(),target.height(),0,0,target.width(),target.height(),GL_COLOR_BUFFER_BIT,GL_NEAREST);
+            glBindFramebuffer(GL_FRAMEBUFFER,source);checkGL();
+            colorState.opaqueColor=target.opaque_->texture();submissionStats_.opaqueCopied=true;
+        }
+    }
     std::stable_sort(transparent.begin(),transparent.end(),[&](auto a,auto b){return glm::length(glm::vec3(a->model[3])-view.eye)>glm::length(glm::vec3(b->model[3])-view.eye);});glEnable(GL_BLEND);glBlendEquation(GL_FUNC_ADD);glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(GL_FALSE);for(const auto* item:transparent)draw(*item,view,projection,cameraMatrix,light,false,resolution,colorState);
     drawEffects(false);
     glDisable(GL_POLYGON_OFFSET_FILL);glEnable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glDisable(GL_BLEND);for(const auto& item:items)if(visible(item)&&item.wire)draw(item,view,projection,cameraMatrix,light,false,resolution,wireState);

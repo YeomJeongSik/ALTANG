@@ -79,6 +79,43 @@ const NativePreview={
   },
   release(view){if(view.nativePreviewTexture)view.gl.deleteTexture(view.nativePreviewTexture);if(view.nativePreviewBuffer)view.gl.deleteFramebuffer(view.nativePreviewBuffer);view.nativePreviewTexture=view.nativePreviewBuffer=view.nativePreviewFrame=null;view.nativePreviewSize='';}
 };
+
+const originalNativeEditorSelection=syncEditorSelection,originalNativePreviewDescription=previewDescription;
+syncEditorSelection=function(){
+  const result=originalNativeEditorSelection.apply(this,arguments);
+  if(activeEditor!=='instance'||globalThis.SceneEditorWorkspace?.active)return result;
+  if(SceneWorkspace.editorReturn){materialEditor.nativeTargetKey=null;return result;}
+  if(materialEditor.pending||materialEditor.gesture||imageEditor.busy)return result;
+  try{
+    const target=materialTarget(),material=targetMaterial(),entry=target.kind==='runtime'?editorRuntime.entry(target.ref):null;
+    const ref=entry?.local?{kind:'Runtime',id:entry.id}:material.ref;
+    const key=JSON.stringify([editorDB.generation,editorSelection.scope,editorSelection.asset,editorSelection.ref,ref]);
+    if(materialEditor.nativeTargetKey!==key){materialEditor.nativeTargetKey=key;materialEditor.ref=ref;materialEditor.signature='';editorPreview.dirty=true;}
+  }catch{}
+  return result;
+};
+previewDescription=function(){
+  const description=originalNativePreviewDescription.apply(this,arguments);
+  if(activeEditor!=='node'||!description.material)return description;
+  let material;try{material=selectedMaterial();}catch{}
+  if(material?.masterId!==editorMasterId)try{material=targetMaterial();}catch{}
+  return material?.masterId===editorMasterId?{...description,material}:description;
+};
+const originalNativeWorkspaceDescription=SceneEditorWorkspace.describe,originalNativeWorkspaceSelection=SceneEditorWorkspace.selection,originalNativeWorkspaceMaterial=SceneEditorWorkspace.selectMaterial;
+SceneEditorWorkspace.describe=function(){
+  const description=originalNativeWorkspaceDescription.apply(this,arguments);
+  if(this.kind!=='node'||!description.material)return description;
+  let material;try{material=selectedMaterial();}catch{}
+  if(material?.masterId!==editorMasterId||material.ref.kind!=='Instance')return description;
+  const instance=editorDB.snapshot.materialInstances.find(m=>m.id===material.ref.id);
+  return {...description,material,name:description.name+' / '+(instance?.name||material.ref.id)};
+};
+SceneEditorWorkspace.selection=function(){const selection=originalNativeWorkspaceSelection.apply(this,arguments);return this.kind==='node'?{...selection,previewRef:materialEditor.ref}:selection;};
+SceneEditorWorkspace.selectMaterial=function(selection){
+  const result=originalNativeWorkspaceMaterial.apply(this,arguments);
+  if(result&&this.kind==='node'){const row=FinderProject.index(editorDB.snapshot).material.find(r=>r.id===selection.id);if(row)materialEditor.ref=structuredClone(row.ref);}
+  return result;
+};
 const originalNativeDebugTiming=renderDebug;
 renderDebug=function(){
   const before=debugPaintAt,result=originalNativeDebugTiming.apply(this,arguments),t=renderer3D?.nativeTimings;
@@ -141,13 +178,13 @@ Render3D.View.prototype.endPreview=function(){
 Render3D.View.prototype.dispose=function(){if(this.nativePreviewOwner)try{NativeHost.call({op:'preview-close',owner:this.nativePreviewOwner});}catch{}this.nativePreviewOwner=null;NativePreview.release(this);return originalNativePreviewDispose.call(this);};
 const originalNativeFinderGPU=FinderPreview.createGPU;
 FinderPreview.createGPU=function(main,description){
-  if(description.kind!=='material'||description.effectKind||description.template||!NativePreview.supported(description.material))return originalNativeFinderGPU(main,description);
+  if(description.kind!=='material'||!NativePreview.supported(description.material))return originalNativeFinderGPU(main,description);
   const owner=++NativePreview.owner,context=main.contextGeneration;let pending=null,pixels=null,current=description;
-  const api={native:true,closed:false,animated:false,view:{nativeCanvas2D:true},allocations:0,submissions:0,readbacks:0,bytes:0,cpuMs:0};
+  const api={native:true,closed:false,animated:!!description.material.bundle.extensions.alkkagiEditor.shadow.dependencies.time,view:{nativeCanvas2D:true},allocations:0,submissions:0,readbacks:0,bytes:0,cpuMs:0};
   const valid=()=>{if(api.closed||main.lost||main.contextGeneration!==context)throw Error('Stale Native Preview');};
   NativePreview.request(current.material,{},true);Object.defineProperty(api,'pending',{get:()=>!!pending});
-  api.update=next=>{valid();if(!NativePreview.supported(next.material))return false;NativePreview.request(next.material,{},true);current=next;pending=null;return true;};
-  api.draw=(width,height,{camera,shape='sphere',background='#c8c8c8'}={})=>{valid();if(pending)return false;const start=performance.now(),frame=NativePreview.request(current.material,{owner,width,height,shape:current.shape||shape,yaw:camera.yaw,elevation:camera.pitch,distance:camera.distance,background,modelMatrix:current.modelMatrix?Array.from(current.modelMatrix):null},false,pixels);pixels=frame.pixels;pending={width,height,pixels};api.bytes=pixels.byteLength;api.cpuMs=performance.now()-start;api.timings={...frame.timings,gpuComplete:null};api.view.nativePreviewBackend=frame.backend;api.submissions++;api.readbacks++;return true;};
+  api.update=next=>{valid();if(next.kind!=='material'||!NativePreview.supported(next.material))return false;NativePreview.request(next.material,{},true);current=next;api.animated=!!next.material.bundle.extensions.alkkagiEditor.shadow.dependencies.time;pending=null;return true;};
+  api.draw=(width,height,{camera,shape='sphere',background='#c8c8c8',time=0}={})=>{valid();if(![width,height].every(v=>Number.isInteger(v)&&v>0&&v<=512))throw Error('Preview 크기 범위 1~512');if(pending)return false;const start=performance.now(),frame=NativePreview.request(current.material,{owner,time,width,height,shape:current.shape||shape,yaw:camera.yaw,elevation:camera.pitch,distance:camera.distance,background,modelMatrix:current.modelMatrix?Array.from(current.modelMatrix):null},false,pixels);pixels=frame.pixels;pending={width,height,pixels};api.bytes=pixels.byteLength;api.cpuMs=performance.now()-start;api.timings={...frame.timings,gpuComplete:null};api.view.nativePreviewBackend=frame.backend;api.submissions++;api.readbacks++;return true;};
   api.poll=()=>{valid();const frame=pending;pending=null;return frame;};api.dispose=()=>{if(api.closed)return;api.closed=true;pending=pixels=null;api.bytes=0;NativeHost.call({op:'preview-close',owner});if(main.finderPreviewGPU===api)main.finderPreviewGPU=null;};main.finderPreviewGPU=api;return api;
 };
 

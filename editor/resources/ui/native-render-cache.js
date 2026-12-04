@@ -57,8 +57,11 @@
   collect(project.sceneObjects);collect(FinderProject.data(project)?.gamePin?.content.sceneObjects);
   collect(project.gameSettings?.codeGame?.resources);collect(project.extensions.alkkagiEditor.enhanced?.visuals);collect(entries);
   for(const template of project.extensions.alkkagiEditor.visualTemplates)if(template.materialRef.id!==NativeStoneMaterialRefs[template.id])collect(template.materialRef);
-  if(!SceneWorkspace.enabled&&game)for(const unit of game.s.units){const role=unit.boss?'boss':unit.mat,id=NativeStoneMaterialRefs[role];if(id)required.add(id);}
-  const defaults=new Set(Object.values(NativeStoneMaterialRefs));
+  if(!SceneWorkspace.enabled&&game){
+   required.add(NativeStoneMaterialRefs.field);
+   for(const unit of game.s.units){const ref=EditorMaterials.defaultUnitMaterial(project,unit).ref;if(ref.kind==='Instance')required.add(ref.id);}
+  }
+  const defaults=new Set([...Object.values(NativeStoneMaterialRefs),...EditorMaterials.teamMaterialRefs(project).filter(ref=>ref.kind==='Instance').map(ref=>ref.id)]);
   return rows.filter(m=>m.ref?.kind!=='Instance'||!defaults.has(m.ref.id)||required.has(m.ref.id));
  };
 })();

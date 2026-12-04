@@ -13,7 +13,7 @@ const NativeBoard={
     if(!roles.size)return materials;
     const legacy=EditorMaterials.material(project,{kind:'Master',id:'legacy'}),isDefault=u=>roles.has(u.boss?'boss':u.mat);
     const projected={...project,extensions:{...project.extensions,alkkagiEditor:{...editor,visualTemplates:templates}}};
-    const view={...materials,visualPlan:VisualDescriptor.build(projected),
+    const view={...materials,field:roles.has('field')?legacy:materials.field,visualPlan:VisualDescriptor.build(projected),
       baseUnit:u=>isDefault(u)?legacy:materials.baseUnit(u),
       unit:u=>isDefault(u)?materials.overrideUnit(u)||legacy:materials.unit(u)};
     this.materialViews.set(materials,view);return view;
