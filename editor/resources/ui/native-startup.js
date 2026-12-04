@@ -174,6 +174,7 @@ globalThis.runNativeProof=async()=>{
   if(environment.kind!=='Environment'||environment.metadata.width!==64||environment.metadata.height!==32)throw Error('Native EXR import differs');
   if(!await SceneWorkspace.enable(true))throw Error('Skybox editor open');
   editorDB.commit(editorDB.prepare({type:'finder-environment',asset:environment}));SceneWorkspace.createPrimitive('Skybox');
+  await EditorHDRI.warm(editorDB.snapshot,undefined,{native:true});
   const sky=nativeBaselineGame(editorDB.snapshot);game=sky;if(!sky.nativeScene.environment)throw Error('Native Scene EXR not connected');
   if(!nativeFrame(160,100,'3d').pixels.some((v,i)=>i%4<3&&v>0))throw Error('Native Skybox pixels empty');
   const beforeFailedImport=NativeHost.call({op:'snapshot'});let rejectedExr=false;try{await NativeAssets.start('environment',exrBytes.slice(0,32),'broken.exr').promise;}catch{rejectedExr=true;}
@@ -250,7 +251,7 @@ globalThis.runNativeProof=async()=>{
 
   const beforeSave=await replay();
   const saved=await NativeIO.begin('saveAs',{proofCase:'save'});if(!saved.saved)throw Error('Native save failed: '+saved.error);
-  const savedProject=EditorContractCore.canonical(editorDB.snapshot),savedId=editorDB.snapshot.sceneObjects[0].id;
+  const savedProject=EditorContractCore.canonical(NativeIO.savedSnapshot),savedId=editorDB.snapshot.sceneObjects[0].id;
   if(!await SceneWorkspace.enable(true))throw Error('IO edit scene');
   SceneWorkspace.execute({action:'update',id:savedId,value:{name:'Changed after save'}});
   const changed=EditorContractCore.clone(editorDB.snapshot.gameSettings);
@@ -264,7 +265,7 @@ globalThis.runNativeProof=async()=>{
   const closeConfirm=window.confirm;window.confirm=()=>false;try{if(NativeIO.close()!==false||editorDB.snapshot!==beforeCancel)throw Error('Close discarded unsaved edits');}finally{window.confirm=closeConfirm;}
   const cancelled=await NativeIO.begin('open',{proofCase:'cancel'});if(!cancelled.cancelled||editorDB.snapshot!==beforeCancel||game!==beforeGame)throw Error('Cancelled open changed document');
   const invalid=await NativeIO.begin('open',{proofCase:'invalid'});if(!invalid.error||editorDB.snapshot!==beforeCancel||game!==beforeGame)throw Error('Failed open changed document');
-  const opened=await NativeIO.begin('open',{proofCase:'open'});if(!opened.loaded||EditorContractCore.canonical(editorDB.snapshot)!==savedProject||game!==null)throw Error('Native reopen differs: '+opened.error);
+  const opened=await NativeIO.begin('open',{proofCase:'open'});if(!opened.loaded||EditorContractCore.canonical(editorDB.snapshot)!==savedProject||game!==null)throw Error('Native reopen differs: '+(opened.error||'saved snapshot mismatch'));
   if(savedMaterialPreview()!==beforePreview)throw Error('Reopened material preview differs from saved preview');
   report('native-saved-settings-battle-replay');
   const afterOpen=await replay();
@@ -366,7 +367,7 @@ async function runNativeSceneProof(){
     const before=nativeFrame(320,200,'3d'),overlay=nativeFrame(960,600,'2d',true);
     check(overlay.pixels.some((value,i)=>i%4===3&&value>0),'2D overlay pixels');
     drawBoard2D();
-    check(NativeSceneStart.image&&NativeSceneStart.key,'Canvas linked overlay');
+    check(NativeSceneStart.frame===NativeBoard.last&&NativeBoard.image?.data.some((value,index)=>index%4===3&&value>0),'Native 2D linked scene frame');
     const retained=NativeHost.call({op:'snapshot'});
     const request={op:'begin-game',seed:bound.gameSettings.alkkagi.seed,...NativeSceneStart.build(bound)};
     const mustReject=(patch,reason)=>{

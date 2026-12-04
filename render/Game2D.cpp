@@ -1,4 +1,5 @@
 #include "Game2D.h"
+#include "../vfx/effect_particle.h"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -223,22 +224,100 @@ std::vector<EffectVertex> game2DGeometry(const Json& state,std::span<const Effec
     auto find=[&](const Json& id)->const Json*{for(const auto& u:units)if(u.at("id")==id)return &u;return nullptr;};
     if(!state.at("actorId").is_null())actor=find(state.at("actorId"));
     auto age=[&](const Json& e){double result=std::max(0.0,state.value("clock",0.0)-e.value("at",0.0));for(const auto& sample:events)if(sample.payload&&sample.payload->value("nativeSequence",0ull)==e.value("nativeSequence",0ull))result=std::max(result,sample.age);return result;};
+    const double electricClock=state.value("visualClock",state.value("clock",0.0));
+    const auto cord=[&](Canvas& layer,Point from,Point to,double time,double seed,double reveal,double opacity){
+        vfx::electricCord(world(from),world(to),time,seed,reveal,[&](glm::dvec3 a,glm::dvec3 b){
+            const Point start(a.x*100+480,a.z*100+300),end(b.x*100+480,b.z*100+300);
+            layer.line(start,end,color("#7865ff",opacity*.45),3);
+            layer.line(start,end,color("#b4ccff",opacity),1.4);
+        });
+    };
     Canvas magnetic;
-    if(state.contains("nativeView"))for(const auto& field:state["nativeView"]["magneticFields"]){
-        const auto& points=field.at("points");if(points.empty())continue;
-        const auto first=point(points[0]);for(std::size_t i=1;i+1<points.size();i++)magnetic.triangle(first,point(points[i]),point(points[i+1]),color("#f2cc4d",40.0/255));
-        for(std::size_t i=1;i<points.size();i++)magnetic.line(point(points[i-1]),point(points[i]),color("#f2cc4d",187.0/255),1.5);
-        if(points.size()>2)magnetic.line(point(points.back()),first,color("#f2cc4d",187.0/255),1.5);
-        const auto& members=field.at("members");for(std::size_t i=1;i<members.size();i++)magnetic.line(point(members[0]),point(members[i]),color("#f2cc4d",187.0/255),1.5);
+    if(state.contains("magneticFields"))for(const auto& field:state.at("magneticFields")){
+        const auto& points=field.at("points");
+        cord(magnetic,point(points[0]),point(points[1]),electricClock,field.at("seed"),1.0,.86);
     }
-    appendClipped(c,magnetic);
     for(const auto& e:state.at("effects")){
-        const auto kind=e.value("kind","");if(kind=="ability"||kind=="number")continue;
+        const auto kind=e.value("kind","");if(kind=="ability"||kind=="number"||kind=="fire-trail")continue;
         const auto p=point(e);const double radius=e.value("r",20.0),t=std::clamp(age(e)/(kind=="boss-burst"?1.2:kind=="out"||kind=="break"?.8:.6),0.0,1.0);
         const auto* owner=find(e.value("owner",e.value("id",Json(0))));const auto center=owner?point(*owner):p;
         if(kind=="hand"){if(t<1)hand(c,e,t,reduced);}
         else if(kind=="ice-zone"){c.disk(center,e.value("value",0.0),color("#8bd8ee",36.0/255));c.arc(center,e.value("value",0.0),color("#87dcee",153.0/255),2);}
+        else if(kind=="fire-strike"){
+            const double elapsed=age(e);
+            const double opacity=vfx::fireStrikeHeight(elapsed,e.at("duration"));
+            const auto& points=e.at("points");
+            const Point from(points[0][0].get<double>(),points[0][1].get<double>());
+            const Point to(points[1][0].get<double>(),points[1][1].get<double>());
+            const Point front=glm::mix(from,to,std::clamp(elapsed/e.at("spread").get<double>(),0.0,1.0));
+            if(opacity>0.0 && front!=from){
+                const double width = vfx::fireTrailWidth * e.at("planeScale").get<double>() * 100;
+                c.line(from,front,color("#fc6022",opacity*.7),width);
+                c.line(from,front,color("#ffcf77",opacity),width*.44);
+            }
+        }
         else if(kind=="trail")c.line(p,{e.at("x2"),e.at("y2")},color(e.value("mat","")=="ice"?"#8bd8ee":"#d35734",e.value("mat","")=="ice"?176.0/255:170.0/255),16);
+        else if(kind=="water-wave"){
+            const double progress=std::clamp(age(e)/e.at("duration").get<double>(),0.0,1.0);
+            const double front=vfx::waterWaveFront(progress),opacity=vfx::waterWaveOpacity(progress);
+            c.arc(p,std::max(0.0,front*radius-1.5),color("#9beaff",opacity),3);
+            c.arc(p,std::max(0.0,front-.25)*radius,color("#3ba6dc",opacity*.55),2);
+        }
+        else if(kind=="water-push"){
+            const double duration=e.at("duration"),elapsed=std::min(age(e),duration);
+            const Point attackVelocity(e.at("vx"),e.at("vy"));
+            if(glm::length(attackVelocity)>.000001){
+                const double progress=elapsed/duration;
+                const auto crest=p+attackVelocity*vfx::waterPushTravel(elapsed,duration);
+                const double width=e.at("stoneRadius").get<double>()*(.48+.70*progress);
+                const double opacity=vfx::waterPushOpacity(progress);
+                c.line(p,crest,color("#58d6f5",opacity*.55),width);
+                c.arc(crest,width,color("#9beaff",opacity),2);
+            }
+        }
+        else if(kind=="water-heal"){
+            const double elapsed=age(e);
+            const double opacity=vfx::waterHealOpacity(elapsed,e.at("duration"));
+            for(const auto& line:vfx::waterHealLines){
+                const double phaseOffset=vfx::waterHealPhase(line,elapsed);
+                const double flow=phaseOffset/line.frequency;
+                const double ringRadius=radius*line.radiusScale;
+                const double width=line.width*3.0;
+                c.arc(center,ringRadius,color("#55dff0",.65*opacity),width);
+                for(int crest=0;crest<line.frequency;++crest){
+                    const double angle=flow+crest*2.0*pi/line.frequency;
+                    const double variation=vfx::waterHealSurfaceVariation(angle,elapsed,angle*line.frequency-phaseOffset);
+                    c.arc(center,ringRadius,color("#eaffff",(.75+.20*variation)*opacity),width,angle,angle+.48+.16*variation);
+                }
+            }
+        }
+        else if(kind=="stone-shield"){
+            const double progress=std::clamp(age(e)/vfx::stoneShieldSeconds,0.0,1.0);
+            const double opacity=vfx::stoneShieldOpacity(progress);
+            const double rim=radius*1.16;
+            const double hit=std::atan2(e.at("dy").get<double>(),e.at("dx").get<double>());
+            c.disk(center,rim,color("#65bcff",opacity*.18));
+            c.arc(center,rim,color("#74deff",opacity),2.5);
+            c.arc(center,rim,color("#defaff",opacity),3,hit-progress*pi,hit+progress*pi);
+            if(e.at("spikes").get<bool>()){
+                for(int i=0;i<vfx::stoneShieldSpokes;++i){
+                    const double angle=hit+i*2*pi/vfx::stoneShieldSpokes;
+                    const double length=radius*(.22+.30*(.5+.5*std::cos(angle-hit)));
+                    c.triangle(center+polar(angle-.075,rim),center+polar(angle,rim+length),
+                               center+polar(angle+.075,rim),color("#b7eeff",opacity));
+                }
+            }
+        }
+        else if(kind=="electric-relay"){
+            if(const auto* target=find(e.at("otherId"))){
+                const double elapsed=age(e);
+                cord(c,center,point(*target),elapsed,e.at("id"),vfx::electricRelayReveal(e,elapsed),vfx::electricRelayOpacity(e,elapsed));
+            }
+        }
+        else if(kind=="fire-pillar-rim"||kind=="fire-pillar"){
+            const double opacity=kind=="fire-pillar-rim"?1.0:std::clamp(1.0-age(e)/e.at("duration").get<double>(),0.0,1.0);
+            c.arc(p,radius,color("#ff601f",opacity),4);
+        }
         else if(kind=="range"){const bool water=e.value("mat","")=="water";c.disk(center,e.value("value",0.0),color(water?"#2483ae":"#e67645",34.0/255*(1-t)));c.arc(center,e.value("value",0.0),color(water?"#18749c":"#c44d24",1-t),3);}
         else if(kind=="out"||kind=="break"){
             if(t>=1)continue;const bool out=kind=="out";const double normal=std::atan2(p.y-std::clamp(p.y,48.0,552.0),p.x-std::clamp(p.x,48.0,912.0)),travel=out&&!reduced?radius*(t*1.8+t*t):0;
@@ -258,9 +337,14 @@ std::vector<EffectVertex> game2DGeometry(const Json& state,std::span<const Effec
         c.arc(p,ring,color("#edf4e5",102.0/255),width,-pi/2,pi*1.5);
         c.arc(p,ring,color(team(u),209.0/255),width,-pi/2,-pi/2+2*pi*std::clamp(u.at("hp").get<double>()/u.at("maxHP").get<double>(),0.0,1.0));
         if(!u.at("shock").is_null())c.arc(p,ring+9,color("#f2cc4d"),2,0,2*pi,2,4);
-        if(!u.at("corrosion").is_null())c.arc(p,ring+5,color(u.at("corrosion").at("tier")==2?"#5c3980":"#697c38"),2,0,2*pi,3,3);
+        if(!u.at("corrosion").is_null()){
+            const bool full=u.at("corrosion").at("tier")==2;
+            c.arc(p,ring+5,color("#233344",.92),full?5:4);
+            c.arc(p,ring+5,vfx::glassCorrosionTint(full),full?3.5:2.5);
+        }
     }
-    // Keep field-clipped aim and magnetic geometry separate from outside bursts.
+    appendClipped(c,magnetic);
+    // Keep field-clipped aim geometry separate from outside bursts.
     Canvas aim;
     if(actor&&!cinematic&&(state["phase"]=="prepare"||state["phase"]=="aim"||state["phase"]=="ai")&&state.contains("nativeView")){
         const auto p=point(*actor);const auto& view=state.at("nativeView");const double radius=view.value("abilityRadius",0.0);

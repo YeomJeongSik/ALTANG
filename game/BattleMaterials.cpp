@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <tuple>
 
 namespace altang::materials {
 namespace {
@@ -33,9 +32,9 @@ double abilityRadius(const BattleState& battle, const StoneState& stone) {
         return 0.0;
     }
     switch (stone.material) {
-    case StoneMaterial::Fire: return 90.0;
+    case StoneMaterial::Fire: return firePillarRadius;
     case StoneMaterial::Ice:
-    case StoneMaterial::Water: return 100.0;
+    case StoneMaterial::Water: return waterWaveRadius;
     default: return 0.0;
     }
 }
@@ -56,14 +55,20 @@ void applyDamage(BattleState& battle, const std::vector<Damage>& hits) {
             }
         }
         totals[hit.target] += amount;
-        // Other covers hostile fields/status/trails; their source index may be a sentinel.
-        const Team sourceTeam=hit.kind==DamageKind::Other?(target.team==Team::Player?Team::Enemy:Team::Player):stones[hit.source].team;
+        // A delayed fire strike can settle after its attacker has left the board.
+        const Team opponent = target.team == Team::Player ? Team::Enemy : Team::Player;
+        const Team sourceTeam = hit.kind == DamageKind::Other || hit.source >= stones.size()
+            ? opponent : stones[hit.source].team;
         attributed[hit.target][sourceTeam==Team::Player?0:1]+=amount;
         if (target.material == StoneMaterial::Rock && hit.kind != DamageKind::Other) {
             const int tier = level(battle, target);
-            if (tier >= 1) {
+            if (tier >= 1 && hit.source < stones.size()) {
                 totals[hit.source] += amount * 0.2;
                 attributed[hit.source][target.team==Team::Player?0:1]+=amount * 0.2;
+                const auto& source = stones[hit.source];
+                const Position direction{source.position.x - target.position.x, source.position.y - target.position.y};
+                battle.recordEvent(BattleEventKind::RockReflect, target, source.id, std::nullopt,
+                                   RemovalReason::None, direction);
             }
             const auto pair = std::pair{hit.target, hit.source};
             if (tier >= 2 && std::find(growth.begin(), growth.end(), pair) == growth.end()) {
@@ -98,48 +103,6 @@ void removeOrphanTrails(BattleState& battle) {
         return std::none_of(battle.stones.begin(), battle.stones.end(),
             [&](const StoneState& stone) { return stone.id == trail.owner; });
     });
-}
-
-std::vector<Position> hull(std::vector<Position> points) {
-    std::sort(points.begin(), points.end(), [](Position a, Position b) {
-        return std::tie(a.x, a.y) < std::tie(b.x, b.y);
-    });
-    points.erase(std::unique(points.begin(), points.end(), [](Position a, Position b) {
-        return a.x == b.x && a.y == b.y;
-    }), points.end());
-    if (points.size() < 3) {
-        return points;
-    }
-    const auto half = [](auto first, auto last) {
-        std::vector<Position> edge;
-        for (; first != last; ++first) {
-            while (edge.size() >= 2 && cross(edge[edge.size() - 2], edge.back(), *first) <= 0.0) {
-                edge.pop_back();
-            }
-            edge.push_back(*first);
-        }
-        edge.pop_back();
-        return edge;
-    };
-    auto lower = half(points.begin(), points.end());
-    const auto upper = half(points.rbegin(), points.rend());
-    lower.insert(lower.end(), upper.begin(), upper.end());
-    return lower;
-}
-
-bool insideField(const StoneState& target, const std::vector<Position>& points) {
-    if (points.size() == 2) {
-        return segmentDistance(target.position, points.front(), points.back()) <= target.radius + 8.0;
-    }
-    bool inside = true;
-    for (std::size_t i = 0; i < points.size(); ++i) {
-        const Position a = points[i], b = points[(i + 1) % points.size()];
-        if (segmentDistance(target.position, a, b) <= target.radius) {
-            return true;
-        }
-        inside = inside && cross(a, b, target.position) >= 0.0;
-    }
-    return inside;
 }
 
 bool timedTick(std::size_t& ticks, bool present) {
@@ -200,7 +163,7 @@ void resetStone(StoneState& stone) {
     stone.pushBuff = 0.0;
     stone.resistBuff = 0.0;
     stone.corrosionTier = 0;
-    stone.corrosionExpires = 0;
+    stone.corrosionSourceId = 0;
     stone.iceContact = 0.0;
     stone.iceContactExpires = 0;
     stone.iceZone = false;
@@ -225,12 +188,13 @@ void appendTrail(BattleState& battle, const StoneState& stone, Position previous
     }
 }
 
-void resolveContacts(BattleState& battle, const std::vector<std::pair<std::size_t, std::size_t>>& contacts,
+void resolveContacts(BattleState& battle, const std::vector<StoneContact>& contacts,
                      std::vector<Damage>& damage) {
     auto& stones = battle.stones;
     std::vector<double> heals(stones.size());
-    std::vector<int> corrosion(stones.size());
-    const auto contact = [&](std::size_t source, std::size_t target) {
+    struct CorrosionImpact {int tier{};std::size_t sourceId{};};
+    std::vector<CorrosionImpact> corrosion(stones.size());
+    const auto contact = [&](std::size_t source, std::size_t target, bool directDamage) {
         const auto& a = stones[source];
         auto& b = stones[target];
         const int tier = level(battle, a);
@@ -238,18 +202,25 @@ void resolveContacts(BattleState& battle, const std::vector<std::pair<std::size_
         switch (a.material) {
         case StoneMaterial::Fire:
             if (!friendly && once(battle, a.material, a.id, b.id)) {
-                damage.push_back({source, target, tier >= 3 ? 9.6 : 8.0, DamageKind::Fire});
+                battle.materialBattle.fireHits.push_back({a.id, b.id, tier >= 3 ? 9.6 : 8.0, a.position});
             }
             break;
         case StoneMaterial::Water:
             if (friendly && once(battle, a.material, a.id, b.id)) {
-                heals[target] += tier >= 3 ? 18.0 : 10.0;
+                const double amount = tier >= 3 ? 18.0 : 10.0;
+                if (a.id == battle.launchedStoneId) {
+                    battle.materialBattle.waterHeals.push_back({b.id,amount});
+                } else {
+                    heals[target] += amount;
+                }
             }
             break;
         case StoneMaterial::Glass:
             if (!friendly && once(battle, a.material, a.id, b.id)) {
                 const int inflicted = a.id == battle.launchedStoneId && tier >= 2 ? 2 : 1;
-                corrosion[target] = std::max(corrosion[target], inflicted);
+                if (inflicted >= corrosion[target].tier) {
+                    corrosion[target] = {inflicted,a.id};
+                }
             }
             break;
         case StoneMaterial::Ice:
@@ -260,29 +231,44 @@ void resolveContacts(BattleState& battle, const std::vector<std::pair<std::size_
             }
             break;
         case StoneMaterial::Electric:
-            if (!friendly && once(battle, a.material, a.id, b.id) && !b.shock) {
-                b.shock = ShockState{a.team, tier >= 1, battle.materialBattle.action};
+            if (!friendly && directDamage && a.id == battle.launchedStoneId) {
+                b.shock = ShockState{a.id, tier >= 1 ? battle.materialBattle.action : 0, false};
             }
             break;
         default: break;
         }
     };
-    for (const auto& [a, b] : contacts) {
-        contact(a, b);
-        contact(b, a);
+    for (const auto& collision : contacts) {
+        contact(collision.first,collision.second,collision.directDamage);
+        contact(collision.second,collision.first,collision.directDamage);
+    }
+    const auto showRockResistance = [&](const StoneState& source, const StoneState& target, bool directDamage) {
+        if (target.material != StoneMaterial::Rock ||
+            (directDamage && source.id == battle.launchedStoneId && level(battle, target) >= 1) ||
+            !once(battle, StoneMaterial::Rock, source.id, target.id)) return;
+        const Position direction{source.position.x - target.position.x, source.position.y - target.position.y};
+        battle.recordEvent(BattleEventKind::RockResist, target, source.id, std::nullopt,
+                           RemovalReason::None, direction);
+    };
+    for (const auto& collision : contacts) {
+        const auto& first = stones[collision.first];
+        const auto& second = stones[collision.second];
+        if (collision.firstApproaching) showRockResistance(first, second, collision.directDamage);
+        if (collision.secondApproaching) showRockResistance(second, first, collision.directDamage);
     }
 
     // Direct shocks must be available before relays are evaluated.
     const auto relay = [&](StoneState& a, StoneState& b) {
-        if (a.team == b.team && a.shock && a.shock->canRelay &&
-            a.shock->expiresAfterAction == battle.materialBattle.action &&
+        if (a.team == b.team && a.shock && a.shock->relayAction != 0 &&
+            a.shock->relayAction == battle.materialBattle.action &&
             once(battle, StoneMaterial::Electric, a.id, b.id, 1) && !b.shock) {
-            b.shock = ShockState{a.shock->sourceTeam, false, battle.materialBattle.action + 1};
+            b.shock = ShockState{a.shock->sourceStoneId, 0, true};
+            battle.recordEvent(BattleEventKind::ElectricRelay,a,b.id);
         }
     };
-    for (const auto& [a, b] : contacts) {
-        relay(stones[a], stones[b]);
-        relay(stones[b], stones[a]);
+    for (const auto& collision : contacts) {
+        if (collision.firstApproaching) relay(stones[collision.first],stones[collision.second]);
+        if (collision.secondApproaching) relay(stones[collision.second],stones[collision.first]);
     }
 
     removeOrphanTrails(battle);
@@ -311,12 +297,66 @@ void resolveContacts(BattleState& battle, const std::vector<std::pair<std::size_
         if (heals[i] > 0.0) {
             stone.hp = std::min(battleMaxHP(battle, stone), stone.hp + heals[i]);
         }
-        if (corrosion[i] > 0 && corrosion[i] >= stone.corrosionTier) {
-            stone.corrosionTier = corrosion[i];
-            stone.corrosionExpires = stone.completedActions + (stone.id == battle.launchedStoneId ? 2 : 1);
+        if (corrosion[i].tier > 0 && corrosion[i].tier >= stone.corrosionTier) {
+            stone.corrosionTier = corrosion[i].tier;
+            stone.corrosionSourceId = corrosion[i].sourceId;
         }
     }
     removeFallen(battle);
+}
+
+void settleWaterHeals(BattleState& battle) {
+    for (const auto& heal : battle.materialBattle.waterHeals) {
+        const auto target = std::find_if(battle.stones.begin(),battle.stones.end(),[&](const StoneState& stone){
+            return stone.id == heal.targetId;
+        });
+        if (target != battle.stones.end() && target->hp > 0.0) {
+            const double beforeHeal = target->hp;
+            target->hp = std::min(battleMaxHP(battle,*target),beforeHeal + heal.amount);
+            const double amount = target->hp - beforeHeal;
+            if (amount <= 0.0) continue;
+            battle.recordEvent(BattleEventKind::WaterHeal,*target,battle.launchedStoneId,
+                               std::nullopt,RemovalReason::None,std::nullopt,amount);
+        }
+    }
+    battle.materialBattle.waterHeals.clear();
+}
+
+bool settleFireHits(BattleState& battle) {
+    const auto& stones = battle.stones;
+    std::vector<Damage> damage;
+    for (const auto& hit : battle.materialBattle.fireHits) {
+        const auto target = std::find_if(stones.begin(), stones.end(), [&](const StoneState& stone) { return stone.id == hit.targetId; });
+        if (target == stones.end()) {
+            continue;
+        }
+        const auto source = std::find_if(stones.begin(), stones.end(), [&](const StoneState& stone) { return stone.id == hit.sourceId; });
+        damage.push_back({static_cast<std::size_t>(source - stones.begin()), static_cast<std::size_t>(target - stones.begin()), hit.damage, DamageKind::Fire});
+        const auto origin = source == stones.end() ? hit.sourcePosition : source->position;
+        const Position direction{target->position.x - origin.x, target->position.y - origin.y};
+        const std::optional<Position> sourceCenter = source == stones.end() ? std::nullopt : std::optional{origin};
+        battle.recordEvent(BattleEventKind::FireIgnition, *target, hit.sourceId, std::nullopt,
+                           RemovalReason::None, direction, 0.0, sourceCenter);
+    }
+    battle.materialBattle.fireHits.clear();
+    if (damage.empty()) {
+        return false;
+    }
+    applyDamage(battle, damage);
+    removeFallen(battle);
+    return true;
+}
+
+void settleShock(BattleState& battle) {
+    std::vector<Damage> damage;
+    for (std::size_t i = 0; i < battle.stones.size(); ++i) {
+        const auto& stone = battle.stones[i];
+        if (stone.shock) damage.push_back({0,i,1.0});
+    }
+    if (!damage.empty()) {
+        applyDamage(battle,damage);
+        removeFallen(battle);
+    }
 }
 
 void stepTimedEffects(BattleState& battle) {
@@ -338,44 +378,49 @@ void stepTimedEffects(BattleState& battle) {
         damage.clear();
     }
 
-    struct Field { Team team; std::vector<Position> points; };
-    std::vector<Field> fields;
-    bool shock = false;
-    for (const auto& owner : stones) {
-        shock = shock || owner.shock.has_value();
-        if (owner.material != StoneMaterial::Electric || level(battle, owner) < 2) {
-            continue;
-        }
-        const double reach = level(battle, owner) >= 3 ? 160.0 : 100.0;
-        std::vector<Position> points;
-        for (const auto& member : stones) {
-            if (member.team == owner.team && member.material == StoneMaterial::Electric &&
-                distance(member.position, owner.position) <= reach + member.radius) {
-                points.push_back(member.position);
-            }
-        }
-        if (points.size() >= 2) {
-            auto boundary = hull(std::move(points));
-            if (boundary.size() >= 2) {
-                fields.push_back({owner.team, std::move(boundary)});
-            }
+    const auto fields = magneticFields(battle);
+    for (const auto& field : fields) battle.materialBattle.magneticLinks.insert(field.stoneIds);
+    if (fields.empty()) return;
+    for (std::size_t i = 0; i < stones.size(); ++i) {
+        const auto& target = stones[i];
+        const bool touching = std::any_of(fields.begin(),fields.end(),[&](const MagneticField& field) {
+            return field.team != target.team &&
+                segmentDistance(target.position,field.points[0],field.points[1]) <= target.radius + 8.0;
+        });
+        constexpr std::size_t magneticDamage = 2;
+        if (touching && once(battle,StoneMaterial::Electric,0,target.id,magneticDamage)) {
+            damage.push_back({0,i,2.0});
         }
     }
-    if (timedTick(battle.materialBattle.electricTicks, shock || !fields.empty())) {
-        for (std::size_t i = 0; i < stones.size(); ++i) {
-            const auto& target = stones[i];
-            if (target.shock) {
-                damage.push_back({0, i, 1.0});
-            }
-            if (std::any_of(fields.begin(), fields.end(), [&](const Field& field) {
-                return field.team != target.team && insideField(target, field.points);
-            })) {
-                damage.push_back({0, i, 2.0});
-            }
-        }
+    if (!damage.empty()) {
         applyDamage(battle, damage);
         removeFallen(battle);
     }
+}
+
+std::vector<MagneticField> magneticFields(const BattleState& battle) {
+    std::vector<MagneticField> fields;
+    for (std::size_t i = 0; i < battle.stones.size(); ++i) {
+        const auto& first = battle.stones[i];
+        const int firstTier = level(battle,first);
+        if (first.material != StoneMaterial::Electric || firstTier < 2) continue;
+        const double firstReach = firstTier >= 3 ? 160.0 : 100.0;
+        for (std::size_t j = i+1; j < battle.stones.size(); ++j) {
+            const auto& second = battle.stones[j];
+            if (second.team != first.team || second.material != StoneMaterial::Electric) continue;
+            const int secondTier = level(battle,second);
+            if (secondTier < 2) continue;
+            const double secondReach = secondTier >= 3 ? 160.0 : 100.0;
+            const std::array stoneIds{std::min(first.id,second.id),std::max(first.id,second.id)};
+            if (battle.materialBattle.magneticLinks.contains(stoneIds) ||
+                distance(first.position,second.position) <= std::max(firstReach+second.radius,secondReach+first.radius)) {
+                const auto positions = first.id == stoneIds[0]
+                    ? std::array{first.position,second.position} : std::array{second.position,first.position};
+                fields.push_back({first.team,stoneIds,positions});
+            }
+        }
+    }
+    return fields;
 }
 
 void applyEndAbility(BattleState& battle) {
@@ -392,6 +437,11 @@ void applyEndAbility(BattleState& battle) {
     if (actor->material == StoneMaterial::Ice) {
         actor->iceZone = true;
         return;
+    }
+    if (actor->material == StoneMaterial::Fire) {
+        battle.recordEvent(BattleEventKind::FirePillar, *actor);
+    } else if (actor->material == StoneMaterial::Water) {
+        battle.recordEvent(BattleEventKind::WaterWave, *actor);
     }
     std::vector<Damage> damage;
     for (std::size_t i = 0; i < battle.stones.size(); ++i) {
@@ -419,18 +469,25 @@ void finishAction(BattleState& battle, StoneState* actor) {
     if (actor) {
         ++actor->completedActions;
         actor->pushBuff = 0.0;
-        if (actor->completedActions >= actor->corrosionExpires) {
-            actor->corrosionTier = 0;
-        }
         if (actor->completedActions >= actor->iceContactExpires) {
             actor->iceContact = 0.0;
         }
     }
     for (auto& stone : battle.stones) {
-        if (stone.shock && battle.materialBattle.action >= stone.shock->expiresAfterAction) {
-            stone.shock.reset();
-        }
+        if (!stone.shock) continue;
+        const auto source = stone.shock->sourceStoneId;
+        if (std::none_of(battle.stones.begin(),battle.stones.end(),[&](const StoneState& candidate) {
+            return candidate.id == source && candidate.hp > 0.0;
+        })) stone.shock.reset();
     }
+    const auto hasMagneticStone = [&](std::size_t id) {
+        return std::any_of(battle.stones.begin(),battle.stones.end(),[&](const StoneState& stone) {
+            return stone.id == id && stone.material == StoneMaterial::Electric && level(battle,stone) >= 2;
+        });
+    };
+    std::erase_if(battle.materialBattle.magneticLinks,[&](const auto& ids) {
+        return !hasMagneticStone(ids[0]) || !hasMagneticStone(ids[1]);
+    });
     removeOrphanTrails(battle);
 }
 

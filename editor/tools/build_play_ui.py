@@ -27,6 +27,13 @@ def build(source,output):
     activate="cancelAim();game=savedNormal;savedNormal=null;resetUI();"
     if engine.count(activate)!=1:raise ValueError('EXPERIMENT_RETURN_ANCHOR')
     engine=engine.replace(activate,"cancelAim();if(savedNormal.nativeBaseline)savedNormal.applyNativeFrame(NativeHost.call({op:'activate-game',generation:savedNormal.nativeGeneration}),{force:true});game=savedNormal;savedNormal=null;resetUI();",1)
+    fire_sound=(Path(__file__).resolve().parents[2] / 'vfx' / 'FireIgnition.js').read_text(encoding='utf-8')
+    sound_anchor="if(!audioContext||audioContext.state!=='running'||!Number.isFinite(volume)||volume<=0)return;"
+    if engine.count(sound_anchor)!=1:raise ValueError('FIRE_AUDIO_ANCHOR')
+    engine=engine.replace(sound_anchor,sound_anchor+"if(kind==='fire-ignition'){playFireIgnition(audioContext,soundOutput(),volume);return;}",1)
+    sound_declaration='function soundTone(kind,damage=0){'
+    if engine.count(sound_declaration)!=1:raise ValueError('FIRE_AUDIO_DECLARATION')
+    engine=engine.replace(sound_declaration,fire_sound+'\n'+sound_declaration,1)
     tick_start=engine.index('function tickAlkkagi(time,delta){');tick_end=engine.index('\n}',tick_start)+2
     engine=engine[:tick_start]+"function tickAlkkagi(time,delta){if(game?.nativeBaseline&&activeTab===3&&!document.hidden&&!showSetup&&activeEditor==='none'&&!window.SceneWorkspace?.enabled&&game.pullNative(true)){boardDirty=true;updateSounds();NativeUI.refresh(game);}NativeBattleAudio.sync(game);NativeInput.centerTurn();return false;}"+engine[tick_end:]
     fps_start=engine.index('function updateFPS(time,rendered=false){');fps_end=engine.index('\n}',fps_start)+2
@@ -43,6 +50,13 @@ def build(source,output):
     if engine.count(gauge)!=1:raise ValueError('NATIVE_GAUGE_DISPLAY_ANCHOR')
     engine=engine.replace(gauge,'timing=s?.timing||game?.nativeGauge||(preparing?gaugeValues(s.clock-s.gaugeStarted):gaugeValues(0))',1)
     engine=engine.replace('function renderGauge(){','function renderGauge(){if(game?.nativeBaseline&&!game.s.timing)game.nativeDisplayedGauge={generation:game.nativeGeneration,revision:game.nativeRevision,round:game.s.round,cursor:game.s.cursor,actor:game.s.actorId,gauge:{...game.nativeGauge}};',1)
+    engine=engine.replace('powerError=perfect?0:basePowerError','powerError=perfect||(g.nativeBaseline&&g.humanControlled(u))?0:basePowerError',1)
+    engine=engine.replace("'현재 기준 세기 '","'현재 발사 세기 '",1)
+    engine=engine.replace(":'가능 세기 '+(range.lowPower*100).toFixed(0)",":game.nativeBaseline&&game.humanControlled(actor)?'발사 세기 '+(nominal*100).toFixed(0)+'%':'가능 세기 '+(range.lowPower*100).toFixed(0)",1)
+    engine=engine.replace('다음 자기 행동 종료까지','부식을 건 유리 돌의 다음 차례 시작까지')
+    engine=engine.replace('지역 내에서 0.5초마다 피해 2','전기줄 접촉 시 돌의 행동 턴당 한 번 피해 2')
+    shock_detail="u.shock.transmitted?'피해 1 / 0.5초 · 다음 전체 행동 종료까지':'피해 1 / 0.5초 · 현재 움직임·행동 종료까지'"
+    engine=engine.replace(shock_detail,"'공격 정산마다 피해 1 · 처음 감전을 건 돌의 다음 차례까지'")
     resume="if(battleResume)return false;const reason=battleResumeReason();if(reason){renderNotice('재개 보류 · '+reason,true);return false;}"
     if engine.count(resume)!=1:raise ValueError('BATTLE_RESUME_ANCHOR')
     engine=engine.replace(resume,resume+"if(game?.nativeBaseline){const result=game.s.phase==='order'?game.confirmPriorities():game.resume();syncInputs();renderGame();return result;}",1)

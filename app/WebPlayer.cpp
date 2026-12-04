@@ -241,7 +241,7 @@ struct State:std::enable_shared_from_this<State> {
             if(command.gauge){
                 const auto& gauge=*command.gauge;
                 if(battle.currentTurn==Team::Player&&battle.round==gauge.round&&battle.actionIndex==gauge.cursor)
-                    launchStone(battle,static_cast<std::size_t>(command.actor),battle.aimAngleDegrees,gauge.power,gauge.power==1.0);
+                    applyBattleCommand(battle,BattleCommand::Fire,static_cast<std::size_t>(command.actor),0.0,gauge.tick);
                 continue;
             }
             applyBattleCommand(battle, actions[static_cast<unsigned>(command.action)],
@@ -286,7 +286,8 @@ struct State:std::enable_shared_from_this<State> {
         hud.marker = gauge.marker;
         hud.center = gauge.center;
         hud.halfWidth = gauge.halfWidth;
-        hud.power = battle.currentTurn == Team::Enemy ? battle.enemyPower : gauge.power;
+        hud.gaugeTick = battle.actionTicks;
+        hud.power = battle.currentTurn == Team::Enemy ? battle.enemyPower : previewBattlePlayerPower(battle,gauge.power);
         switch (battle.phase) {
         case BattlePhase::AwaitingAction:
             hud.phase = battle.currentTurn == Team::Enemy ? "ai" : battle.aiming ? "aim" : "prepare";
@@ -428,9 +429,9 @@ struct State:std::enable_shared_from_this<State> {
                 const auto phase=shown.at("phase").get<std::string>();
                 if(shown.at("actorId")!=command.actor||shown.at("first")!="P"||shown.at("paused")==true||
                     (phase!="prepare"&&phase!="aim"))throw std::runtime_error("INPUT_GAUGE_STALE");
-                // Use the Host-owned gauge the player saw, without rewinding simulation time.
+                // Use the Host-owned gauge tick so launch applies power error exactly once.
                 command.gauge=HostGauge{request.at("snapshotRevision").get<std::uint64_t>(),shown.at("round").get<std::uint64_t>(),
-                    shown.at("cursor").get<std::uint64_t>(),shown.at("gauge").at("power").get<double>()};
+                    shown.at("cursor").get<std::uint64_t>(),shown.at("gauge").at("tick").get<std::size_t>()};
             }
             const auto result=commands.submit(command);if(result!=InputResult::Queued&&result!=InputResult::Duplicate)throw std::runtime_error("INPUT_REJECTED_"+std::to_string(static_cast<unsigned>(result)));
             if(result==InputResult::Queued&&(command.action==HostAction::Pause||command.action==HostAction::Fire))aimCursor(false);
