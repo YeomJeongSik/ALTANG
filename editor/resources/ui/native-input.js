@@ -29,6 +29,10 @@ const NativeInput={
     const fire=this.charging()&&this.chargeOwner();this.charge=null;
     if(fire)fireControl();renderGame();return fire;
   },
+  sameGauge(owner,r){return !!(r&&r.generation===owner.nativeGeneration&&r.round===owner.s.round&&r.cursor===owner.s.cursor&&r.actor===owner.s.actorId);},
+  gaugeReceipt(owner){return this.sameGauge(owner,owner.nativePresentedGauge)?owner.nativePresentedGauge:{generation:owner.nativeGeneration,revision:owner.nativeRevision,round:owner.s.round,cursor:owner.s.cursor,actor:owner.s.actorId,gauge:owner.nativeGauge};},
+  gauge(owner){return this.gaugeReceipt(owner).gauge;},
+  presentGauge(owner,receipt){if(owner!==game||!this.sameGauge(owner,receipt))return;const old=owner.nativePresentedGauge;if(old&&this.sameGauge(owner,old)&&old.revision>receipt.revision)return;owner.nativePresentedGauge=receipt;renderGauge();},
   aimPower(owner){return owner.humanControlled(owner.actor())&&['prepare','aim'].includes(owner.s.phase)&&!this.charging(owner)?1:owner.nativeGauge?.power??owner.s.power;},
   aimRange(owner,actor){const power=this.aimPower(owner);return aimUncertainty(owner,actor,power,owner.humanControlled(actor)&&power===1);},
   syncAim(){
@@ -57,7 +61,8 @@ const NativeInput={
     const delta=((m.target-m.angle+540)%360)-180;
     if(Math.abs(delta)<.001)return;
     m.angle=((m.angle+(Math.abs(delta)<.02?delta:delta*(1-Math.exp(-dt/.055))))%360+360)%360;
-    if(setAimAngle(m.angle)){syncInputs();drawBoard();}
+    this.smoothingAim=true;
+    try{if(setAimAngle(m.angle)){syncInputs();drawBoard();}}finally{this.smoothingAim=false;}
   },
   centerTurn(){this.syncAim();},
   beforeLayout(){
@@ -112,6 +117,8 @@ const NativeInput={
     if(typeof NativeIO!=='undefined'&&NativeIO.pending){if(kind==='Pause')NativeIO.pending.runtimeActive=false;return false;}
     if(!game?.nativeBaseline||game.nativeConnected===false)return false;
     if((kind==='Aim'||kind==='Fire')&&(!game.s.actorId||!canAim()))return false;
+    if(kind==='Aim'&&!this.smoothingAim)this.aimMotion=null;
+    if(kind==='CancelAim'){this.charge=null;this.aimMotion=null;}
     const shown=kind==='Fire'?game.nativeDisplayedGauge:null;
     if(kind==='Fire'&&(!shown||shown.generation!==game.nativeGeneration||shown.round!==game.s.round||shown.cursor!==game.s.cursor||shown.actor!==game.s.actorId))return false;
     let reply;
@@ -191,7 +198,9 @@ const originalNativeRequestAim=requestAimPointer;
 requestAimPointer=function(){if(game?.nativeBaseline)return NativeInput.syncAim();return originalNativeRequestAim();};
 addEventListener('keydown',event=>{
   if(event.code!=='Escape'||event.isComposing||focusedDialog||activeEditor!=='none'||SceneWorkspace.enabled||editorIO.busy||editorTextTarget(event.target))return;
+  const held=!!NativeInput.charge;NativeInput.charge=null;NativeInput.aimMotion=null;
   if(NativeInput.rawActive){NativeInput.userReleased=true;NativeInput.syncAim();}
+  if(held)renderGame();
 },true);
 canvas.addEventListener('pointerdown',event=>{
   if(!event.isTrusted||event.button!==0||!canLockAim())return;

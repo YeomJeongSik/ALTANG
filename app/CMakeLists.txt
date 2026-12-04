@@ -36,8 +36,9 @@ set_target_properties(altang_player PROPERTIES WIN32_EXECUTABLE TRUE)
 target_link_options(altang_player PRIVATE /ENTRY:mainCRTStartup)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 file(GLOB altang_ui_modules CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/editor/resources/ui/modules/*")
+list(APPEND altang_ui_modules "${PROJECT_SOURCE_DIR}/editor/assets/stone-materials.json")
 add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/generated/ui/native.html"
-    BYPRODUCTS "${CMAKE_BINARY_DIR}/generated/ui/native-export-source.json" "${CMAKE_BINARY_DIR}/generated/ui/native-pretendard.woff" "${CMAKE_BINARY_DIR}/generated/ui/native-fbx-worker.js" "${CMAKE_BINARY_DIR}/generated/ui/native-hdri-worker.js"
+    BYPRODUCTS "${CMAKE_BINARY_DIR}/generated/ui/native-default-project.js" "${CMAKE_BINARY_DIR}/generated/ui/native-export-source.json" "${CMAKE_BINARY_DIR}/generated/ui/native-pretendard.woff" "${CMAKE_BINARY_DIR}/generated/ui/native-fbx-worker.js" "${CMAKE_BINARY_DIR}/generated/ui/native-hdri-worker.js"
     COMMAND ${Python3_EXECUTABLE} -B "${PROJECT_SOURCE_DIR}/editor/tools/build_play_ui.py"
         --source "${PROJECT_SOURCE_DIR}/reference/web/prototype.html" --output "${CMAKE_BINARY_DIR}/generated/ui/native.html"
     DEPENDS "${PROJECT_SOURCE_DIR}/editor/resources/ui/native-startup.js" ${altang_ui_modules} "${PROJECT_SOURCE_DIR}/editor/tools/build_play_ui.py" "${PROJECT_SOURCE_DIR}/editor/tools/patch_native_render.py" "${PROJECT_SOURCE_DIR}/editor/tools/patch_scene_bindings.py" "${PROJECT_SOURCE_DIR}/editor/tools/patch_runtime.py" "${PROJECT_SOURCE_DIR}/editor/tools/patch_play_shell.py" "${PROJECT_SOURCE_DIR}/editor/resources/ui/native-rig-runtime.js" "${PROJECT_SOURCE_DIR}/editor/resources/ui/native-code-recovery.txt" "${PROJECT_SOURCE_DIR}/reference/web/prototype.html"

@@ -61,7 +61,7 @@ function nativeBaselineGame(input={}){
     const localAim=motion?.game===view&&motion.generation===frame.generation&&motion.actor===frame.actorId&&motion.round===frame.round&&motion.cursor===frame.cursor&&!frame.paused&&['prepare','aim'].includes(frame.phase);
     if(localAim&&Math.abs(((motion.target-motion.angle+540)%360)-180)<.001&&Math.abs(((frame.angle-motion.angle+540)%360)-180)<.001)NativeInput.aimMotion=null;
     if(replacement||frame.phase==='lost'&&view.s.phase!=='lost')lossDismissed=false;
-    if(replacement||frame.round!==view.s.round||frame.cursor!==view.s.cursor||frame.actorId!==view.s.actorId){view.s.timing=null;view.nativeDisplayedGauge=null;}
+    if(replacement||frame.round!==view.s.round||frame.cursor!==view.s.cursor||frame.actorId!==view.s.actorId){view.s.timing=null;view.nativeDisplayedGauge=null;view.nativePresentedGauge=null;}
     const templates={P:view.s.units.filter(u=>u.side==='P'),E:view.s.units.filter(u=>u.side==='E')},next=new Map();
     if(replacement){view.nativeNumbers.clear();view.nativeCounts={P:0,E:0};}
     const units=frame.units.map(record=>{

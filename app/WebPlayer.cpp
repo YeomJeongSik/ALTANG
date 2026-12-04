@@ -313,7 +313,7 @@ struct State:std::enable_shared_from_this<State> {
         auto frame=presentation.update(battle,hud,commands.generation());
         frame["sceneBindings"]=scene?scene->bindingInfo():Json{{"field",false},{"roles",Json::array()},{"meshes",0}};
         if(displaySnapshots.empty()||displaySnapshots.back().at("generation")!=frame.at("generation")||displaySnapshots.back().at("revision")!=frame.at("revision")){
-            displaySnapshots.push_back(frame);if(displaySnapshots.size()>4)displaySnapshots.pop_front();
+            displaySnapshots.push_back(frame);if(displaySnapshots.size()>32)displaySnapshots.pop_front();
         }
         return frame;
     }
@@ -380,7 +380,12 @@ struct State:std::enable_shared_from_this<State> {
         if(op=="rig-preview"){auto model=assets.model(request.at("id").get<std::string>());if(request.contains("sourceSHA256")&&request.at("sourceSHA256")!=model->sourceSHA256)throw std::runtime_error("RIG_SOURCE_MISMATCH");ensureScene();const auto output=pixelDestination(request);return finishPixels(scene->rigPreview(std::move(model),request,output),output);}
         if(op=="battle-visual"){
             if(request.at("generation")!=commands.generation()||!battleStarted)throw std::runtime_error("BATTLE_VISUAL_STALE");
-            ensureScene();scene->setBindings(request.at("definition"),{},true);return {{"ok",true}};
+            ensureScene();scene->setBindings(request.at("definition"),{},true,request.value("key",std::string{}));return {{"ok",true}};
+        }
+        if(op=="battle-visual-use"){
+            if(request.at("generation")!=commands.generation()||!battleStarted)throw std::runtime_error("BATTLE_VISUAL_STALE");
+            const auto key=request.at("key").get<std::string>();if(key.empty()||key.size()>8192)throw std::runtime_error("BATTLE_VISUAL_KEY");
+            return {{"ok",true},{"used",scene&&scene->useVisual(key)}};
         }
         if(op=="validate-material"||op=="preview-material"||op=="preview-close"){ensureScene();const auto output=op=="preview-material"?pixelDestination(request):std::span<std::uint8_t>{};return finishPixels(scene->materialCall(request,output),output);}
         if(op=="input-focus"){const bool active=request.at("active").get<bool>();input.focus(active);if(!active)aimCursor(false);return {{"ok",true}};}
@@ -577,6 +582,7 @@ struct State:std::enable_shared_from_this<State> {
             const auto readStart=std::chrono::steady_clock::now();
             result["display"]={{"units",frame.at("units")},{"effects",frame.at("effects")},{"effectAges",frame.at("effectAges")},{"actorId",frame.at("actorId")},{"phase",frame.at("phase")},
                 {"clock",frame.at("clock")},{"teams",frame.at("progression").at("teams")}};
+            result["gaugeReceipt"]={{"generation",frame.at("generation")},{"revision",frame.at("revision")},{"round",frame.at("round")},{"cursor",frame.at("cursor")},{"actor",frame.at("actorId")},{"gauge",frame.at("gauge")}};
             const auto info=scene->displayInfo();result.update(info);const bool bottomUp=request.value("bottomUp",false);result["bottomUp"]=bottomUp;
             if(output.empty()){std::vector<std::uint8_t> rgba(std::size_t(width)*height*4);scene->pixels(rgba,!bottomUp);result["rgba"]=base64(std::string_view(reinterpret_cast<const char*>(rgba.data()),rgba.size()));}
             else if(request.contains("pixelScope"))scene->streamPixels(output,result,request);else{scene->pixels(output,!bottomUp);result["pixelBytes"]=output.size();}

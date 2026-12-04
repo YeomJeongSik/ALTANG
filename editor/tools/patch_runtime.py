@@ -38,6 +38,7 @@ def patch(text,source_sizes):
     engine=engine.replace("const range=aimUncertainty(game,actor,s.power,game.humanControlled(actor)&&s.power===1)","const range=game.nativeBaseline?NativeInput.aimRange(game,actor):aimUncertainty(game,actor,s.power,game.humanControlled(actor)&&s.power===1)",1)
     engine=engine.replace("drawArrow(actor.x,actor.y,s.angle,s.power,TEAM_COLORS[actor.side]","drawArrow(actor.x,actor.y,s.angle,game.nativeBaseline?NativeInput.aimPower(game):s.power,TEAM_COLORS[actor.side]",1)
     engine=engine.replace('스페이스바로 확정','Space·좌클릭을 놓으면 발사').replace('스페이스바로 현재 타점에서 발사하세요.','Space·좌클릭을 누르는 동안 힘을 정하고 놓으면 발사합니다.')
+    engine=engine.replace("(p.type==='Integer'?'1':'.01')","(p.type==='Integer'?'1':p.range&&p.range.max-p.range.min<1?'.001':'.01')")
     # The Core does not expose attributable damage totals. Never present template zeros as measured totals.
     engine=engine.replace("s?s.stats[statsSide].toFixed(1):'0.0'","s?.nativeStatsUnavailable?'—':s?s.stats[statsSide].toFixed(1):'0.0'",1)
     engine=engine.replace("s?s.stats['stage'+statsSide].toFixed(1):'0.0'","s?.nativeStatsUnavailable?'—':s?s.stats['stage'+statsSide].toFixed(1):'0.0'",1)
