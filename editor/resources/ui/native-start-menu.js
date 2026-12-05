@@ -1,21 +1,33 @@
 'use strict';
-// Start settings menu: the iris closes to a dot, then a lit glass stone grows from the centered pause button's size and the rows slide in.
-// Esc, or a started game once its first frame is ready, plays it backwards. Detailed settings float over the blurred menu.
+// Both game menus share the iris, glass stone and staggered row animation.
+// Switching between the menus reverses and replays only the three rows.
 // Reference frame 1920x1080: circle (960,540) r220; row text left 1220/1250/1220, centers 426/540/654.
 const NativeStartMenu={
   iris:[0,700],grow:[600,1100],settle:[130,600],shrink:[130,1100],overshoot:1.25,rowStart:1100,stagger:110,rowTime:330,extent:1.35,readyLimit:4000,
+  page:'front',rowPosition:0,rowDirection:0,pendingPage:'',
   t:0,dir:0,mode:'',leaving:false,wait:0,frame:0,last:0,done:null,geometry:null,light:[-1.4,1.4],target:[-1.4,1.4],styled:new Set(),
   props:['left','top','width','height','font-size','line-height','opacity','translate'],
   end(){return this.rowStart+2*this.stagger+this.rowTime;},
   reduced(){return matchMedia('(prefers-reduced-motion: reduce)').matches;},
   init(){
     const cover=$('board-cover'),panel=cover?.querySelector('.start-panel');if(!panel)return;
-    this.cover=cover;this.panel=panel;this.screen=$('play-screen');
+    this.cover=cover;this.panel=panel;this.screen=$('play-screen');this.host=$('fullscreen-host');
     this.mask=Object.assign(document.createElement('div'),{className:'native-start-iris'});
     this.canvas=Object.assign(document.createElement('canvas'),{className:'native-start-glass'});
     this.label=Object.assign(document.createElement('span'),{className:'native-start-label',textContent:'게임 시작'});
     for(const node of [this.mask,this.canvas,this.label])node.setAttribute('aria-hidden','true');
     cover.prepend(this.mask,this.canvas);panel.append(this.label);
+    this.settingsRows=[[this.label,$('start-normal'),$('show-advanced')],[panel.querySelector('.start-difficulty')],[$('mode-buttons'),$('cover-message'),$('setup-error')]];
+    this.frontRows=[['새로 하기',()=>this.switchPage('start')],['이어 하기',()=>this.continueOrRetry()],['종료 하기',()=>NativeIO.close()]].map(([text,action])=>{
+      const button=Object.assign(document.createElement('button'),{type:'button',className:'native-front-action',textContent:text});
+      button.addEventListener('click',()=>{if(!cover.hasAttribute('data-start-busy'))action();});
+      panel.append(button);
+      return [button];
+    });
+    this.frontError=Object.assign(document.createElement('small'),{className:'native-front-error'});
+    this.frontError.setAttribute('role','status');
+    this.frontRows[2].push(this.frontError);
+    panel.append(this.frontError);
     this.gl=this.setupGL();if(!this.gl)this.canvas.classList.add('fallback');
     const sync=()=>this.sync();
     new MutationObserver(sync).observe(cover,{attributes:true,subtree:true,attributeFilter:['hidden','data-state','data-settings']});
@@ -43,15 +55,23 @@ const NativeStartMenu={
     if(!page&&this.t>0&&game&&!showSetup&&!window.SceneWorkspace?.enabled&&!this.reduced()){this.leaving=true;this.wait=0;this.dir=0;this.done=()=>this.reset();c.dataset.startLeaving='';this.play();return;}
     this.reset();if(!page)return;
     this.mode='main';c.dataset.startMenu='main';this.screen?.setAttribute('data-start-menu','');
+    this.intro=!game;
+    this.frontError.textContent='';
+    const resume=this.frontRows[1][0];
+    resume.textContent=game?'다시 하기':'이어 하기';
+    resume.disabled=!game;
+    if(!game&&this.hostReady)this.refreshContinue();
+    this.selectPage('front');
     const pb=$('pause-indicator');this.pauseFrom=!!pb&&!!this.pauseWas&&!!game&&!this.reduced();this.pauseWas=false;
     if(this.pauseFrom){try{pauseAnimation?.cancel();pauseAnimation=null;}catch{}this.pauseDriven=true;pb.hidden=false;}
     this.layout();this.t=this.reduced()?this.end():0;this.dir=1;this.apply();this.play();
   },
   reset(){
     const c=this.cover,was=this.mode;this.stop();this.clear();this.cool();this.warmed=false;this.handoff=false;this.pauseFrom=false;this.releasePause(false);this.mode='';this.leaving=false;this.done=null;this.dir=0;this.t=0;
-    for(const name of ['startMenu','startBusy','startLeaving','startLoading'])delete c.dataset[name];
+    this.rowDirection=0;this.rowPosition=0;this.pendingPage='';
+    for(const name of ['startMenu','startPage','startBusy','startLeaving','startLoading'])delete c.dataset[name];
     if(c.hidden||c.dataset.state!=='setup')c.removeAttribute('data-start-advanced');
-    this.screen?.removeAttribute('data-start-menu');this.canvas.style.filter='';
+    this.screen?.removeAttribute('data-start-menu');this.host.style.removeProperty('--menu-darkness');this.canvas.style.filter='';
     // Aim capture was held while the menu covered the battle; hand it back now.
     if(was&&game?.nativeBaseline&&!showSetup)try{NativeInput.syncAim();}catch{}
   },
@@ -70,7 +90,49 @@ const NativeStartMenu={
   },
   set(el,prop,value){if(!el)return;el.style.setProperty(prop,value,'important');this.styled.add(el);},
   clear(){for(const el of this.styled)for(const prop of this.props)el.style.removeProperty(prop);this.styled.clear();},
-  rowsEls(){return [[this.label,$('start-normal'),$('show-advanced')],[this.panel.querySelector('.start-difficulty')],[$('mode-buttons'),$('cover-message'),$('setup-error')]];},
+  rowsEls(){return this.page==='front'?this.frontRows:this.settingsRows;},
+  selectPage(page){
+    this.page=page;this.cover.dataset.startPage=page;
+    for(const els of this.frontRows)for(const el of els)el.inert=page!=='front'||this.rowDirection!==0;
+    for(const els of this.settingsRows)for(const el of els)el.inert=page!=='start'||this.rowDirection!==0;
+  },
+  onHostReady(){
+    this.hostReady=true;
+    if(this.mode==='main'&&!game)this.refreshContinue();
+  },
+  refreshContinue(){
+    const status=NativeHost.call({op:'campaign-status'});
+    this.frontRows[1][0].disabled=!status.available;
+    if(status.invalid)this.frontError.textContent='이전 진행 저장 파일을 읽을 수 없습니다.';
+  },
+  continueOrRetry(){
+    this.frontError.textContent='';
+    try{
+      if(game){$('restart').click();return;}
+      const status=NativeHost.call({op:'campaign-status'});
+      if(!status.available)throw Error('저장된 진행을 불러올 수 없습니다.');
+      const candidate=nativeBaselineGame({campaign:'continue',difficulty:status.difficulty,
+        background:$('background-color').value,soundVolume:Number($('sound-volume').value)/100});
+      game=candidate;savedNormal=null;
+      $('difficulty').value=game.s.difficulty;$('start-mode').value='normal';
+      $('random-placement').checked=!!game.s.config.randomPlacement;
+      $('custom-priority').checked=!!game.s.config.customPriority;
+      gameSettingValues.set(game,newGameValues());
+      resetUI();
+    }catch(error){this.frontError.textContent='게임을 다시 시작하지 못했습니다. '+error.message;}
+  },
+  focusPage(){(this.page==='front'?this.frontRows[0][0]:$('start-normal')).focus({preventScroll:true});},
+  switchPage(page){
+    if(this.rowDirection){
+      if(this.rowDirection<0&&this.page===page){this.pendingPage='';this.rowDirection=1;}
+      else if(this.rowDirection>0&&this.page!==page){this.pendingPage=page;this.rowDirection=-1;}
+      return;
+    }
+    if(page===this.page)return;
+    if(this.reduced()||this.t<this.end()){this.selectPage(page);this.apply();if(this.reduced())this.focusPage();return;}
+    this.pendingPage=page;this.rowPosition=this.end()-this.rowStart;this.rowDirection=-1;
+    this.selectPage(this.page);this.apply();this.play();
+  },
   layout(){
     const b=this.cover.getBoundingClientRect(),W=b.width,H=b.height;if(!W||!H)return;
     const u=Math.min(W/1920,H/1080),cx=W/2,cy=H/2,R=220*u,h=Math.max(40,64*u),x=cx+260*u,px=v=>v+'px';
@@ -81,10 +143,15 @@ const NativeStartMenu={
     const box=(el,left,center,width,height=h)=>{if(!el)return;this.set(el,'left',px(left));this.set(el,'top',px(center-height/2));if(width!=null)this.set(el,'width',px(width));this.set(el,'height',px(height));};
     this.set(this.label,'font-size',px(48*u));this.set(this.label,'line-height',px(h));
     box(this.label,x,cy-114*u,null);
+    this.frontRows.forEach(([button],i)=>{
+      this.set(button,'font-size',px(48*u));this.set(button,'line-height',px(h));
+      box(button,i===1?cx+290*u:x,cy+(i-1)*114*u,null);
+    });
     const play=x+this.label.getBoundingClientRect().width+20*u;box($('start-normal'),play,cy-114*u,h);box($('show-advanced'),play+h+12*u,cy-114*u,h);
     box(this.panel.querySelector('.start-difficulty'),cx+290*u,cy,360*u);
     box($('mode-buttons'),x,cy+114*u,360*u);
     const note=cy+114*u+h/2+14*u;
+    this.set(this.frontError,'left',px(x));this.set(this.frontError,'top',px(note));
     for(const [id,top] of [['cover-message',note],['setup-error',note+Math.max(18,26*u)]]){this.set($(id),'left',px(x));this.set($(id),'top',px(top));}
     const size=2*this.extent*R,device=Math.max(2,Math.min(1600,Math.round(size*Math.min(2,devicePixelRatio||1))));
     this.canvas.style.width=this.canvas.style.height=px(size);
@@ -103,23 +170,39 @@ const NativeStartMenu={
     if(this.leaving&&!this.dir){this.wait+=dt;this.warmup();if(this.ready()){this.cool();delete this.cover.dataset.startLoading;this.reverse(this.done);}else{this.cover.dataset.startLoading='';boardDirty=true;try{drawBoard();}catch{}}}
     if(this.dir&&!starting){
       this.t+=this.dir*dt*(this.dir<0?1.3:1);
-      if(this.t>=this.end()){this.t=this.end();this.dir=0;}
+      if(this.t>=this.end()){this.t=this.end();this.dir=0;this.focusPage();}
       else if(this.dir<0&&this.t<=0){this.t=0;this.dir=0;const done=this.done;this.done=null;this.apply();done?.();return;}
+    }
+    if(this.rowDirection){
+      const span=this.end()-this.rowStart;
+      this.rowPosition=Math.max(0,Math.min(span,this.rowPosition+this.rowDirection*dt));
+      if(this.rowDirection<0&&!this.rowPosition){
+        this.selectPage(this.pendingPage);this.pendingPage='';this.rowDirection=1;
+      }else if(this.rowDirection>0&&this.rowPosition===span){
+        this.rowDirection=0;this.selectPage(this.page);this.focusPage();
+      }
     }
     const k=1-Math.exp(-dt/70);let moving=false;
     for(let i=0;i<2;i++){const d=this.target[i]-this.light[i];this.light[i]+=d*k;if(Math.abs(d)>.002)moving=true;}
     this.apply();
-    if(this.dir||moving||starting||this.leaving)this.play();
+    if(this.dir||this.rowDirection||moving||starting||this.leaving)this.play();
+  },
+  irisEase(x){return x<.5?4*x*x*x:1-(-2*x+2)**3/2;},
+  paintIris(g){
+    const [start,end]=this.iris;
+    const closing=this.intro&&!this.leaving?1:Math.max(0,Math.min(1,(this.t-start)/(end-start)));
+    const darkness=this.irisEase(closing),far=Math.hypot(g.cx,g.cy)+2,dot=Math.max(1.5,3*g.u);
+    const radius=far+(dot-far)*darkness,black='var(--menu-black,#000)';
+    this.host.style.setProperty('--menu-darkness',`${darkness*100}%`);
+    this.mask.style.background=closing>=1?black:`radial-gradient(circle at 50% 50%,transparent ${radius}px,${black} ${radius+1}px)`;
+    const soft=closing>0&&closing<1?4*Math.min(1,closing/.25):0;
+    this.mask.style.backdropFilter=soft>.05?`blur(${soft.toFixed(2)}px)`:'';
+    return closing;
   },
   apply(){
     const g=this.geometry;if(!g||this.mode!=='main')return;
     const t=this.t,seg=(a,b)=>Math.max(0,Math.min(1,(t-a)/(b-a)));
-    const ease=x=>x<.5?4*x*x*x:1-(-2*x+2)**3/2,out=x=>1-(1-x)**3;
-    // The circle closes all the way to a dot before the screen turns black; reversed, it opens from that dot.
-    const far=Math.hypot(g.cx,g.cy)+2,dot=Math.max(1.5,3*g.u),closing=seg(...this.iris),radius=far+(dot-far)*ease(closing),grow=seg(...this.grow),stone=out(grow);
-    this.mask.style.background=closing>=1?'#0a0a0a':`radial-gradient(circle at 50% 50%,transparent ${radius}px,#0a0a0a ${radius+1}px)`;
-    // The battle seen through the iris softens a little while the menu comes and goes.
-    const soft=closing>0&&closing<1?4*Math.min(1,closing/.25):0;this.mask.style.backdropFilter=soft>.05?`blur(${soft.toFixed(2)}px)`:'';
+    const grow=seg(...this.grow),stone=1-(1-grow)**3,closing=this.paintIris(g);
     // The stone grows from the pause button's size to full size with an overshoot (and, reversed, swells slightly before shrinking).
     const back=(x,k)=>{const y=x-1;return 1+(k+1)*y**3+k*y**2;},unit=g.small/1.4,size=back(grow,this.overshoot);
     const handoff=this.handoff&&this.dir<0;let scale=unit+(1-unit)*size,opacity=Math.min(1,grow*4),blur=16*(1-stone);
@@ -127,7 +210,7 @@ const NativeStartMenu={
       // Esc back to a paused battle, one continuous move: the stone swells slightly, then shrinks (log scale, so it slows
       // evenly) through the pause button's size on to 60% of it. It is almost faded out by the time it lies over the pause
       // button, which plays its own appear animation (1.4x -> 1x) underneath as the opening iris uncovers it.
-      const p=1-seg(...this.shrink),E=1+Math.log(.6)/Math.log(unit),g=ease(p)-.25*Math.sin(Math.PI*p)*(1-p)**2,f=Math.max(0,Math.min(1,(p-.22)/.38));
+      const p=1-seg(...this.shrink),E=1+Math.log(.6)/Math.log(unit),g=this.irisEase(p)-.25*Math.sin(Math.PI*p)*(1-p)**2,f=Math.max(0,Math.min(1,(p-.22)/.38));
       scale=unit**(E*g);opacity=1-f*f*(3-2*f);blur=3*f;
       if(this.pauseTarget){if(t<this.settle[1])this.drivePause(this.pauseEase(1-seg(...this.settle)));}else this.releasePause(false);
     }else if(this.pauseFrom){
@@ -138,10 +221,12 @@ const NativeStartMenu={
     this.canvas.style.opacity=String(opacity);this.canvas.style.transform=`translate(-50%,-50%) scale(${scale})`;
     this.canvas.style.filter=blur>.01?`blur(${blur.toFixed(2)}px)`:'';
     this.rowsEls().forEach((els,i)=>{
-      const a=this.rowStart+i*this.stagger,k=out(seg(a,a+this.rowTime));
+      const rowPosition=this.rowDirection?this.rowPosition:t-this.rowStart;
+      const progress=Math.max(0,Math.min(1,(rowPosition-i*this.stagger)/this.rowTime));
+      const k=1-(1-progress)**3;
       for(const el of els){this.set(el,'opacity',String(k));this.set(el,'translate',(-48*g.u*(1-k))+'px 0');}
     });
-    if(this.dir||this.leaving||t<this.end())this.cover.dataset.startBusy='true';else delete this.cover.dataset.startBusy;
+    if(this.dir||this.rowDirection||this.leaving||t<this.end())this.cover.dataset.startBusy='true';else delete this.cover.dataset.startBusy;
     if(grow>0)this.render(1);
   },
   pointer(x,y){
@@ -181,14 +266,16 @@ const NativeStartMenu={
     this.play();
   },
   key(e){
-    if(e.code!=='Escape'||e.isComposing||!game)return;
+    if(e.code!=='Escape'||e.isComposing)return;
     // In battle, a real Esc opens the start screen; synthetic Esc keeps cancelling the aim.
-    if(!this.mode&&e.isTrusted&&!showSetup&&this.cover.hidden&&activeTab===3&&activeEditor==='none'&&!window.SceneWorkspace?.enabled&&!focusedDialog&&!editorIO.busy&&!NativeViewTransition.active()&&!editorTextTarget(e.target)){
+    if(game&&!this.mode&&e.isTrusted&&!showSetup&&this.cover.hidden&&activeTab===3&&activeEditor==='none'&&!window.SceneWorkspace?.enabled&&!focusedDialog&&!editorIO.busy&&!NativeViewTransition.active()&&!editorTextTarget(e.target)){
       e.preventDefault();e.stopImmediatePropagation();$('new-game').click();return;
     }
     if(this.mode!=='main'||this.leaving||this.cover.hasAttribute('data-start-advanced')||(focusedDialog&&focusedDialog!==this.cover))return;
     e.preventDefault();e.stopImmediatePropagation();
-    if(this.dir<0)return;
+    if(this.dir<0||e.repeat)return;
+    if(this.page==='start'||this.pendingPage==='start'){this.switchPage('front');return;}
+    if(!game||this.rowDirection)return;
     const close=()=>$('close-setup').click();
     if(this.reduced()){close();return;}
     // The pause button has already settled on the timeline; hand it to the prototype finished, then close.

@@ -1,0 +1,263 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ALTANG campaign stage",
+  "type": "object",
+  "required": [
+    "format",
+    "schemaVersion",
+    "stage",
+    "base",
+    "variants"
+  ],
+  "properties": {
+    "format": {
+      "const": "altang-campaign-stage"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "stage": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10
+    },
+    "base": {
+      "type": "object",
+      "required": [
+        "firstTurn",
+        "enemyDefaults",
+        "enemyMaterialLevels",
+        "enemies"
+      ],
+      "properties": {
+        "firstTurn": {
+          "enum": [
+            "player",
+            "enemy"
+          ]
+        },
+        "enemyDefaults": {
+          "type": "object",
+          "required": [
+            "baseHP",
+            "baseResistance",
+            "basePush"
+          ],
+          "properties": {
+            "baseHP": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 1000
+            },
+            "baseResistance": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "basePush": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 40
+            }
+          },
+          "additionalProperties": false
+        },
+        "enemyMaterialLevels": {
+          "$ref": "#/$defs/levels"
+        },
+        "enemies": {
+          "$ref": "#/$defs/enemies"
+        }
+      },
+      "additionalProperties": false
+    },
+    "variants": {
+      "type": "object",
+      "required": [
+        "easy",
+        "medium",
+        "hard"
+      ],
+      "properties": {
+        "easy": {
+          "$ref": "#/$defs/variant"
+        },
+        "medium": {
+          "type": "object",
+          "maxProperties": 0
+        },
+        "hard": {
+          "$ref": "#/$defs/variant"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "levels": {
+      "type": "object",
+      "properties": {
+        "fire": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "water": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "glass": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "rock": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "ice": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "electric": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        }
+      },
+      "additionalProperties": false
+    },
+    "enemies": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": {
+        "$ref": "#/$defs/enemy"
+      }
+    },
+    "enemy": {
+      "type": "object",
+      "required": [
+        "id",
+        "material",
+        "x",
+        "y",
+        "priority"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "material": {
+          "enum": [
+            "none",
+            "fire",
+            "water",
+            "glass",
+            "rock",
+            "ice",
+            "electric"
+          ]
+        },
+        "x": {
+          "type": "number",
+          "minimum": 48,
+          "maximum": 912
+        },
+        "y": {
+          "type": "number",
+          "minimum": 48,
+          "maximum": 552
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 11
+        },
+        "boss": {
+          "const": true
+        },
+        "radius": {
+          "const": 38
+        }
+      },
+      "additionalProperties": false,
+      "if": {
+        "required": [
+          "boss"
+        ]
+      },
+      "then": {
+        "required": [
+          "radius"
+        ],
+        "properties": {
+          "material": {
+            "const": "none"
+          },
+          "priority": {
+            "const": 11
+          }
+        }
+      },
+      "else": {
+        "not": {
+          "required": [
+            "radius"
+          ]
+        },
+        "properties": {
+          "priority": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          }
+        }
+      }
+    },
+    "variant": {
+      "type": "object",
+      "properties": {
+        "firstTurn": {
+          "enum": [
+            "player",
+            "enemy"
+          ]
+        },
+        "enemyDefaults": {
+          "type": "object",
+          "properties": {
+            "baseHP": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 1000
+            },
+            "baseResistance": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "basePush": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 40
+            }
+          },
+          "additionalProperties": false
+        },
+        "enemyMaterialLevels": {
+          "$ref": "#/$defs/levels"
+        },
+        "enemies": {
+          "$ref": "#/$defs/enemies"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

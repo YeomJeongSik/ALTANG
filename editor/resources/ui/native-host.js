@@ -44,6 +44,7 @@ function nativeBaselineGame(input={}){
   NativeModes.validate(options);
   const request={op:'begin-game',seed:options.seed,sceneBindings:start.sceneBindings,preserveCurrent:options.mode==='material'&&typeof game!=='undefined'&&game?.nativeBaseline&&game.s.mode==='normal'};
   if(start.settings)Object.assign(request,{settings:start.settings,placements:start.placements});
+  if(options.campaign)request.campaign=options.campaign;
   const view=new AlkkagiCore.Game(options),initial=NativeHost.call(request);
   view.nativeVisualSource=input?.sceneObjects?input:null;
   NativeBattleAudio.attach(view,input);
@@ -84,6 +85,7 @@ function nativeBaselineGame(input={}){
     view.nativeUnits=next;view.s.units=units;Object.assign(view.s,{actorId:frame.actorId,firstSide:frame.first,phase:frame.phase,paused:frame.paused,angle:frame.angle,power:frame.power,clock:frame.clock,ticks:frame.tick,round:frame.round,queue:frame.queue,cursor:frame.cursor});
     if(localAim)view.s.angle=motion.angle;
     if(frame.nativeOptions)Object.assign(view.s.config,frame.nativeOptions);
+    if(frame.campaignDifficulty)view.s.difficulty=frame.campaignDifficulty;
     if(replacement)view.nativeEffects=new Map();
     const nextEffects=new Map();
     view.s.effects=(frame.effects||[]).map(effect=>{
@@ -124,7 +126,7 @@ function nativeBaselineGame(input={}){
       if(!frame.accepted&&typeof renderRewards==='function')renderRewards();
       return frame.accepted&&changed;
     }catch(error){
-      view.nativeRewardError=(kind==='SwapPriorities'||kind==='ConfirmPriorities'?'순서':'보상')+' 요청을 완료하지 못했습니다. 다시 시도하세요.';
+      view.nativeRewardError=String(error.message).includes('CAMPAIGN_SAVE_FAILED')?'게임 진행을 저장하지 못했습니다. 보상 선택을 다시 시도하세요.':(kind==='SwapPriorities'||kind==='ConfirmPriorities'?'순서':'보상')+' 요청을 완료하지 못했습니다. 다시 시도하세요.';
       if(typeof renderRewards==='function')renderRewards();
       return false;
     }

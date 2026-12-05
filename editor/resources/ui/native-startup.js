@@ -73,7 +73,7 @@ globalThis.runNativeProof=async()=>{
      advance().phase!=='physics')throw Error('Stale actor or duplicate command was not ignored');
 
   report('native-ai-hp-and-victory');
-  const fixture=NativeHost.call({op:'proof-battle'});
+  const fixture=NativeHost.call({op:'proof-battle',keepCampaign:true});
   NativeInput.sequence=0;
   game.applyNativeFrame(fixture);
   renderGame();
@@ -130,6 +130,15 @@ globalThis.runNativeProof=async()=>{
   if(game.s.stage!==2||game.nativeGeneration<=won.generation||game.s.phase!=='prepare'||!$('rewards').hidden||NativeInput.sequence!==0||players.length!==survivors.length)throw Error('Native stage transition not displayed');
   if(players.some((u,i)=>u.mat!==survivors[i].mat||u.baseHP!==survivors[i].baseHP||u.hp!==u.nativeMaxHP))throw Error('Survivor growth differs after transition');
   if(game.s.units.filter(u=>u.side==='E').length!==3||pendingCardKey!==null||pendingTarget!==null)throw Error('New stage roster or selection differs');
+  report('campaign-save-and-retry');
+  const checkpoint=NativeHost.call({op:'campaign-status'});
+  if(!checkpoint.available||!game.restart()||game.s.stage!==2)throw Error('Campaign checkpoint or retry unavailable');
+  game=nativeBaselineGame({campaign:'new',difficulty:'hard',seed:123456789});
+  if(game.s.stage!==1||game.s.units.filter(u=>u.side==='E').some(u=>u.hp!==85))throw Error('New campaign layout differs');
+  if(!game.restart()||game.s.stage!==1)throw Error('Unsaved campaign retry loaded another run');
+  if(NativeHost.call({op:'campaign-status'}).difficulty!==checkpoint.difficulty)throw Error('New run replaced previous save');
+  game=nativeBaselineGame({campaign:'continue',difficulty:checkpoint.difficulty});
+  if(game.s.stage!==2||game.s.difficulty!==checkpoint.difficulty)throw Error('Campaign continue differs');
   game.applyNativeFrame(NativeHost.call({op:'proof-battle'}));
   renderGame();
 
@@ -427,6 +436,55 @@ async function finishNativeProofView(mode){
   flushBoard(0);return true;
 }
 function verifyNativeDisplayContracts(){
+  const host=$('fullscreen-host'),screen=$('play-screen'),background=$('background-color');
+  const previousBackground=background.value,previousStyles=host.style.cssText;
+  const previousFullscreen=host.classList.contains('window-fullscreen'),menu=NativeStartMenu;
+  const {t, intro, leaving}=menu,previousMask=menu.mask.style.cssText;
+  const sample=document.createElement('canvas');
+  sample.width=sample.height=1;
+  const ctx=sample.getContext('2d',{willReadFrequently:true});
+  const marginColor=()=>{
+    ctx.fillStyle=getComputedStyle(host).backgroundColor;ctx.fillRect(0,0,1,1);
+    return [...ctx.getImageData(0,0,1,1).data].slice(0,3);
+  };
+  try{
+    background.value='#315779';applyPlayTheme();
+    const expectedColor=getComputedStyle(screen).backgroundColor;
+    if(expectedColor!=='rgb(49, 87, 121)')throw Error('Play background did not update');
+    for(const fullscreen of [false,true]){
+      host.classList.toggle('window-fullscreen',fullscreen);
+      for(const [width,height] of [[960,540],[960,720],[1080,480],[480,720]]){
+        host.style.width=width+'px';host.style.height=height+'px';
+        const outer=host.getBoundingClientRect(),inner=screen.getBoundingClientRect();
+        const wantedWidth=Math.min(width,height*16/9),wantedHeight=wantedWidth*9/16;
+        const near=(a,b)=>Math.abs(a-b)<.1;
+        if(!near(inner.width,wantedWidth)||!near(inner.height,wantedHeight)||
+           !near(inner.x-outer.x,(width-wantedWidth)/2)||!near(inner.y-outer.y,(height-wantedHeight)/2))
+          throw Error('Play viewport fit differs for '+width+'×'+height);
+        const g={cx:inner.width/2,cy:inner.height/2,u:inner.width/1920};
+        const [first,last]=menu.iris,mid=(first+last)/2;
+        const cases=[
+          [true,false,first,[0,0,0]],
+          [true,true,mid,[24.5,43.5,60.5]],
+          [false,false,first,[49,87,121]],
+          [false,false,mid,[24.5,43.5,60.5]],
+          [false,false,last,[0,0,0]],
+          [false,true,mid,[24.5,43.5,60.5]],
+          [false,true,first,[49,87,121]]
+        ];
+        for(const [isIntro,isLeaving,at,color] of cases){
+          Object.assign(menu,{t:at,intro:isIntro,leaving:isLeaving});menu.paintIris(g);
+          if(marginColor().some((channel,i)=>Math.abs(channel-color[i])>1))throw Error('Play margin did not follow the iris');
+        }
+        if(getComputedStyle(screen).backgroundColor!==expectedColor)throw Error('Menu changed the game background');
+      }
+    }
+  }finally{
+    host.style.cssText=previousStyles;
+    host.classList.toggle('window-fullscreen',previousFullscreen);
+    Object.assign(menu,{t,intro,leaving});menu.mask.style.cssText=previousMask;
+    background.value=previousBackground;applyPlayTheme();
+  }
   for(const mode of ['2d','3d']){
     const p={mode,alphaFrom:mode==='2d'?0:1,fadeStart:mode==='2d'?120:0,fadeEnd:mode==='2d'?300:180};
     const start=NativeViewTransition.opacity(p,p.fadeStart),middle=NativeViewTransition.opacity(p,(p.fadeStart+p.fadeEnd)/2),end=NativeViewTransition.opacity(p,p.fadeEnd);

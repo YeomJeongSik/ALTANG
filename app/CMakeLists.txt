@@ -1,4 +1,4 @@
-add_executable(altang_player ../ALTANG_proj/main.cpp Application.cpp BaselineBattle.cpp WebPlayer.cpp)
+add_executable(altang_player ../ALTANG_proj/main.cpp Application.cpp BaselineBattle.cpp Campaign.cpp WebPlayer.cpp)
 target_link_libraries(altang_player PRIVATE altang_platform altang_renderer)
 # A and B stay independent before the stage-13 merge. The same app uses A's
 # real module automatically in the combined checkout; no game source is copied here.
@@ -50,6 +50,11 @@ add_custom_target(altang_web_resources
 add_dependencies(altang_web_resources altang_baseline_resources)
 add_dependencies(altang_player altang_web_resources)
 if(BUILD_TESTING)
+    if(TARGET altang_game)
+        add_executable(altang_campaign_replay tests/CampaignReplay.cpp Campaign.cpp)
+        target_link_libraries(altang_campaign_replay PRIVATE altang_game altang_core)
+        add_test(NAME campaign_replay COMMAND altang_campaign_replay "${PROJECT_SOURCE_DIR}/editor/resources")
+    endif()
     add_test(NAME web_startup COMMAND altang_player --startup-check)
     set_tests_properties(web_startup PROPERTIES TIMEOUT 75 RUN_SERIAL TRUE WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
     add_test(NAME web_play_ui COMMAND altang_player --web-ui-test)

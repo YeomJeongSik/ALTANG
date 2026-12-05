@@ -49,10 +49,11 @@ struct BattleOptions {
         auto next=battle;rebuild(next,true);battle=std::move(next);ordering=false;return true;
     }
     void restart(BattleState& battle){ordering=customPriority;stage=battle.stage;round=battle.round;observe(battle);}
-    void place(BattleState& battle,const std::vector<PlacementEdit>& pinned={})const{
+    void place(BattleState& battle,const std::vector<PlacementEdit>& pinned={},bool keepEnemies=false)const{
         if(!randomPlacement)return;
         std::vector<std::size_t> fixed;
         for(const auto& edit:pinned){int number=0;for(const auto& stone:battle.stones)if(stone.team==edit.team&&++number==edit.number){fixed.push_back(stone.id);break;}}
+        if(keepEnemies)for(const auto& stone:battle.stones)if(stone.team==Team::Enemy)fixed.push_back(stone.id);
         auto isFixed=[&](std::size_t id){return std::find(fixed.begin(),fixed.end(),id)!=fixed.end();};
         std::vector<const StoneState*> placed;for(const auto& stone:battle.stones)if(isFixed(stone.id))placed.push_back(&stone);
         std::uint32_t seed=battle.settings.seed^static_cast<std::uint32_t>(battle.stage*0x9e3779b9ull);if(!seed)seed=defaultBattleSeed;
