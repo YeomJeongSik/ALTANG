@@ -42,6 +42,7 @@ const NativeStartMenu={
     // Starting a game blocks the page while the battle and its view are built. Show the loading arc first, let it paint
     // (two frames), then replay the click; the arc spins on the compositor through the stall.
     $('start-normal').addEventListener('click',e=>{
+      if(e.isTrusted&&!game)NativeTutorial.arm();
       if(!e.isTrusted||this.mode!=='main'||this.leaving||this.dir<0||this.reduced())return;
       e.preventDefault();e.stopImmediatePropagation();this.cover.dataset.startLoading='';
       requestAnimationFrame(()=>requestAnimationFrame(()=>{$('start-normal').click();setTimeout(()=>{if(!this.leaving)delete this.cover.dataset.startLoading;},0);}));

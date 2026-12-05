@@ -165,3 +165,13 @@ body.native-play-only > main,.native-play-only #page-3,.native-play-only #page-3
 .native-start-title{display:none}
 .board-cover[data-start-menu=main] .native-start-title{display:block;position:absolute;margin:0;color:#fff;font-family:abeatbyKai,sans-serif;font-weight:400;line-height:1;letter-spacing:.114em;white-space:nowrap;pointer-events:none}
 .board-cover[data-start-advanced] .native-start-title{filter:blur(8px)!important}
+/* First-run tutorial: text box left of the gauge panel (same show/hide as the gauge), spotlight mask for HUD steps. */
+.native-tutorial-mask{position:absolute;inset:0;z-index:5;pointer-events:none;backdrop-filter:blur(3px) brightness(.45);-webkit-backdrop-filter:blur(3px) brightness(.45);opacity:1;transition:opacity 360ms cubic-bezier(.22,.61,.36,1)}
+.native-tutorial-mask[data-hide]{opacity:0}
+.native-tutorial-pop{position:absolute;z-index:7;box-sizing:border-box;margin:0;border:1px solid #d7e6ce38;border-radius:12px;background:#15221885;backdrop-filter:blur(4px);color:#fff;line-height:1.45;text-align:left;word-break:keep-all;pointer-events:none;opacity:1;filter:blur(0px);visibility:inherit;transition:opacity 360ms cubic-bezier(.22,.61,.36,1),filter 360ms cubic-bezier(.22,.61,.36,1),visibility 0s}
+.native-tutorial-pop[data-hide]{opacity:0;filter:blur(6px);visibility:hidden;transition-delay:0s,0s,360ms}
+.native-tutorial-pop b{display:block;font-size:1.07em;margin-bottom:.3em}
+.native-tutorial-pop p{margin:0}
+.native-tutorial-pop small{display:block;margin-top:.55em;font-size:.82em;opacity:.7}
+.native-play-only .battle-dock[data-tutorial-show]>.timing-panel,.native-play-only .battle-dock[data-tutorial-show]>.dock-actives{opacity:1;filter:blur(0px);visibility:inherit;transition-delay:0s}
+.native-tutorial-pop kbd{display:inline-block;padding:0 .6em;border-radius:.85em;background:#fff;color:#222;font:inherit;font-weight:600;line-height:1.35;text-shadow:none;box-shadow:0 1px 0 #0006}
