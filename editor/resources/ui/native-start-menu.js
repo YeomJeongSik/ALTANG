@@ -11,7 +11,7 @@ const NativeStartMenu={
   reduced(){return matchMedia('(prefers-reduced-motion: reduce)').matches;},
   init(){
     const cover=$('board-cover'),panel=cover?.querySelector('.start-panel');if(!panel)return;
-    this.cover=cover;this.panel=panel;this.screen=$('play-screen');
+    this.cover=cover;this.panel=panel;this.screen=$('play-screen');this.host=$('fullscreen-host');
     this.mask=Object.assign(document.createElement('div'),{className:'native-start-iris'});
     this.canvas=Object.assign(document.createElement('canvas'),{className:'native-start-glass'});
     this.label=Object.assign(document.createElement('span'),{className:'native-start-label',textContent:'게임 시작'});
@@ -55,6 +55,7 @@ const NativeStartMenu={
     if(!page&&this.t>0&&game&&!showSetup&&!window.SceneWorkspace?.enabled&&!this.reduced()){this.leaving=true;this.wait=0;this.dir=0;this.done=()=>this.reset();c.dataset.startLeaving='';this.play();return;}
     this.reset();if(!page)return;
     this.mode='main';c.dataset.startMenu='main';this.screen?.setAttribute('data-start-menu','');
+    this.intro=!game;
     this.frontError.textContent='';
     const resume=this.frontRows[1][0];
     resume.textContent=game?'다시 하기':'이어 하기';
@@ -70,7 +71,7 @@ const NativeStartMenu={
     this.rowDirection=0;this.rowPosition=0;this.pendingPage='';
     for(const name of ['startMenu','startPage','startBusy','startLeaving','startLoading'])delete c.dataset[name];
     if(c.hidden||c.dataset.state!=='setup')c.removeAttribute('data-start-advanced');
-    this.screen?.removeAttribute('data-start-menu');this.canvas.style.filter='';
+    this.screen?.removeAttribute('data-start-menu');this.host.style.removeProperty('--menu-darkness');this.canvas.style.filter='';
     // Aim capture was held while the menu covered the battle; hand it back now.
     if(was&&game?.nativeBaseline&&!showSetup)try{NativeInput.syncAim();}catch{}
   },
@@ -186,15 +187,22 @@ const NativeStartMenu={
     this.apply();
     if(this.dir||this.rowDirection||moving||starting||this.leaving)this.play();
   },
+  irisEase(x){return x<.5?4*x*x*x:1-(-2*x+2)**3/2;},
+  paintIris(g){
+    const [start,end]=this.iris;
+    const closing=this.intro&&!this.leaving?1:Math.max(0,Math.min(1,(this.t-start)/(end-start)));
+    const darkness=this.irisEase(closing),far=Math.hypot(g.cx,g.cy)+2,dot=Math.max(1.5,3*g.u);
+    const radius=far+(dot-far)*darkness,black='var(--menu-black,#000)';
+    this.host.style.setProperty('--menu-darkness',`${darkness*100}%`);
+    this.mask.style.background=closing>=1?black:`radial-gradient(circle at 50% 50%,transparent ${radius}px,${black} ${radius+1}px)`;
+    const soft=closing>0&&closing<1?4*Math.min(1,closing/.25):0;
+    this.mask.style.backdropFilter=soft>.05?`blur(${soft.toFixed(2)}px)`:'';
+    return closing;
+  },
   apply(){
     const g=this.geometry;if(!g||this.mode!=='main')return;
     const t=this.t,seg=(a,b)=>Math.max(0,Math.min(1,(t-a)/(b-a)));
-    const ease=x=>x<.5?4*x*x*x:1-(-2*x+2)**3/2,out=x=>1-(1-x)**3;
-    // The circle closes all the way to a dot before the screen turns black; reversed, it opens from that dot.
-    const far=Math.hypot(g.cx,g.cy)+2,dot=Math.max(1.5,3*g.u),closing=seg(...this.iris),radius=far+(dot-far)*ease(closing),grow=seg(...this.grow),stone=out(grow);
-    this.mask.style.background=closing>=1?'#0a0a0a':`radial-gradient(circle at 50% 50%,transparent ${radius}px,#0a0a0a ${radius+1}px)`;
-    // The battle seen through the iris softens a little while the menu comes and goes.
-    const soft=closing>0&&closing<1?4*Math.min(1,closing/.25):0;this.mask.style.backdropFilter=soft>.05?`blur(${soft.toFixed(2)}px)`:'';
+    const grow=seg(...this.grow),stone=1-(1-grow)**3,closing=this.paintIris(g);
     // The stone grows from the pause button's size to full size with an overshoot (and, reversed, swells slightly before shrinking).
     const back=(x,k)=>{const y=x-1;return 1+(k+1)*y**3+k*y**2;},unit=g.small/1.4,size=back(grow,this.overshoot);
     const handoff=this.handoff&&this.dir<0;let scale=unit+(1-unit)*size,opacity=Math.min(1,grow*4),blur=16*(1-stone);
@@ -202,7 +210,7 @@ const NativeStartMenu={
       // Esc back to a paused battle, one continuous move: the stone swells slightly, then shrinks (log scale, so it slows
       // evenly) through the pause button's size on to 60% of it. It is almost faded out by the time it lies over the pause
       // button, which plays its own appear animation (1.4x -> 1x) underneath as the opening iris uncovers it.
-      const p=1-seg(...this.shrink),E=1+Math.log(.6)/Math.log(unit),g=ease(p)-.25*Math.sin(Math.PI*p)*(1-p)**2,f=Math.max(0,Math.min(1,(p-.22)/.38));
+      const p=1-seg(...this.shrink),E=1+Math.log(.6)/Math.log(unit),g=this.irisEase(p)-.25*Math.sin(Math.PI*p)*(1-p)**2,f=Math.max(0,Math.min(1,(p-.22)/.38));
       scale=unit**(E*g);opacity=1-f*f*(3-2*f);blur=3*f;
       if(this.pauseTarget){if(t<this.settle[1])this.drivePause(this.pauseEase(1-seg(...this.settle)));}else this.releasePause(false);
     }else if(this.pauseFrom){

@@ -438,7 +438,15 @@ async function finishNativeProofView(mode){
 function verifyNativeDisplayContracts(){
   const host=$('fullscreen-host'),screen=$('play-screen'),background=$('background-color');
   const previousBackground=background.value,previousStyles=host.style.cssText;
-  const previousFullscreen=host.classList.contains('window-fullscreen');
+  const previousFullscreen=host.classList.contains('window-fullscreen'),menu=NativeStartMenu;
+  const {t, intro, leaving}=menu,previousMask=menu.mask.style.cssText;
+  const sample=document.createElement('canvas');
+  sample.width=sample.height=1;
+  const ctx=sample.getContext('2d',{willReadFrequently:true});
+  const marginColor=()=>{
+    ctx.fillStyle=getComputedStyle(host).backgroundColor;ctx.fillRect(0,0,1,1);
+    return [...ctx.getImageData(0,0,1,1).data].slice(0,3);
+  };
   try{
     background.value='#315779';applyPlayTheme();
     const expectedColor=getComputedStyle(screen).backgroundColor;
@@ -453,13 +461,28 @@ function verifyNativeDisplayContracts(){
         if(!near(inner.width,wantedWidth)||!near(inner.height,wantedHeight)||
            !near(inner.x-outer.x,(width-wantedWidth)/2)||!near(inner.y-outer.y,(height-wantedHeight)/2))
           throw Error('Play viewport fit differs for '+width+'×'+height);
-        if(getComputedStyle(host).backgroundColor!==expectedColor)throw Error('Play margin background differs');
+        const g={cx:inner.width/2,cy:inner.height/2,u:inner.width/1920};
+        const [first,last]=menu.iris,mid=(first+last)/2;
+        const cases=[
+          [true,false,first,[0,0,0]],
+          [true,true,mid,[24.5,43.5,60.5]],
+          [false,false,first,[49,87,121]],
+          [false,false,mid,[24.5,43.5,60.5]],
+          [false,false,last,[0,0,0]],
+          [false,true,mid,[24.5,43.5,60.5]],
+          [false,true,first,[49,87,121]]
+        ];
+        for(const [isIntro,isLeaving,at,color] of cases){
+          Object.assign(menu,{t:at,intro:isIntro,leaving:isLeaving});menu.paintIris(g);
+          if(marginColor().some((channel,i)=>Math.abs(channel-color[i])>1))throw Error('Play margin did not follow the iris');
+        }
         if(getComputedStyle(screen).backgroundColor!==expectedColor)throw Error('Menu changed the game background');
       }
     }
   }finally{
     host.style.cssText=previousStyles;
     host.classList.toggle('window-fullscreen',previousFullscreen);
+    Object.assign(menu,{t,intro,leaving});menu.mask.style.cssText=previousMask;
     background.value=previousBackground;applyPlayTheme();
   }
   for(const mode of ['2d','3d']){

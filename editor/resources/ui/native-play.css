@@ -8,10 +8,12 @@ body.native-play-only > main,.native-play-only #page-3,.native-play-only #page-3
 .native-play-only .native-play-host{
   position:fixed;inset:0;width:100%;height:100%;max-width:none;margin:0;
   display:grid;place-items:center;container-type:size;overflow:hidden;
-  background:var(--play-bg,#26382c);
+  --menu-black:#000;
+  --margin-background:color-mix(in srgb,var(--play-bg,#26382c),var(--menu-black) var(--menu-darkness,0%));
+  background:var(--margin-background);
 }
 .native-play-only .native-play-host.window-fullscreen,.native-play-only .native-play-host::backdrop{
-  background:var(--play-bg,#26382c);
+  background:var(--margin-background);
 }
 .native-play-only #play-screen{
   box-sizing:border-box;width:min(100cqw,calc(100cqh * 16 / 9));height:auto;
