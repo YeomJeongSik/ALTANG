@@ -12,7 +12,7 @@ const NativeSceneStart={
   },
   lights(project){
     const world=SceneProject.world(project);
-    const lights={ambient:[.18,.18,.18],direction:[4,9,6],directionColor:[2,1.88,1.66],points:[]};
+    const lights={ambient:[.3,.3,.3],direction:[-1,8,-10],directionColor:[2.4,2.25,2],points:[]};
     let directional=false;
     for(const entry of world.values())if(entry.active&&entry.collectionVisible!==false)for(const component of entry.object.components){
       if(!['DirectionalLight','PointLight'].includes(component.type))continue;

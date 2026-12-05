@@ -71,20 +71,18 @@ Rocks016_1K-PNG_Displacement.png
   source SHA256: 676e53196852e64f21c709a4b67e9f6a0abfff111df3f27d791d4ed80ac5784f
   encoded SHA256: a485cd3f73245a681701a86f2884ba1a1d4cb144b47b574d8e79441fff9aebbe
 
-Wood095 / https://ambientcg.com/view?id=Wood095
-ZIP SHA256: fd6bb741ca3551c5860fb8234228f49a7112121f16679d24b3e3cf1677f703bb
-Wood095_1K-PNG_Color.png
-  source SHA256: db7abc2ff1e3ec39be84a9e199d1d4b1195e6cc2c202ba5e06ad4069929895ae
-  encoded SHA256: db7abc2ff1e3ec39be84a9e199d1d4b1195e6cc2c202ba5e06ad4069929895ae
-Wood095_1K-PNG_NormalGL.png
-  source SHA256: 10196401d1665ce9ad98fc50a36f2057ab402b98bbe0c780929f68a6297f19b9
-  encoded SHA256: 00697ca91d26fd597ddbf295935c4917d1cde190e9f6e7711dbda46e16035d39
-Wood095_1K-PNG_Roughness.png
-  source SHA256: bbfa72df42407f3eb2159127b1bc1f7fa74bf9223b7e92843b6833dae1603bc7
-  encoded SHA256: bbfa72df42407f3eb2159127b1bc1f7fa74bf9223b7e92843b6833dae1603bc7
-Wood095_1K-PNG_Displacement.png
-  source SHA256: 5a03496440deab8a0121b7c02165a23347582cda4f3c08b14988756f70279406
-  encoded SHA256: 3e0c58984fe6311872f7944069bbf5b344c7734f09a3d5af18afacd7b8c79b12
+field: Metal051C / https://ambientcg.com/view?id=Metal051C
+ZIP SHA256: bfc92871424276f2eadd6921905f4f12c6465ea18dc10c0cb2e5817b2240d49b
+Metal051C_2K-PNG_Color.png (1024 square)
+  encoded SHA256: b8655df4c8aa1369febf55b3d4d257d1a6d95c508849d71b4404929c95b4391d
+Metal051C_2K-PNG_NormalGL.png (1024 square, renormalized)
+  encoded SHA256: 6d25c95edfad058d5abe522924aa4b40ae3899345a354ac809623f595b4d958b
+Metal051C_2K-PNG_Roughness.png (1024 square)
+  encoded SHA256: ac8d6a5138bf63bd4879d84f1e83d19b7b6c40ca086e90beca345d829d852930
+Metal051C_2K-PNG_Displacement.png (1024 square, 8-bit)
+  encoded SHA256: 5404517f4007adaab079b2c3ca828e3069f13299522f7701a2c834d9aac68822
+Metal051C_2K-PNG_Metalness.png (1024 square, raised toward full metalness)
+  encoded SHA256: d53248968a5b66b0e03f1b63ed97b7e0a3a7d9c91679fc8f89e960c92e2c4329
 
 Porcelain001 / https://ambientcg.com/view?id=Porcelain001
 ZIP SHA256: c0665a1754da0df667066f8ef2a55652992f5e42f0663fc1f92c31d5a0cb1050

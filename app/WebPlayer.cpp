@@ -508,7 +508,7 @@ struct State:std::enable_shared_from_this<State> {
             if(!bindings.contains("environment")||bindings.at("environment").is_null()){
                 if(!defaultEnvironment)defaultEnvironment=std::make_shared<const EnvironmentData>(decodeEnvironment(readFile(resources/"ui/environments/autumn_field_puresky_2k.exr",32ull*1024*1024),"autumn_field_puresky_2k.exr"));
                 fallbackEnvironment=defaultEnvironment;
-                bindings["environment"]={{"hash",defaultEnvironment->asset.at("metadata").at("sourceSHA256")},{"yaw",0},{"intensity",1},{"rotationMatrix",{1,0,0,0,1,0,0,0,1}}};
+                bindings["environment"]={{"hash",defaultEnvironment->asset.at("metadata").at("sourceSHA256")},{"yaw",0},{"intensity",2},{"rotationMatrix",{1,0,0,0,1,0,0,0,1}}};
             }
             const auto mode=request.value("settings",Json::object()).value("mode",std::string("normal"));
             std::optional<ParkedBattle> suspended;if(mode=="material"&&request.value("preserveCurrent",false)&&battleStarted&&activeMode=="normal"){suspended=ParkedBattle{battle,commands.generation(),battleTicks,tickRemainder,confirmedRewardKey,activeBindings,activeEnvironment,presentation,options};suspended->battle.paused=true;}

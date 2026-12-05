@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "ModelImport.h"
 #include <glm/glm.hpp>
 #include <span>
@@ -7,7 +7,7 @@ namespace altang {
 struct AtlasPatch {std::string baseKey;glm::ivec4 region{};};
 struct SceneView {
     glm::vec3 eye{0,9,9},target{0};
-    glm::vec3 ambient{.18f},direction{4,9,6},directionColor{2,1.88f,1.66f};
+    glm::vec3 ambient{.3f},direction{-1,8,-10},directionColor{2.4f,2.25f,2.f};
     std::array<glm::vec3,4> pointPosition{},pointColor{};std::array<float,4> pointRange{};
     int textureQuality{2},shadowSize{2048};float mipDistance{1};std::size_t particleLimit{512};
     bool orthographic{true},shadow{true},opticsBackdrop{};float span{11},time{},nearPlane{.05f},farPlane{100},fov{45},offset{};glm::vec4 background{.025f,.035f,.055f,1};
