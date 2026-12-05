@@ -1,6 +1,13 @@
 'use strict';
 document.body.classList.add('native-play-only');
-document.getElementById('fullscreen-host').classList.add('native-play-host');
+const nativePlayHost=$('fullscreen-host');
+nativePlayHost.classList.add('native-play-host');
+const nativeApplyTheme=applyPlayTheme;
+applyPlayTheme=function(){
+  nativeApplyTheme();
+  nativePlayHost.style.setProperty('--play-bg',$('play-screen').style.getPropertyValue('--play-bg'));
+};
+applyPlayTheme();
 const nativePageChrome=[document.querySelector('.brand')?.closest('header'),document.querySelector('body > footer'),document.querySelector('.prototype-description'),document.getElementById('play-details')].filter(Boolean);
 for(const element of nativePageChrome){element.classList.add('native-page-chrome');element.inert=true;}
 const nativeOriginalTabSwitch=switchTab;

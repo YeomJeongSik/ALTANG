@@ -436,6 +436,32 @@ async function finishNativeProofView(mode){
   flushBoard(0);return true;
 }
 function verifyNativeDisplayContracts(){
+  const host=$('fullscreen-host'),screen=$('play-screen'),background=$('background-color');
+  const previousBackground=background.value,previousStyles=host.style.cssText;
+  const previousFullscreen=host.classList.contains('window-fullscreen');
+  try{
+    background.value='#315779';applyPlayTheme();
+    const expectedColor=getComputedStyle(screen).backgroundColor;
+    if(expectedColor!=='rgb(49, 87, 121)')throw Error('Play background did not update');
+    for(const fullscreen of [false,true]){
+      host.classList.toggle('window-fullscreen',fullscreen);
+      for(const [width,height] of [[960,540],[960,720],[1080,480],[480,720]]){
+        host.style.width=width+'px';host.style.height=height+'px';
+        const outer=host.getBoundingClientRect(),inner=screen.getBoundingClientRect();
+        const wantedWidth=Math.min(width,height*16/9),wantedHeight=wantedWidth*9/16;
+        const near=(a,b)=>Math.abs(a-b)<.1;
+        if(!near(inner.width,wantedWidth)||!near(inner.height,wantedHeight)||
+           !near(inner.x-outer.x,(width-wantedWidth)/2)||!near(inner.y-outer.y,(height-wantedHeight)/2))
+          throw Error('Play viewport fit differs for '+width+'×'+height);
+        if(getComputedStyle(host).backgroundColor!==expectedColor)throw Error('Play margin background differs');
+        if(getComputedStyle(screen).backgroundColor!==expectedColor)throw Error('Menu changed the game background');
+      }
+    }
+  }finally{
+    host.style.cssText=previousStyles;
+    host.classList.toggle('window-fullscreen',previousFullscreen);
+    background.value=previousBackground;applyPlayTheme();
+  }
   for(const mode of ['2d','3d']){
     const p={mode,alphaFrom:mode==='2d'?0:1,fadeStart:mode==='2d'?120:0,fadeEnd:mode==='2d'?300:180};
     const start=NativeViewTransition.opacity(p,p.fadeStart),middle=NativeViewTransition.opacity(p,(p.fadeStart+p.fadeEnd)/2),end=NativeViewTransition.opacity(p,p.fadeEnd);
