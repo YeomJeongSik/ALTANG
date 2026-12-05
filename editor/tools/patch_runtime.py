@@ -1,6 +1,71 @@
 """Preserve the pinned UI while updating its recovery and derived Rig services."""
 from pathlib import Path
 
+def patch_optics(text):
+    import json
+    scene_blend="for(const d of visibleDraws){const blend=d.material.bundle.renderSettings.mode==='Blend';gl.depthMask(!blend);"
+    scene_start=text.index('<script id="scene-renderer-script">');scene_end=text.index('</script>',scene_start)
+    scene=text[scene_start:scene_end]
+    if scene.count(scene_blend)!=1:raise ValueError('SCENE_OPTICS_BLEND_ANCHOR')
+    scene=scene.replace(scene_blend,"this.opticalBackground=null;let opaquePending=!wire&&visibleDraws.some(d=>NativeSurface.refracts(d.material));"+scene_blend+"if(blend&&opaquePending){opaquePending=false;this.opticalBackground=NativeSurface.captureOpaque(this);}",1)
+    text=text[:scene_start]+scene+text[scene_end:]
+    # The packaged Web view prefers these embedded meshes over procedural fallbacks.
+    resource_tag='<script id="webgl-resources-script">const WEBGL_RESOURCES='
+    start=text.index(resource_tag)+len(resource_tag)
+    embedded,length=json.JSONDecoder().raw_decode(text[start:])
+    for name in ['stone','stoneLow']:
+        indices=embedded['meshes'][name]['indices']
+        if len(indices)%3:raise ValueError('STONE_WINDING_TRIANGLES')
+        indices[1::3],indices[2::3]=indices[2::3],indices[1::3]
+    text=text[:start]+json.dumps(embedded,separators=(',',':'))+text[start+length:]
+    start=text.index('<script id="render3d-script">');end=text.index('</script>',start);renderer=text[start:end]
+    optics_hooks=[
+        ("if(!artifact)throw Error('정상 Pass Source 없음');sources=artifact.sources;",
+         "if(!artifact)throw Error('정상 Pass Source 없음');artifact=NativeSurface.shader(m,artifact);sources=artifact.sources;"),
+        ('ticket.programs[name]=program;this.reflectMaterial(program,m,depth);',
+         'ticket.programs[name]=program;program.altangOptics=!!artifact?.optics;this.reflectMaterial(program,m,depth);'),
+        ('expected=p?pt[p.type]:abi.uniforms[name];',
+         'expected=p?pt[p.type]:abi.uniforms[name]||(program.altangOptics?NativeSurface.opticsUniforms[name]:undefined);'),
+        ('this.boundImageSamplers=sampler;return true;',
+         'this.boundImageSamplers=sampler;NativeSurface.bindOptics(this,m);return true;'),
+        ('t.w*t.h*(t.samples>1?4+t.samples*8:8)',
+         't.w*t.h*((t.samples>1?4+t.samples*8:8)+(t.opaque?8:0))'),
+        ('releaseTarget(t){const gl=this.gl;if(!t)return;',
+         'releaseTarget(t){const gl=this.gl;if(!t)return;if(t.opaque){gl.deleteFramebuffer(t.opaque.frame);gl.deleteTexture(t.opaque.texture);gl.deleteTexture(t.opaque.depth);t.opaque=null;}'),
+        ('const surfaceUnits=[...(game?.s.units||[])];',
+         'this.opticalBackground=null;const surfaceUnits=[...(game?.s.units||[])];'),
+        ("for(const u of surfaceUnits){const blend=this.sceneMaterials?.unit(u).bundle.renderSettings.mode==='Blend';if(blend){",
+         "let opaquePending=surfaceUnits.some(u=>NativeSurface.refracts(this.sceneMaterials?.unit(u)));for(const u of surfaceUnits){const blend=this.sceneMaterials?.unit(u).bundle.renderSettings.mode==='Blend';if(blend){if(opaquePending){opaquePending=false;this.opticalBackground=NativeSurface.captureOpaque(this);}"),
+        ('this.bindSurface(material?.bundle.extensions.alkkagiEditor.pass===\'Surface\'?material:null);',
+         "this.opticalBackground=null;if(NativeSurface.optical(material)){NativeSurface.previewBackdrop(this,rgb(background));if(NativeSurface.refracts(material))this.opticalBackground=NativeSurface.captureOpaque(this);}this.bindSurface(material?.bundle.extensions.alkkagiEditor.pass==='Surface'?material:null);"),
+    ]
+    for anchor,replacement in optics_hooks:
+        if renderer.count(anchor)!=1:raise ValueError('SCREEN_OPTICS_ANCHOR: '+anchor)
+        renderer=renderer.replace(anchor,replacement,1)
+    # Match the outward-facing Native stone meshes in both Web detail levels.
+    stone_start=renderer.index('function stoneMesh(){')
+    stone_end=renderer.index('function boxMesh(){',stone_start)
+    stones=renderer[stone_start:stone_end]
+    for old,new in [('indices.push(a,b,a+1)','indices.push(a,a+1,b)'),
+                    ('indices.push(a+1,b,b+1)','indices.push(a+1,b+1,b)'),
+                    ('indices.push(a,b,a+1,a+1,b,b+1,a+1,b+1,a+2)','indices.push(a,a+1,b,a+1,b+1,b,a+1,a+2,b+1)'),
+                    ('indices.push(lower+j,pole+j,lower+j+1)','indices.push(lower+j,lower+j+1,pole+j)')]:
+        if old not in stones:raise ValueError('STONE_WINDING_ANCHOR')
+        stones=stones.replace(old,new)
+    renderer=renderer[:stone_start]+stones+renderer[stone_end:]
+    return text[:start]+renderer+text[end:]
+
+
+def patch_team_materials(engine):
+    for anchor,replacement in [
+        ("key=u.mat+'|'+!!u.boss","key=u.mat+'|'+!!u.boss+'|'+u.side"),
+        ("const key=u.boss?'boss':u.mat;if(!baseUnits.has(key))baseUnits.set(key,EditorMaterials.material(project,e.visualTemplates.find(t=>t.id===key).materialRef));",
+         "const key=(u.boss?'boss':u.mat)+'|'+u.side;if(!baseUnits.has(key))baseUnits.set(key,EditorMaterials.defaultUnitMaterial(project,u));")]:
+        if engine.count(anchor)!=1:raise ValueError('TEAM_DEFAULT_MATERIAL_ANCHOR')
+        engine=engine.replace(anchor,replacement,1)
+    return engine
+
+
 def patch(text,source_sizes):
     resources=Path(__file__).resolve().parents[1]/'resources/ui'
     for name in ['contracts/rig/project.cjs','src/editor-hdri.js','src/enhanced-project.js','src/materials.js','src/persistence.js']:
@@ -22,7 +87,26 @@ def patch(text,source_sizes):
     if module.count(anchor)!=1:raise ValueError('CODE_RECOVERY_ANCHOR')
     module=module.replace(anchor,(resources/'native-code-recovery.txt').read_text(encoding='utf-8')+'\nreturn {captureRecovery,validateRecovery,restoreRecovery,enter,exit,open,create,flush,stash,reset,selectFinder,',1)
     text=text[:start]+module+text[end:]
+    start=text.index('<script id="editor-runtime-script">');end=text.index('</script>',start);runtime=text[start:end]
+    preview_ready='const ready=gpu?.poll();if(ready&&ready.width===size[0]&&ready.height===size[1])'
+    if runtime.count(preview_ready)!=1:raise ValueError('FINDER_PREVIEW_SIZE_RETRY_ANCHOR')
+    runtime=runtime.replace(preview_ready,'const ready=gpu?.poll();if(ready&&(ready.width!==size[0]||ready.height!==size[1]))dirty=true;if(ready&&ready.width===size[0]&&ready.height===size[1])',1)
+    text=text[:start]+runtime+text[end:]
+    start=text.index('<script id="scene-editor-script">');end=text.index('</script>',start);scene=text[start:end]
+    for anchor,replacement in [
+        ('globalThis.SceneEditorWorkspace?.active?SceneEditorWorkspace.selection():finderPanel.selection',"globalThis.SceneEditorWorkspace?.active&&finderPanel.selection?.section!=='legacy'?SceneEditorWorkspace.selection():finderPanel.selection"),
+        ('globalThis.SceneEditorWorkspace?.active?SceneEditorWorkspace.describe():FinderPreview.describe(p,selection)',"globalThis.SceneEditorWorkspace?.active&&selection?.section!=='legacy'?SceneEditorWorkspace.describe():FinderPreview.describe(p,selection)")]:
+        if scene.count(anchor)!=1:raise ValueError('FINDER_LEGACY_SELECTION_ANCHOR')
+        scene=scene.replace(anchor,replacement,1)
+    text=text[:start]+scene+text[end:]
     start=text.index('<script id="engine-script">');end=text.index('</script>',start);engine=text[start:end]
+    engine=patch_team_materials(engine)
+    preview_label="desc.material?desc.material.masterId+' · 정상':'LegacyAppearance v1'"
+    if engine.count(preview_label)!=1:raise ValueError('PREVIEW_MATERIAL_LABEL_ANCHOR')
+    engine=engine.replace(preview_label,"desc.material?desc.material.masterId+(desc.material.ref.kind==='Master'?'':' / '+desc.material.ref.id)+' · 정상':'LegacyAppearance v1'",1)
+    label="if(u.mat!=='none'){ctx.fillStyle=materialInk(u.x,u.y+u.r+31);ctx.font='10px Pretendard, sans-serif';ctx.fillText(NAMES[u.mat]+' '+game.level(u),u.x,u.y+u.r+31);}"
+    if engine.count(label)!=1:raise ValueError('FIELD_MATERIAL_LABEL_ANCHOR')
+    engine=engine.replace(label,'',1)
     launch="async function launchSceneAlkkagi(project){\n const generation=editorDB.generation,revision=editorDB.revision;"
     if engine.count(launch)!=1:raise ValueError('SCENE_ENVIRONMENT_WARM_ANCHOR')
     engine=engine.replace(launch,launch+"\n await EditorHDRI.warm(project,()=>{if(project!==editorDB.snapshot||generation!==editorDB.generation||revision!==editorDB.revision)throw Error('ASSET_IMPORT_STALE');},{native:true});\n if(project!==editorDB.snapshot||generation!==editorDB.generation||revision!==editorDB.revision)throw Error('ASSET_IMPORT_STALE');",1)
@@ -32,6 +116,10 @@ def patch(text,source_sizes):
     reset="if(source){const candidate=projectEngine.createRuntime('alkkagi',source);"
     if engine.count(reset)!=1:raise ValueError('RESET_SOURCE_ANCHOR')
     engine=engine.replace(reset,"if(source){const owner=game,generation=editorDB.generation,revision=editorDB.revision;try{await EditorHDRI.warm(source,()=>{if(game!==owner||editorDB.generation!==generation||editorDB.revision!==revision)throw Error('ASSET_IMPORT_STALE');},{native:true});}catch(error){renderNotice('동일 장면 초기화 보류 · '+error.message,true);return;}if(game!==owner||editorDB.generation!==generation||editorDB.revision!==revision)return;const candidate=projectEngine.createRuntime('alkkagi',source);",1)
+    engine=engine.replace("const range=aimUncertainty(game,actor,s.power,game.humanControlled(actor)&&s.power===1)","const range=game.nativeBaseline?NativeInput.aimRange(game,actor):aimUncertainty(game,actor,s.power,game.humanControlled(actor)&&s.power===1)",1)
+    engine=engine.replace("drawArrow(actor.x,actor.y,s.angle,s.power,TEAM_COLORS[actor.side]","drawArrow(actor.x,actor.y,s.angle,game.nativeBaseline?NativeInput.aimPower(game):s.power,TEAM_COLORS[actor.side]",1)
+    engine=engine.replace('스페이스바로 확정','Space·좌클릭을 놓으면 발사').replace('스페이스바로 현재 타점에서 발사하세요.','Space·좌클릭을 누르는 동안 힘을 정하고 놓으면 발사합니다.')
+    engine=engine.replace("(p.type==='Integer'?'1':'.01')","(p.type==='Integer'?'1':p.range&&p.range.max-p.range.min<1?'.001':'.01')")
     # The Core does not expose attributable damage totals. Never present template zeros as measured totals.
     engine=engine.replace("s?s.stats[statsSide].toFixed(1):'0.0'","s?.nativeStatsUnavailable?'—':s?s.stats[statsSide].toFixed(1):'0.0'",1)
     engine=engine.replace("s?s.stats['stage'+statsSide].toFixed(1):'0.0'","s?.nativeStatsUnavailable?'—':s?s.stats['stage'+statsSide].toFixed(1):'0.0'",1)
@@ -95,7 +183,7 @@ matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>ren
     engine=engine.replace(inert,"node.inert=(node.classList.contains('battle-dock')&&node.dataset.attackInactive==='true')||!!panel",1)
     dock="$('fire').disabled=!playable||!validControls();"
     if engine.count(dock)!=1:raise ValueError('BATTLE_ATTACK_DOCK_ANCHOR')
-    engine=engine.replace(dock,"const hideAttackDock=!playable||u?.side!=='P'||showSetup||activeEditor!=='none'||!!window.SceneWorkspace?.enabled||activeTab!==3;renderAttackDock(!hideAttackDock,showSetup||activeEditor!=='none'||!!window.SceneWorkspace?.enabled||activeTab!==3||document.hidden);"+dock,1)
+    engine=engine.replace(dock,"document.querySelector('.battle-dock').dataset.gaugeVisible=String((typeof NativeInput!=='undefined'&&NativeInput.charging(game))||attackDockShot?.owner===game);const items=document.querySelector('.battle-dock>.dock-actives');items.inert=document.querySelector('.battle-dock').dataset.gaugeVisible==='false';items.setAttribute('aria-hidden',String(items.inert));const hideAttackDock=!playable||u?.side!=='P'||showSetup||activeEditor!=='none'||!!window.SceneWorkspace?.enabled||activeTab!==3;renderAttackDock(!hideAttackDock,showSetup||activeEditor!=='none'||!!window.SceneWorkspace?.enabled||activeTab!==3||document.hidden);"+dock,1)
     inventory="const type=b.dataset.active,count=(u?s?.teams[u.side].inventory[type]:0)||0;"
     if engine.count(inventory)!=1:raise ValueError('PLAYER_ITEM_INVENTORY_ANCHOR')
     engine=engine.replace(inventory,"const type=b.dataset.active,count=s?.teams.P.inventory[type]||0;",1)
@@ -118,6 +206,16 @@ matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>ren
     if engine.count(old)!=1:raise ValueError('VIEW_COMMIT_ANCHOR')
     engine=engine.replace(old,"    if(rendererWanted==='2d'){drawBoard2D();canvas3D.hidden=true;rendererMode='2d';boardDirty=false;return true;}canvas3D.hidden=false;if(rendererMode!=='3d'",1)
     text=text[:start]+engine+text[end:]
+    start=text.index('<script id="render3d-script">');end=text.index('</script>',start);render=text[start:end]
+    label="if(u.mat!=='none')this.billboard(labels,world(u.x,u.y+u.r+37,.02),NAMES[u.mat]+' '+game.level(u),rgb(visual.materialInk?visual.materialInk(u.x,u.y+u.r+37):'#263d2f'),13);"
+    if render.count(label)!=1:raise ValueError('FIELD_3D_MATERIAL_LABEL_ANCHOR')
+    render=render.replace(label,'',1)
+    old="this.aimGeometry(game,actor,s.angle,s.power,aimUncertainty(game,actor,s.power,game.humanControlled(actor)&&s.power===1),aim);"
+    if render.count(old)!=1:raise ValueError('WEB_HOLD_AIM_ANCHOR')
+    render=render.replace(old,"this.aimGeometry(game,actor,s.angle,game.nativeBaseline?NativeInput.aimPower(game):s.power,game.nativeBaseline?NativeInput.aimRange(game,actor):aimUncertainty(game,actor,s.power,game.humanControlled(actor)&&s.power===1),aim);",1)
+
+    render=render.replace("[game.label(u),...(u.mat!=='none'?[NAMES[u.mat]+' '+game.level(u)]:[])]","[game.label(u)]",1)
+    text=text[:start]+render+text[end:]
     hooks=[('if(accepted.materials)accepted.device.checkMaterials(accepted.materials);','accepted.cpu'),('pending.device.commitMaterials(pending.gpu);editorDB.commit(pending.cpu);','pending.cpu'),('if(gpu)renderer3D.commitGraphics(gpu);editorDB.commitHistory(ticket);','ticket'),('renderer3D.commitMaterials(d.materialGPU);renderer3D.commitScene(d.sceneGPU);','d.ticket'),('if(gpu)renderer3D.commitMaterials(gpu);if(sceneGPU)renderer3D.commitScene(sceneGPU);editorDB.commit(ticket);','ticket'),('if(t.materials)t.device.commitMaterials(t.materials);t.device.commitScene(t.scene);','t.cpu'),('if(gpu)renderer3D.commitMaterials(gpu);renderer3D.commitScene(sceneGPU);editorDB.commit(ticket);','ticket'),('committing=true;if(graphicsGPU)','t'),('committing=true;if(graphics)','ticket'),('renderer3D.commitMaterials(ticket);editorDB.commit(cpu);','cpu')]
     blocks={name:re.search(r'(<script id="'+name+r'">)(.*?)(</script>)',text,re.S).group(2) for name in ['engine-script','scene-editor-script']}
     for anchor,ticket in hooks:
@@ -130,6 +228,7 @@ matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>ren
     anchor=" const draw=(item,depth=false)=>this.drawSceneBatch(item,depth);"
     if text.count('\n'+anchor)!=1:raise ValueError('NATIVE_SCENE_DRAW_ANCHOR')
     text=text.replace('\n'+anchor,"\n if(globalThis.NativeScene?.draw(this,project,{draws:visibleDraws,shadowDraws,entries,selected,wire,grid,camera,runtime,script,debugMode,fieldSelection,background})){this.lightVP=savedLight;this.pbrLights=null;this.materialModel=null;return true;}\n"+anchor,1)
+    text=patch_optics(text)
     start=text.index('<script id="render3d-script">');end=text.index('</script>',start);renderer=text[start:end]
     distance="Math.max(10.4,6.4/(this.rect.width/this.rect.height))"
     if renderer.count(distance)!=1:raise ValueError('BATTLE_OVERVIEW_DISTANCE_ANCHOR')

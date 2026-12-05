@@ -143,7 +143,7 @@ struct State:std::enable_shared_from_this<State> {
     bool battleStarted{};
     struct ParkedBattle{BattleState battle;std::uint64_t generation,ticks;double remainder;std::string reward;Json bindings;std::shared_ptr<const EnvironmentData> environment;BattlePresentation presentation;BattleOptions options;};
     std::optional<ParkedBattle> parked;std::string activeMode="normal";
-    Json activeBindings={{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}};std::shared_ptr<const EnvironmentData> activeEnvironment;
+    Json activeBindings={{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}};std::shared_ptr<const EnvironmentData> activeEnvironment;std::shared_ptr<const EnvironmentData> defaultEnvironment;
     std::string confirmedRewardKey;
     std::uint64_t battleTicks{};
     double tickRemainder{};
@@ -314,7 +314,7 @@ struct State:std::enable_shared_from_this<State> {
         auto frame=presentation.update(battle,hud,commands.generation());
         frame["sceneBindings"]=scene?scene->bindingInfo():Json{{"field",false},{"roles",Json::array()},{"meshes",0}};
         if(displaySnapshots.empty()||displaySnapshots.back().at("generation")!=frame.at("generation")||displaySnapshots.back().at("revision")!=frame.at("revision")){
-            displaySnapshots.push_back(frame);if(displaySnapshots.size()>4)displaySnapshots.pop_front();
+            displaySnapshots.push_back(frame);if(displaySnapshots.size()>32)displaySnapshots.pop_front();
         }
         return frame;
     }
@@ -381,7 +381,12 @@ struct State:std::enable_shared_from_this<State> {
         if(op=="rig-preview"){auto model=assets.model(request.at("id").get<std::string>());if(request.contains("sourceSHA256")&&request.at("sourceSHA256")!=model->sourceSHA256)throw std::runtime_error("RIG_SOURCE_MISMATCH");ensureScene();const auto output=pixelDestination(request);return finishPixels(scene->rigPreview(std::move(model),request,output),output);}
         if(op=="battle-visual"){
             if(request.at("generation")!=commands.generation()||!battleStarted)throw std::runtime_error("BATTLE_VISUAL_STALE");
-            ensureScene();scene->setBindings(request.at("definition"),{},true);return {{"ok",true}};
+            ensureScene();scene->setBindings(request.at("definition"),{},true,request.value("key",std::string{}));return {{"ok",true}};
+        }
+        if(op=="battle-visual-use"){
+            if(request.at("generation")!=commands.generation()||!battleStarted)throw std::runtime_error("BATTLE_VISUAL_STALE");
+            const auto key=request.at("key").get<std::string>();if(key.empty()||key.size()>8192)throw std::runtime_error("BATTLE_VISUAL_KEY");
+            return {{"ok",true},{"used",scene&&scene->useVisual(key)}};
         }
         if(op=="validate-material"||op=="preview-material"||op=="preview-close"){ensureScene();const auto output=op=="preview-material"?pixelDestination(request):std::span<std::uint8_t>{};return finishPixels(scene->materialCall(request,output),output);}
         if(op=="input-focus"){const bool active=request.at("active").get<bool>();input.focus(active);if(!active)aimCursor(false);return {{"ok",true}};}
@@ -498,11 +503,17 @@ struct State:std::enable_shared_from_this<State> {
                 sceneBattle(request) : baselineBattle(request.value("seed", defaultBattleSeed));
             const auto settings=request.value("settings",Json::object());
             BattleOptions nextOptions{settings.value("randomPlacement",false),settings.value("customPriority",false)};
-            const Json bindings=request.value("sceneBindings",Json{{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}});
+            Json bindings=request.value("sceneBindings",Json{{"meshes",Json::array()},{"stones",Json::array()},{"field",nullptr}});
+            std::shared_ptr<const EnvironmentData> fallbackEnvironment;
+            if(!bindings.contains("environment")||bindings.at("environment").is_null()){
+                if(!defaultEnvironment)defaultEnvironment=std::make_shared<const EnvironmentData>(decodeEnvironment(readFile(resources/"ui/environments/autumn_field_puresky_2k.exr",32ull*1024*1024),"autumn_field_puresky_2k.exr"));
+                fallbackEnvironment=defaultEnvironment;
+                bindings["environment"]={{"hash",defaultEnvironment->asset.at("metadata").at("sourceSHA256")},{"yaw",0},{"intensity",1},{"rotationMatrix",{1,0,0,0,1,0,0,0,1}}};
+            }
             const auto mode=request.value("settings",Json::object()).value("mode",std::string("normal"));
             std::optional<ParkedBattle> suspended;if(mode=="material"&&request.value("preserveCurrent",false)&&battleStarted&&activeMode=="normal"){suspended=ParkedBattle{battle,commands.generation(),battleTicks,tickRemainder,confirmedRewardKey,activeBindings,activeEnvironment,presentation,options};suspended->battle.paused=true;}
             if(!scene&&(!bindings.at("meshes").empty()||!bindings.at("stones").empty()||!bindings.at("field").is_null()||(bindings.contains("environment")&&!bindings.at("environment").is_null())))ensureScene();
-            auto environmentData=assets.environment(bindings);const auto environmentHash=AssetJobs::hash(bindings);if(!environmentData&&activeEnvironment&&activeEnvironment->asset.at("metadata").at("sourceSHA256")==environmentHash)environmentData=activeEnvironment;if(!environmentData&&parked&&parked->environment&&parked->environment->asset.at("metadata").at("sourceSHA256")==environmentHash)environmentData=parked->environment;if(bindings.contains("environment")&&!bindings.at("environment").is_null()&&!environmentData)throw std::runtime_error("ENVIRONMENT_PREWARM_REQUIRED");if(scene)scene->setBindings(bindings,environmentData);
+            auto environmentData=fallbackEnvironment?fallbackEnvironment:assets.environment(bindings);const auto environmentHash=AssetJobs::hash(bindings);if(!environmentData&&activeEnvironment&&activeEnvironment->asset.at("metadata").at("sourceSHA256")==environmentHash)environmentData=activeEnvironment;if(!environmentData&&parked&&parked->environment&&parked->environment->asset.at("metadata").at("sourceSHA256")==environmentHash)environmentData=parked->environment;if(bindings.contains("environment")&&!bindings.at("environment").is_null()&&!environmentData)throw std::runtime_error("ENVIRONMENT_PREWARM_REQUIRED");if(scene)scene->setBindings(bindings,environmentData);
             activeBindings=bindings;activeEnvironment=environmentData;activeMode=mode;if(suspended)parked=std::move(suspended);else if(mode=="normal")parked.reset();
             options=nextOptions;beginBattle(std::move(next));
         }
@@ -575,9 +586,11 @@ struct State:std::enable_shared_from_this<State> {
             const auto matrix=[](const glm::mat4& m){return std::vector<float>(glm::value_ptr(m),glm::value_ptr(m)+16);};
             const auto vector=[](const glm::vec3& v){return std::array{v.x,v.y,v.z};};
             Json result={{"ok",true},{"mode",mode},{"width",width},{"height",height},{"generation",frame["generation"]},{"revision",frame["revision"]},{"view",matrix(camera.view)},{"projection",matrix(camera.projection)},{"vp",matrix(vp)},{"invVP",matrix(inverse)},{"eye",vector(camera.eye)},{"right",vector(camera.right)},{"up",vector(camera.up)}};
+            const auto transition=request.value("transition",Json());if(!transition.is_null()&&(!transition.is_object()||transition.dump().size()>8192))throw std::runtime_error("NATIVE_TRANSITION_PACKET");result["transition"]=transition;
             const auto readStart=std::chrono::steady_clock::now();
             result["display"]={{"units",frame.at("units")},{"effects",frame.at("effects")},{"effectAges",frame.at("effectAges")},{"actorId",frame.at("actorId")},{"phase",frame.at("phase")},
                 {"clock",frame.at("clock")},{"teams",frame.at("progression").at("teams")}};
+            result["gaugeReceipt"]={{"generation",frame.at("generation")},{"revision",frame.at("revision")},{"round",frame.at("round")},{"cursor",frame.at("cursor")},{"actor",frame.at("actorId")},{"gauge",frame.at("gauge")}};
             const auto info=scene->displayInfo();result.update(info);const bool bottomUp=request.value("bottomUp",false);result["bottomUp"]=bottomUp;
             if(output.empty()){std::vector<std::uint8_t> rgba(std::size_t(width)*height*4);scene->pixels(rgba,!bottomUp);result["rgba"]=base64(std::string_view(reinterpret_cast<const char*>(rgba.data()),rgba.size()));}
             else if(request.contains("pixelScope"))scene->streamPixels(output,result,request);else{scene->pixels(output,!bottomUp);result["pixelBytes"]=output.size();}

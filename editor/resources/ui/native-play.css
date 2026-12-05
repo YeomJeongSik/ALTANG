@@ -26,3 +26,105 @@ body.native-play-only > main,.native-play-only #page-3,.native-play-only #page-3
 .native-play-only .play-screen .dock-actives .active-buttons button:focus-visible{outline:1px solid currentColor;outline-offset:2px}
 .native-play-only .play-screen .dock-actives .active-buttons .active-icon{position:static;left:auto;right:auto;top:auto;bottom:auto;transform:none;height:100%;max-height:20px;width:auto;aspect-ratio:1;color:inherit}
 .native-play-only .play-screen .dock-actives .active-buttons .active-count{position:static;display:block;min-width:1ch;width:auto;height:auto;padding:0;margin:0;border:0;border-radius:0;background:transparent!important;backdrop-filter:none;-webkit-backdrop-filter:none;color:inherit!important;font:inherit;font-variant-numeric:tabular-nums}
+
+.native-play-only #aim-reticle{display:none!important}
+
+.native-play-only .battle-dock>.timing-panel,.native-play-only .battle-dock>p,.native-play-only .battle-dock>.dock-actives{opacity:1;filter:blur(0px);visibility:inherit;transition:opacity 360ms cubic-bezier(.22,.61,.36,1),filter 360ms cubic-bezier(.22,.61,.36,1),visibility 0s}
+.native-play-only .battle-dock[data-gauge-visible="false"]>.timing-panel,.native-play-only .battle-dock[data-gauge-visible="false"]>p,.native-play-only .battle-dock[data-gauge-visible="false"]>.dock-actives{opacity:0;filter:blur(6px);visibility:hidden;pointer-events:none;transition-delay:0s,0s,360ms}
+/* The dock already animates its children when the whole HUD leaves. */
+.native-play-only .battle-dock[data-attack-inactive="true"][data-gauge-visible="false"]>.timing-panel,.native-play-only .battle-dock[data-attack-inactive="true"][data-gauge-visible="false"]>p,.native-play-only .battle-dock[data-attack-inactive="true"][data-gauge-visible="false"]>.dock-actives{opacity:1;filter:blur(0px);visibility:inherit;transition:none}
+/* Start settings menu (ref/GameModeMenu.png). Positions come from NativeStartMenu.layout(). */
+.native-start-iris,.native-start-glass,.native-start-label{display:none}
+.board-cover[data-start-menu]{background:transparent!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+.board-cover[data-start-leaving]{display:flex!important}
+.board-cover[data-start-leaving] #cover-message,.board-cover[data-start-leaving] #setup-error{visibility:hidden!important}
+.board-cover[data-start-menu] .native-start-iris{display:block;position:absolute;inset:0;z-index:0;pointer-events:none}
+.board-cover[data-start-menu] .start-panel{position:relative;z-index:2}
+.board-cover[data-start-menu=main] .native-start-glass{display:block;position:absolute;left:50%;top:50%;z-index:1;border-radius:50%;pointer-events:none}
+.board-cover[data-start-menu=main] .native-start-glass.fallback{border-radius:50%;background:radial-gradient(circle at 38% 32%,#fff 0 3%,#d8f1fb 9%,#5d7f8c 46%,#12191c 74%,#c4e6f4 100%)}
+.board-cover[data-start-menu=main] .start-panel{position:absolute!important;inset:0!important;width:auto!important;height:auto!important;min-width:0!important;max-width:none!important;margin:0!important;padding:0!important;background:transparent!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;transform:none!important;pointer-events:none}
+.board-cover[data-start-menu=main] .start-title-row{display:none!important}
+.board-cover[data-start-menu=main] #setup,.board-cover[data-start-menu=main] #setup-main,.board-cover[data-start-menu=main] .start-row,.board-cover[data-start-menu=main] .start-actions{display:contents!important}
+.board-cover[data-start-menu=main] .native-start-label,.board-cover[data-start-menu=main] .start-difficulty,.board-cover[data-start-menu=main] #start-normal,.board-cover[data-start-menu=main] #mode-buttons,.board-cover[data-start-menu=main] #show-advanced,.board-cover[data-start-menu=main] #cover-message,.board-cover[data-start-menu=main] #setup-error{position:absolute!important;margin:0!important;box-sizing:border-box;pointer-events:auto}
+.board-cover[data-start-menu=main] .native-start-label{display:block;color:#fff;font-weight:800;white-space:nowrap;letter-spacing:0;pointer-events:none}
+.board-cover[data-start-menu=main] .start-difficulty{display:flex!important}
+.board-cover[data-start-menu=main] .difficulty-buttons{width:100%!important;height:100%!important}
+.board-cover[data-start-menu=main] .difficulty-buttons,.board-cover[data-start-menu=main] #mode-buttons{min-height:0!important;box-sizing:border-box}
+.board-cover[data-start-menu=main] .difficulty-buttons button,.board-cover[data-start-menu=main] #mode-buttons button{min-height:0!important;padding:0 4px!important;font-size:var(--start-menu-font)!important;line-height:1!important}
+.board-cover[data-start-menu=main] #start-normal,.board-cover[data-start-menu=main] #show-advanced{min-height:0!important;padding:0!important}
+.board-cover[data-start-menu=main] #cover-message,.board-cover[data-start-menu=main] #setup-error{width:max-content!important;max-width:none!important;text-align:left!important;white-space:nowrap!important;font-size:var(--start-menu-note)!important;line-height:1.3!important;pointer-events:none}
+/* Play and settings buttons share one tone. */
+.board-cover[data-start-menu=main] #start-normal,.board-cover[data-start-menu=main] #show-advanced{background:#ffffff20!important;border:1px solid #dbe3d55c!important;color:#fff!important;box-shadow:none!important;filter:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+.board-cover[data-start-menu=main] #start-normal:hover:not(:disabled),.board-cover[data-start-menu=main] #show-advanced:hover:not(:disabled){background:#ffffff33!important}
+/* Detailed settings float over the blurred start menu. */
+.board-cover[data-start-advanced] .native-start-glass,.board-cover[data-start-advanced] .native-start-label,.board-cover[data-start-advanced] .start-difficulty,.board-cover[data-start-advanced] #start-normal,.board-cover[data-start-advanced] #mode-buttons,.board-cover[data-start-advanced] #show-advanced,.board-cover[data-start-advanced] #cover-message{filter:blur(8px)!important;pointer-events:none!important}
+.board-cover[data-start-menu] .native-start-glass,.board-cover[data-start-menu] .native-start-label,.board-cover[data-start-menu] .start-difficulty,.board-cover[data-start-menu] #mode-buttons,.board-cover[data-start-menu] #cover-message{transition:filter .25s ease}
+.board-cover[data-start-advanced] #setup-advanced{position:absolute!important;left:50%;top:50%;z-index:3;translate:-50% -50%;box-sizing:border-box;width:min(94cqw,850px);max-height:94%;overflow:auto;margin:0;padding:clamp(12px,1.5cqw,22px);border:1px solid var(--ui-border,#edf3e744);border-radius:17px;background:var(--frosted-surface,rgba(25,37,30,.76));backdrop-filter:blur(16px) saturate(1.1);-webkit-backdrop-filter:blur(16px) saturate(1.1);box-shadow:0 12px 32px #00000038;color:var(--ui-text,#edf3e7);text-align:left;pointer-events:auto}
+/* Only the fullscreen toggle stays on the start screen. */
+.play-screen[data-start-menu] .corner-controls>:not(#fullscreen-toggle){display:none!important}
+.play-screen[data-start-menu] #fullscreen-toggle,.play-screen[data-start-menu] #fullscreen-toggle:hover:not(:disabled){color:#fff!important}
+.board-cover[data-start-busy] .start-panel *{pointer-events:none!important}
+@media(prefers-reduced-motion:reduce){.native-play-only .battle-dock>.timing-panel,.native-play-only .battle-dock>p,.native-play-only .battle-dock>.dock-actives{transition:none!important;filter:none!important}}
+/* Stage reward: reference frame 1920x1080 scaled by --u; the battle blur deepens behind it and the whole intro reverses after applying. */
+.rewards:has(>.native-reward){display:block;padding:0;overflow:hidden;overscroll-behavior:contain;container-type:size;background:color-mix(in srgb,var(--play-bg,#7d8580) 28%,transparent);backdrop-filter:blur(18px) saturate(.9);color:var(--hud-ink,#edf3e7);animation:native-reward-blur .6s ease-out both}
+@keyframes native-reward-blur{from{background-color:transparent;backdrop-filter:blur(0) saturate(1)}}
+.native-reward{--u:calc(min(100cqw,177.7778cqh)/1920);position:absolute;inset:0}
+.native-reward-title{position:absolute;left:0;right:0;top:calc(50% - var(--u)*375);transform:translateY(-50%);margin:0;text-align:center;font-size:calc(var(--u)*64);font-weight:800;line-height:1.1;color:var(--hud-ink,#edf3e7);text-shadow:0 2px 12px #0002}
+.native-reward-note{position:absolute;left:0;right:0;top:calc(50% - var(--u)*322);transform:translateY(-50%);margin:0;text-align:center;font-size:calc(var(--u)*24);line-height:1.2;color:var(--hud-ink,#edf3e7);opacity:.9}
+.native-reward-cards{position:absolute;left:50%;top:calc(50% - var(--u)*270);transform:translateX(-50%);display:flex;gap:calc(var(--u)*30)}
+/* Cards: no outline, outer shadow only; hover brightens, the selected card grows slightly about its center. */
+.native-reward-card{position:relative;flex:0 0 auto;width:calc(var(--u)*360);height:calc(var(--u)*540);min-height:0;margin:0;padding:0;border:0;border-radius:calc(var(--u)*30);background:none;box-shadow:none;outline:none!important;cursor:pointer;transform-origin:50% 50%;transition:scale .42s cubic-bezier(.22,1,.36,1)!important;will-change:scale}
+.native-reward-card:hover:not(:disabled),.native-reward-card:disabled{background:none}
+.native-reward-card:disabled{opacity:1;cursor:default}
+.native-reward-flip{position:absolute;inset:0;border-radius:inherit;transform-style:preserve-3d}
+.native-reward-face,.native-reward-back{position:absolute;inset:0;box-sizing:border-box;border:0;border-radius:inherit;backface-visibility:hidden;background:#f3f5f0d9;box-shadow:0 calc(var(--u)*10) calc(var(--u)*36) #0003;transition:filter .25s ease,background-color .38s ease,box-shadow .38s cubic-bezier(.22,1,.36,1)}
+.native-reward-face{display:flex;flex-direction:column;align-items:flex-start;gap:calc(var(--u)*18);padding:calc(var(--u)*36);color:#1b231d;text-align:left}
+.native-reward-face .badge{font-size:calc(var(--u)*20);background:#e2e7e1;color:#2f382f}.native-reward-face .badge[data-grade=Rare]{background:#dceeff;color:#244c68}.native-reward-face .badge[data-grade=Epic]{background:#ece1f7;color:#57426e}.native-reward-face .badge[data-grade=Legend]{background:#fff2bf;color:#67551c}
+.native-reward-face b{font-size:calc(var(--u)*36);line-height:1.2}
+.native-reward-face>span:last-child{font-size:calc(var(--u)*22);line-height:1.5;color:#46503f}
+.native-reward-back{transform:rotateY(180deg)}
+.rewards[data-reward-ready] .native-reward-card:is(:hover,:focus-visible):not(:disabled) .native-reward-face{filter:brightness(1.08)}
+.rewards[data-reward-ready] .native-reward-card.selected:is(:hover,:focus-visible):not(:disabled) .native-reward-face{filter:brightness(1.12)}
+.native-reward-card.selected{scale:1.04}
+.native-reward-card.selected .native-reward-face{background-color:#fbfdf9f5;filter:brightness(1.06);box-shadow:0 calc(var(--u)*16) calc(var(--u)*44) #0004}
+.rewards[data-reward-intro] .native-reward-card{animation:native-reward-card 1.1s cubic-bezier(.2,.7,.25,1) calc(var(--i)*140ms) both}
+.rewards[data-reward-intro] .native-reward-flip{animation:native-reward-flip 1.1s cubic-bezier(.3,.6,.3,1) calc(var(--i)*140ms) both}
+@keyframes native-reward-card{0%{transform:scale(.02);filter:blur(calc(var(--u)*24));opacity:0}55%{transform:scale(1.1);filter:blur(calc(var(--u)*3));opacity:1}100%{transform:scale(1);filter:blur(0);opacity:1}}
+@keyframes native-reward-flip{0%{transform:perspective(1600px) rotateY(0deg)}100%{transform:perspective(1600px) rotateY(720deg)}}
+.native-reward-empty{position:absolute;left:0;right:0;top:50%;margin:0;text-align:center;font-size:calc(var(--u)*32);color:var(--hud-ink,#edf3e7)}
+/* Footer: a 105 frosted circle exactly holding the apply button; a stone card stretches it into the 360 stone pill. */
+.native-reward-footer{position:absolute;left:50%;top:calc(50% + var(--u)*362);box-sizing:border-box;width:calc(var(--u)*105);height:calc(var(--u)*105);padding:calc(var(--u)*7.5 - 1px);transform:translate(-50%,-50%);display:flex;align-items:center;justify-content:flex-end;border-radius:999px;background:#ffffff20;border:1px solid #dbe3d55c;transition:width .5s cubic-bezier(.3,1.25,.45,1),opacity .35s}
+.native-reward-footer[data-targets]{width:calc(var(--u)*360)}
+.native-reward-viewport{position:absolute;top:calc(var(--u)*7.5 - 1px);bottom:calc(var(--u)*7.5 - 1px);left:calc(var(--u)*7.5 - 1px);right:calc(var(--u)*7.5 - 1px);overflow:hidden;overscroll-behavior:contain;border-radius:999px;touch-action:none;opacity:0;visibility:hidden;transition:opacity .25s,visibility 0s .25s;
+  --fade-l:calc(var(--u)*22);-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 var(--fade-l),#000 calc(100% - var(--u)*114),transparent calc(100% - var(--u)*92));mask-image:linear-gradient(90deg,transparent 0,#000 var(--fade-l),#000 calc(100% - var(--u)*114),transparent calc(100% - var(--u)*92))}
+.native-reward-viewport[data-start]{--fade-l:0px}
+.native-reward-footer[data-targets] .native-reward-viewport{opacity:1;visibility:visible;transition:opacity .3s .22s,visibility 0s}
+/* Override the legacy .target-roster box (padding, scrollbars, min/max sizes) so stones sit centered in the pill. */
+.native-reward-targets.target-roster{display:flex;flex-wrap:nowrap;align-items:center;gap:calc(var(--u)*8);width:max-content;max-width:none;height:100%;min-height:0;margin:0;padding:0 calc(var(--u)*100) 0 0;overflow:visible;scrollbar-width:none;will-change:transform}
+.native-reward-targets.target-roster::-webkit-scrollbar{display:none}
+.native-reward-targets.springing{transition:transform .55s cubic-bezier(.25,1.35,.45,1)}
+.native-reward-targets.target-roster>.roster-slot.target-slot{box-sizing:border-box;flex:0 0 calc(var(--u)*89);width:calc(var(--u)*89)!important;height:calc(var(--u)*89)!important;min-height:0;max-width:none;max-height:none;aspect-ratio:1;margin:0;padding:0;overflow:hidden;cursor:pointer}
+.native-reward-targets.target-roster>.roster-slot.target-slot:focus-visible{outline:none}
+.native-reward-targets.target-roster>.roster-slot.target-slot.selected{outline:3px solid #eaf3e4;outline-offset:-3px}
+.native-reward-apply{position:relative;flex:0 0 calc(var(--u)*90);width:calc(var(--u)*90);height:calc(var(--u)*90);min-height:0;margin:0;padding:0;z-index:1;border-radius:50%;background:#ffffff20;border:1px solid #dbe3d55c;color:var(--hud-ink,#edf3e7);display:grid;place-items:center;transition:background .2s,opacity .2s}
+.native-reward-apply svg{width:46%;height:46%}
+.native-reward-apply:hover:not(:disabled){background:#ffffff33}
+.native-reward-apply:disabled{opacity:.4;cursor:default}
+.native-reward-apply:focus-visible{outline:2px solid var(--hud-ink,#edf3e7);outline-offset:2px}
+.native-reward-title,.native-reward-note{transition:opacity .35s}
+.rewards:not([data-reward-ready]) :is(.native-reward-title,.native-reward-note,.native-reward-footer){opacity:0;pointer-events:none}
+/* Applying: on a copy of the panel the cards shrink slightly and fade, the title and buttons fade, then the backdrop blur clears. */
+.rewards.native-reward-leave:has(>.native-reward){pointer-events:none;animation:native-reward-blur .55s ease-in .3s reverse both}
+.native-reward-leave .native-reward-card{animation:native-reward-card-out .4s cubic-bezier(.4,0,.6,1) calc((2 - var(--i))*60ms) both}
+@keyframes native-reward-card-out{to{transform:scale(.94);opacity:0}}
+.native-reward-leave :is(.native-reward-title,.native-reward-note,.native-reward-footer){animation:native-reward-out .25s ease-in both}
+@keyframes native-reward-out{to{opacity:0}}
+.rewards.native-reward-leave.native-reward-hold:has(>.native-reward),.native-reward-leave.native-reward-hold :is(.native-reward-card,.native-reward-flip,.native-reward-title,.native-reward-note,.native-reward-footer){animation:none}
+@media(prefers-reduced-motion:reduce){.rewards:has(>.native-reward),.rewards[data-reward-intro] :is(.native-reward-card,.native-reward-flip){animation:none}.native-reward-footer,.native-reward-targets.springing,.native-reward-card{transition:none}}
+
+/* While the start menu is up, the pause button sits under it: the iris covers and uncovers it. */
+.play-screen[data-start-menu] .pause-indicator{z-index:3}
+
+/* Loading a started game: a light arc with a fading tail runs along the play button's outline. */
+.board-cover[data-start-loading] #start-normal::after{content:'';position:absolute;inset:-1px;border-radius:50%;pointer-events:none;background:conic-gradient(#fff0 0 40%,#fff 100%);-webkit-mask:radial-gradient(farthest-side,#0000 calc(100% - 2.5px),#000 calc(100% - 2px));mask:radial-gradient(farthest-side,#0000 calc(100% - 2.5px),#000 calc(100% - 2px));will-change:transform;animation:native-start-spin .9s linear infinite}
+@keyframes native-start-spin{from{transform:rotate(0)}to{transform:rotate(1turn)}}

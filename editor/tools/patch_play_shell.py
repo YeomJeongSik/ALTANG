@@ -1,13 +1,32 @@
 """Remove non-play pages from the Native shell; preserve the standalone export source."""
 from html.parser import HTMLParser
-import base64,json,re
+from pathlib import Path
+import base64,hashlib,json,re
+
+
+def compatible_source(source):
+    from patch_runtime import patch_optics,patch_team_materials
+    resources=Path(__file__).resolve().parents[1]/'resources/ui'
+    suffix=patch_optics(source['suffix'])
+    tag='/* @export-module src/materials.js */\n'
+    begin=suffix.index('\n'+tag)+1;end=suffix.index('/* @export-end */',begin)
+    suffix=suffix[:begin]+tag+(resources/'modules/materials.js').read_text(encoding='utf-8')+suffix[end:]
+    tag='<script id="engine-script">';begin=suffix.index(tag)+len(tag);end=suffix.index('</script>',begin)
+    suffix=suffix[:begin]+patch_team_materials(suffix[begin:end])+suffix[end:]
+    # The standalone renderer shares the optical adapter, never Native host calls.
+    surface=(resources/'native-surface.js').read_text(encoding='utf-8').replace('</script','<\\/script')
+    bindings=json.loads((resources.parents[1]/'assets/stone-materials.json').read_text(encoding='utf-8'))['bindings']
+    defaults='globalThis.NativeStoneMaterialRefs='+json.dumps(bindings,ensure_ascii=False,separators=(',',':')).replace('<','\\u003c')+';\n'
+    suffix=suffix.replace(tag,'<script>\n'+defaults+surface+'\n</script>\n'+tag,1)
+    return {**source,'suffix':suffix,'sha256':hashlib.sha256((source['prefix']+'\0'+suffix).encode('utf-8')).hexdigest()}
 
 
 def patch(text,output):
     template=r'(<script id="editor-source" type="application/json">)(.*?)(</script>)'
     match=re.search(template,text,re.S)
     if not match:raise ValueError('EXPORT_SOURCE_ANCHOR')
-    (output/'native-export-source.json').write_text(match[2],encoding='utf-8')
+    source=compatible_source(json.loads(match[2]))
+    (output/'native-export-source.json').write_text(json.dumps(source,ensure_ascii=False,separators=(',',':')),encoding='utf-8')
     text=text[:match.start(2)]+text[match.end(2):]
     font=r'data:font/woff;base64,([A-Za-z0-9+/=]+)'
     matches=list(re.finditer(font,text))

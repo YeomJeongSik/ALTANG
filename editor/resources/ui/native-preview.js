@@ -1,6 +1,6 @@
 'use strict';
 const NativePreview={
-  owner:0,unsupported:new WeakSet(),encoded:new WeakMap(),validated:new WeakMap(),states:new WeakMap(),
+  owner:0,unsupported:new WeakSet(),encoded:new WeakMap(),validated:new WeakSet(),states:new WeakMap(),
   capture(view){
     const gl=view.gl;let record=this.states.get(gl);
     if(!record){
@@ -40,10 +40,10 @@ const NativePreview={
     gl.colorMask(true,true,true,true);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);
     gl.clearColor(...color);gl.colorMask(...mask);
   },
-  supported:material=>['MM_Unlit','MM_StandardPBR'].includes(material?.masterId)&&material.bundle.sourceKind==='Graph'&&!NativePreview.unsupported.has(material),
+  supported:material=>NativeSurface.supported(material)&&!NativePreview.unsupported.has(material),
   prepare(material){
     if(!this.supported(material))return false;
-    try{const encoded=this.encode(material);if(this.validated.get(material)===encoded)return true;this.request(material,{},true);this.validated.set(material,encoded);return true;}
+    try{const encoded=this.encode(material);if(this.validated.has(encoded))return true;this.request(material,{},true);this.validated.add(encoded);return true;}
     catch{this.unsupported.add(material);return false;}
   },
   timing(view,backend){
@@ -51,9 +51,9 @@ const NativePreview={
     if(backend==='Native OpenGL')view.gpuStatus='Native GPU 미측정';
   },
   encode(material){
-    const key=JSON.stringify([editorDB.generation,editorDB.revision,material.values,material.bundle]),cached=this.encoded.get(material),assets=material.assets||editorDB.snapshot.assets;
-    if(cached?.key===key&&cached.assets===assets)return cached.value;
-    const value=NativeSceneStart.material(material);this.encoded.set(material,{key,assets,value});return value;
+    const key=JSON.stringify([material.values,material.switches]),cached=this.encoded.get(material),assets=material.assets||editorDB.snapshot.assets;
+    if(cached?.key===key&&cached.assets===assets&&cached.bundle===material.bundle&&cached.registry===material.registry)return cached.value;
+    const value=NativeSceneStart.material(material,assets);this.encoded.set(material,{key,assets,bundle:material.bundle,registry:material.registry,value});return value;
   },
   request(material,options={},validate=false,destination=null){
     const started=performance.now();
@@ -79,6 +79,43 @@ const NativePreview={
   },
   release(view){if(view.nativePreviewTexture)view.gl.deleteTexture(view.nativePreviewTexture);if(view.nativePreviewBuffer)view.gl.deleteFramebuffer(view.nativePreviewBuffer);view.nativePreviewTexture=view.nativePreviewBuffer=view.nativePreviewFrame=null;view.nativePreviewSize='';}
 };
+
+const originalNativeEditorSelection=syncEditorSelection,originalNativePreviewDescription=previewDescription;
+syncEditorSelection=function(){
+  const result=originalNativeEditorSelection.apply(this,arguments);
+  if(activeEditor!=='instance'||globalThis.SceneEditorWorkspace?.active)return result;
+  if(SceneWorkspace.editorReturn){materialEditor.nativeTargetKey=null;return result;}
+  if(materialEditor.pending||materialEditor.gesture||imageEditor.busy)return result;
+  try{
+    const target=materialTarget(),material=targetMaterial(),entry=target.kind==='runtime'?editorRuntime.entry(target.ref):null;
+    const ref=entry?.local?{kind:'Runtime',id:entry.id}:material.ref;
+    const key=JSON.stringify([editorDB.generation,editorSelection.scope,editorSelection.asset,editorSelection.ref,ref]);
+    if(materialEditor.nativeTargetKey!==key){materialEditor.nativeTargetKey=key;materialEditor.ref=ref;materialEditor.signature='';editorPreview.dirty=true;}
+  }catch{}
+  return result;
+};
+previewDescription=function(){
+  const description=originalNativePreviewDescription.apply(this,arguments);
+  if(activeEditor!=='node'||!description.material)return description;
+  let material;try{material=selectedMaterial();}catch{}
+  if(material?.masterId!==editorMasterId)try{material=targetMaterial();}catch{}
+  return material?.masterId===editorMasterId?{...description,material}:description;
+};
+const originalNativeWorkspaceDescription=SceneEditorWorkspace.describe,originalNativeWorkspaceSelection=SceneEditorWorkspace.selection,originalNativeWorkspaceMaterial=SceneEditorWorkspace.selectMaterial;
+SceneEditorWorkspace.describe=function(){
+  const description=originalNativeWorkspaceDescription.apply(this,arguments);
+  if(this.kind!=='node'||!description.material)return description;
+  let material;try{material=selectedMaterial();}catch{}
+  if(material?.masterId!==editorMasterId||material.ref.kind!=='Instance')return description;
+  const instance=editorDB.snapshot.materialInstances.find(m=>m.id===material.ref.id);
+  return {...description,material,name:description.name+' / '+(instance?.name||material.ref.id)};
+};
+SceneEditorWorkspace.selection=function(){const selection=originalNativeWorkspaceSelection.apply(this,arguments);return this.kind==='node'?{...selection,previewRef:materialEditor.ref}:selection;};
+SceneEditorWorkspace.selectMaterial=function(selection){
+  const result=originalNativeWorkspaceMaterial.apply(this,arguments);
+  if(result&&this.kind==='node'){const row=FinderProject.index(editorDB.snapshot).material.find(r=>r.id===selection.id);if(row)materialEditor.ref=structuredClone(row.ref);}
+  return result;
+};
 const originalNativeDebugTiming=renderDebug;
 renderDebug=function(){
   const before=debugPaintAt,result=originalNativeDebugTiming.apply(this,arguments),t=renderer3D?.nativeTimings;
@@ -90,7 +127,7 @@ renderDebug=function(){
   if(debugPaintAt!==before&&debugEnabled&&t&&rendererMode==='3d'&&rendererWanted==='3d'&&activeEditor==='none'&&!SceneWorkspace.enabled&&renderer3D.nativeTimingBackend==='Native OpenGL'){
     const ms=value=>Number.isFinite(value)?value.toFixed(2)+' ms':'측정 대기';
     updateText('debug-timing','CPU 주 프레임 '+ms(frameCpuMs)+' · Native GPU '+ms(t.gpuMs));
-    $('debug-timing').title+=' Native 마지막 렌더: CPU 제출 '+ms(t.renderMs)+' / readback '+ms(t.readbackMs)+' / RPC 전체 '+ms(t.rpcMs)+' / 픽셀 복사 '+ms(t.copyMs)+'. 현재 표시: '+(t.rendered?'새 렌더':t.deferred?'60Hz 간격 내 최신 상태 대기':'캐시 재사용')+' / 전송 '+t.transferredBytes+' B / 업로드 '+t.uploadedBytes+' B / 결과 나이 '+ms(t.frameAgeMs)+' / 상태 준비 '+ms(t.stateMs)+' / 업로드 제출 '+ms(t.uploadMs)+' / 화면 복사 제출 '+ms(t.presentMs)+' / HUD 생성 '+ms(t.hudBuildMs)+' / HUD 제출 '+ms(t.hudSubmitMs)+'. Native GPU 렌더 '+ms(t.gpuMs)+' (과거 프레임 '+t.gpuSampleFrame+'/'+t.renderFrame+'). RPC는 CPU 제출·readback을 포함하며 합산하지 않습니다. Web HUD·업로드·합성은 Native GPU 시간에 포함하지 않습니다.';
+    $('debug-timing').title+=' Native 마지막 렌더: CPU 제출 '+ms(t.renderMs)+' / readback '+ms(t.readbackMs)+' / RPC 전체 '+ms(t.rpcMs)+' / 픽셀 복사 '+ms(t.copyMs)+'. 현재 표시: '+(t.rendered?'새 렌더':t.deferred?'전송·프레임 예산 대기':'캐시 재사용')+' / 전송 '+t.transferredBytes+' B / 업로드 '+t.uploadedBytes+' B / 결과 나이 '+ms(t.frameAgeMs)+' / 상태 준비 '+ms(t.stateMs)+' / 업로드 제출 '+ms(t.uploadMs)+' / 화면 복사 제출 '+ms(t.presentMs)+' / HUD 생성 '+ms(t.hudBuildMs)+' / HUD 제출 '+ms(t.hudSubmitMs)+'. Native GPU 렌더 '+ms(t.gpuMs)+' (과거 프레임 '+t.gpuSampleFrame+'/'+t.renderFrame+'). RPC는 CPU 제출·readback을 포함하며 합산하지 않습니다. Web HUD·업로드·합성은 Native GPU 시간에 포함하지 않습니다.';
   }
   return result;
 };
@@ -100,7 +137,7 @@ const originalNativeMemory=previewPrototype.memory;
 previewPrototype.memory=function(){
   const base=originalNativeMemory.call(this),native=NativeHost.renderMemory||{},buffers=new Set();
   for(const pixels of [this.nativeFrame?.pixels,this.nativePreviewFrame?.pixels,this.nativeSceneFrame?.pixels,typeof NativeBoard!=='undefined'?NativeBoard.image?.data:null,typeof NativeSceneStart!=='undefined'?NativeSceneStart.frame?.pixels:null])if(pixels?.buffer)buffers.add(pixels.buffer);
-  const gameTexture=this.nativeContext===this.contextGeneration&&this.nativeTexture?(this.nativeFrame?.pixels.byteLength||0):0;
+  const gameTexture=this.nativeContext===this.contextGeneration?(this.nativeOutputSlots||[]).reduce((sum,slot)=>sum+(slot.bytes||0),0):0;
   const nativePreviewTexture=this.nativePreviewContext===this.contextGeneration&&this.nativePreviewTexture?(this.nativePreviewFrame?.pixels.byteLength||this.nativeSceneFrame?.pixels.byteLength||0):0;
   const webGpu=base.total+gameTexture+nativePreviewTexture,cpuTransfer=(NativePixels.buffer?.byteLength||0)+[...buffers].reduce((sum,b)=>sum+b.byteLength,0)+(this.finderPreviewGPU?.native?this.finderPreviewGPU.bytes||0:0);
   return {...base,gameUsed:base.gameUsed+gameTexture,editorUsed:base.editorUsed+nativePreviewTexture,total:webGpu,webGpu,nativeGpu:native.gpuBytes||0,nativeGame:native.gameBytes||0,nativeEditor:native.editorBytes||0,nativePreviewTexture,cpuTransfer,combinedGpu:webGpu+(native.gpuBytes||0)};
@@ -127,7 +164,7 @@ Render3D.View.prototype.drawPreview=function(options={}){
   this.selectRenderView('Preview');
   NativePreview.timing(this,'Native OpenGL');
   this.nativePreviewOwner??=++NativePreview.owner;
-  const frame=NativePreview.request(options.material,{owner:this.nativePreviewOwner,width:this.target.w,height:this.target.h,shape:options.shape||'sphere',yaw:options.yaw??.6,elevation:options.elevation??.35,distance:options.distance??3.4,background:options.background||'#26382c',modelMatrix:options.modelMatrix?Array.from(options.modelMatrix):null},false,this.nativePreviewFrame?.pixels);
+  const frame=NativePreview.request(options.material,{owner:this.nativePreviewOwner,time:options.time??0,width:this.target.w,height:this.target.h,shape:options.shape||'sphere',yaw:options.yaw??.6,elevation:options.elevation??.35,distance:options.distance??3.4,background:options.background||'#26382c',modelMatrix:options.modelMatrix?Array.from(options.modelMatrix):null},false,this.nativePreviewFrame?.pixels);
   NativePreview.blit(this,frame);this.nativePreviewFrame=frame;this.nativePreviewBackend=frame.backend;this.frameStats={vertices:frame.vertices,polygons:frame.polygons,drawCalls:frame.drawCalls};return true;
 };
 Render3D.View.prototype.endPreview=function(){
@@ -141,18 +178,25 @@ Render3D.View.prototype.endPreview=function(){
 Render3D.View.prototype.dispose=function(){if(this.nativePreviewOwner)try{NativeHost.call({op:'preview-close',owner:this.nativePreviewOwner});}catch{}this.nativePreviewOwner=null;NativePreview.release(this);return originalNativePreviewDispose.call(this);};
 const originalNativeFinderGPU=FinderPreview.createGPU;
 FinderPreview.createGPU=function(main,description){
-  if(description.kind!=='material'||description.effectKind||description.template||!NativePreview.supported(description.material))return originalNativeFinderGPU(main,description);
+  if(description.kind!=='material'||!NativePreview.supported(description.material))return originalNativeFinderGPU(main,description);
   const owner=++NativePreview.owner,context=main.contextGeneration;let pending=null,pixels=null,current=description;
-  const api={native:true,closed:false,animated:false,view:{nativeCanvas2D:true},allocations:0,submissions:0,readbacks:0,bytes:0,cpuMs:0};
+  const api={native:true,closed:false,animated:!!description.material.bundle.extensions.alkkagiEditor.shadow.dependencies.time,view:{nativeCanvas2D:true},allocations:0,submissions:0,readbacks:0,bytes:0,cpuMs:0};
   const valid=()=>{if(api.closed||main.lost||main.contextGeneration!==context)throw Error('Stale Native Preview');};
   NativePreview.request(current.material,{},true);Object.defineProperty(api,'pending',{get:()=>!!pending});
-  api.update=next=>{valid();if(!NativePreview.supported(next.material))return false;NativePreview.request(next.material,{},true);current=next;pending=null;return true;};
-  api.draw=(width,height,{camera,shape='sphere',background='#c8c8c8'}={})=>{valid();if(pending)return false;const start=performance.now(),frame=NativePreview.request(current.material,{owner,width,height,shape:current.shape||shape,yaw:camera.yaw,elevation:camera.pitch,distance:camera.distance,background,modelMatrix:current.modelMatrix?Array.from(current.modelMatrix):null},false,pixels);pixels=frame.pixels;pending={width,height,pixels};api.bytes=pixels.byteLength;api.cpuMs=performance.now()-start;api.timings={...frame.timings,gpuComplete:null};api.view.nativePreviewBackend=frame.backend;api.submissions++;api.readbacks++;return true;};
+  api.update=next=>{valid();if(next.kind!=='material'||!NativePreview.supported(next.material))return false;NativePreview.request(next.material,{},true);current=next;api.animated=!!next.material.bundle.extensions.alkkagiEditor.shadow.dependencies.time;pending=null;return true;};
+  api.draw=(width,height,{camera,shape='sphere',background='#c8c8c8',time=0}={})=>{valid();if(![width,height].every(v=>Number.isInteger(v)&&v>0&&v<=512))throw Error('Preview 크기 범위 1~512');if(pending)return false;const start=performance.now(),frame=NativePreview.request(current.material,{owner,time,width,height,shape:current.shape||shape,yaw:camera.yaw,elevation:camera.pitch,distance:camera.distance,background,modelMatrix:current.modelMatrix?Array.from(current.modelMatrix):null},false,pixels);pixels=frame.pixels;pending={width,height,pixels};api.bytes=pixels.byteLength;api.cpuMs=performance.now()-start;api.timings={...frame.timings,gpuComplete:null};api.view.nativePreviewBackend=frame.backend;api.submissions++;api.readbacks++;return true;};
   api.poll=()=>{valid();const frame=pending;pending=null;return frame;};api.dispose=()=>{if(api.closed)return;api.closed=true;pending=pixels=null;api.bytes=0;NativeHost.call({op:'preview-close',owner});if(main.finderPreviewGPU===api)main.finderPreviewGPU=null;};main.finderPreviewGPU=api;return api;
 };
 
 const originalNativeMaterialPrepare=Render3D.View.prototype.prepareMaterials;
 Render3D.View.prototype.prepareMaterials=function(materials,options){
+  if(options?.nativeBattle&&game?.nativeBaseline&&NativeBattleVisual.lightingSupported(game)){
+    const visual=sceneMaterials();
+    if(!visual.customEffects&&!VisualBridge.build(editorDB.snapshot)){
+      const data=NativeBattleVisual.prepare(game,{materials:visual});
+      if(!data.error)return originalNativeMaterialPrepare.call(this,[],options);
+    }
+  }
   for(const material of materials)NativePreview.prepare(material);
   return originalNativeMaterialPrepare.call(this,materials,options);
 };

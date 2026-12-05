@@ -9,7 +9,7 @@ const NativeBattleVisual={
         shininess:field?12:unit.mat==='rock'?10:unit.mat==='glass'?110:72,reflection:field ? .03 : unit.mat==='rock' ? .04 : unit.mat==='glass' ? .32 : .18,
         emission:unit.mat==='fire'?color.slice(0,3).map(v=>v*.05):[0,0,0]};
     }
-    if(native2D){const value=NativeSurface.encode(material);this.encoded2D.set(material,value);return {...value.row,castShadow:false};}
+    if(native2D||!NativeSurface.builtin(material)){const value=NativeSurface.encode(material);(native2D?this.encoded2D:this.encoded).set(material,value);return {...value.row,castShadow:!native2D&&material.bundle.extensions.alkkagiEditor.shadow.castShadow};}
     if(!NativePreview.supported(material))throw Error('BATTLE_MATERIAL_WEB_PROFILE');
     let value=this.encoded.get(material);if(!value){value=NativeSceneStart.material(material);this.encoded.set(material,value);}
     return {...value.row,castShadow:material.bundle.extensions.alkkagiEditor.shadow.castShadow};
@@ -30,10 +30,13 @@ const NativeBattleVisual={
       const value=!unit.boss&&bindings.stones.get(unit.side+':'+unit.number);return value?refresh(value,materials.overrideUnit?.(unit)):null;
     }};
   },
+  views:new Map(),
   prepare(game,visual={},overlay=false){
     const materials=visual.materials||sceneMaterials(),key=[game.nativeGeneration,editorDB.generation,editorDB.revision,editorRuntime.revision,
       this.identity(materials),overlay,!!visual.native2D,game.s.units.map(u=>[u.id,u.mat,u.boss,u.side,u.number].join(':')).join(';')].join('|');
     if(this.key===key)return this.current;
+    const backend=visual.native2D?'2d':overlay?'overlay':'3d',cached=this.views.get(backend);
+    if(cached?.key===key&&!cached.error){if(!NativeHost.call({op:'battle-visual-use',generation:game.nativeGeneration,key}).used)NativeHost.call({op:'battle-visual',generation:game.nativeGeneration,key,definition:cached.definition});this.key=key;this.current=cached;return cached;}
     const linked=this.linked(game,materials),plan=materials.visualPlan,meshes=new Map(),images=new Map(),descriptors=new Map();
     const encode=(descriptor,material,unit,medium=false)=>{
       const model=Array.from(descriptor?descriptor.mainModel:Render3D.identity());
@@ -58,9 +61,9 @@ const NativeBattleVisual={
       data.field=linked?.field||(plan?VisualDescriptor.resolve(plan,{mat:'field'},Render3D.identity(),'High',{baseMaterial:materials.field}):null);
       const field=overlay&&!linked?.field?null:encode(data.field,materials.field,{mat:'field'});
       data.definition={meshes:[...meshes.values()],images:[...images.values()],stones,field};
-      NativeHost.call({op:'battle-visual',generation:game.nativeGeneration,definition:data.definition});
+      NativeHost.call({op:'battle-visual',generation:game.nativeGeneration,key,definition:data.definition});
     }catch(error){data.error=error;}
-    this.key=key;this.current=data;return data;
+    this.views.set(backend,data);this.key=key;this.current=data;return data;
   },
   install(view,game,frame,data,display=game){
     if(frame.generation!==game.nativeGeneration||game.s.units.some(u=>frame.models[String(u.id)]?.length!==16))return false;
@@ -124,7 +127,19 @@ const NativeBattleVisual={
     }finally{view.tagEffects=tagged;}
   },
   skybox(view,game){
-    const source=game?.nativeVisualSource;if(!source||!view.drawSkybox)return;
+    view.nativeOpticalEnvironment=null;
+    let source=game?.nativeVisualSource;if(!view.drawSkybox)return;
+    if(!NativeAssets.environment(source)){
+      if(this.defaultSkyboxAsset&&!view.environmentTextures?.has(this.defaultSkyboxAsset.metadata.sourceSHA256)){
+        try{EditorHDRI.decoded(this.defaultSkyboxAsset);}catch{this.defaultSkyboxAsset=null;this.defaultSkyboxJob=null;}
+      }
+      if(!this.defaultSkyboxJob)this.defaultSkyboxJob=fetch('environments/autumn_field_puresky_2k.exr').then(r=>{if(!r.ok)throw Error('DEFAULT_SKYBOX_FILE');return r.arrayBuffer();}).then(bytes=>sourceNativeEnvironmentImport(new Uint8Array(bytes),'autumn_field_puresky_2k.exr',()=>{})).then(asset=>{
+        const object=SceneProject.object('default_battle_skybox');object.components=[{id:'skybox',type:'Skybox',environmentId:asset.id,yaw:0,intensity:1,rotation:[0,0,0]}];
+        this.defaultSkyboxAsset=asset;this.defaultSkyboxObject=object;boardDirty=true;
+      }).catch(error=>renderNotice('기본 Skybox 준비 실패 · '+error.message,true));
+      if(!this.defaultSkyboxAsset)return;
+      const project=editorDB.snapshot;source={...project,assets:[...project.assets.filter(a=>a.id!==this.defaultSkyboxAsset.id),this.defaultSkyboxAsset],sceneObjects:[this.defaultSkyboxObject]};
+    }
     let project=this.skyboxes.get(source);
     if(!project){
       const objects=[...SceneProject.world(source).values()].filter(e=>e.active&&e.visible&&e.collectionVisible!==false)

@@ -1,0 +1,117 @@
+Stone PBR textures / ambientCG / CC0 1.0
+License: https://docs.ambientcg.com/license/
+Files supplied by the project owner; original ZIPs remain unchanged.
+NormalGL and displacement PNGs are converted from 16-bit to RGBA8-compatible 8-bit PNGs.
+Color and emission use Color/sRGB views; all other maps use numeric Data/Normal views.
+Displacement is used by bounded POM UV ray marching, not mesh displacement or tessellation.
+
+ice: Ice003 / https://ambientcg.com/view?id=Ice003
+ZIP SHA256: 8746dfc92cc4e56c3e69266825f0f8b498116dc14fdfd2fadcb956d8b5cb27f5
+Ice003_1K-PNG_Color.png
+  source SHA256: bfbbe2c6492f60fabb2a4abb02c587916c54b08e9dab5f67287d03d7339668e1
+  encoded SHA256: bfbbe2c6492f60fabb2a4abb02c587916c54b08e9dab5f67287d03d7339668e1
+Ice003_1K-PNG_NormalGL.png
+  source SHA256: 41ad124b2edec3263cd774413886ebc381a85616cb083014ab846c40e949aa5e
+  encoded SHA256: 552803c0dc60d395cfa326b79e49c4b9ab58c04e14b07b6be2dd81d4b36a494e
+Ice003_1K-PNG_Roughness.png
+  source SHA256: 6a2871a0a068e3b32ae6adc8f0c3ae7b97d0185f552bf7ab29a3a64cede959ba
+  encoded SHA256: 6a2871a0a068e3b32ae6adc8f0c3ae7b97d0185f552bf7ab29a3a64cede959ba
+Ice003_1K-PNG_Displacement.png
+  source SHA256: 3c2ed90801204b45a020f8c82b1274c15e09ca98adbf5dc6d9c5d71ef97dcb89
+  encoded SHA256: 53020680209a7844369445e75911babf36059dfa39bfe779073f77505f3d1a03
+
+fire: Lava004 / https://ambientcg.com/view?id=Lava004
+ZIP SHA256: 289d7394ac88586cf5ce2a62ff1b62a9979ae4f8c3c76b94b6008b55b46f0dff
+Lava004_1K-PNG_Color.png
+  source SHA256: 0e3c1498569d1aabaacb61e72c29426a2de61a66714c5f7cb5a7994319a6b44a
+  encoded SHA256: 0e3c1498569d1aabaacb61e72c29426a2de61a66714c5f7cb5a7994319a6b44a
+Lava004_1K-PNG_NormalGL.png
+  source SHA256: 75ab87131a4f1b8f686964f1d07877bcecc4deffda15d3da72eaa075a994a3bc
+  encoded SHA256: fda0b198ab5ed3b921d94221782460b79702055c91705a4f64faf12f1fb51a51
+Lava004_1K-PNG_Roughness.png
+  source SHA256: 8b0e4d419b6d75578cdb9016372a14472d3535070c51b9f0dac34ca1e163c1a5
+  encoded SHA256: 8b0e4d419b6d75578cdb9016372a14472d3535070c51b9f0dac34ca1e163c1a5
+Lava004_1K-PNG_Displacement.png
+  source SHA256: c1c89da98386d40b6734a0e748329f847a64737150de7d88f72b500df94c54ce
+  encoded SHA256: 4ceab544ef73eb67cc69f3def15bffb1197923983c0c05daa9a54c38d8baa7fb
+Lava004_1K-PNG_Emission.png
+  source SHA256: 201dc4d547b6784116dcd8d7b4b25445132fdcc09789c976b3899656fa808696
+  encoded SHA256: 201dc4d547b6784116dcd8d7b4b25445132fdcc09789c976b3899656fa808696
+
+electric: Metal042A / https://ambientcg.com/view?id=Metal042A
+ZIP SHA256: fd2091b62e8fcc1de9a7d07f637d2c2db387fd905589d6e199671849ca3575a6
+Metal042A_1K-PNG_Color.png
+  source SHA256: 58e4f6379b8d8909bbfd895d404c4d858212ec6836eae9213f128faddb064b44
+  encoded SHA256: 58e4f6379b8d8909bbfd895d404c4d858212ec6836eae9213f128faddb064b44
+Metal042A_1K-PNG_NormalGL.png
+  source SHA256: ae6d29130a91dc02185ab789ff2797d6367cf5f4a522da7cec4508c4a1e5ce6b
+  encoded SHA256: 998ef5a91a0dd6f74785b5caa52f72658b0eabcd43e6f22a101fda99bdf1ca77
+Metal042A_1K-PNG_Roughness.png
+  source SHA256: 3aeadb8b86a49eec0acf0536bc35fa9942f39b41c5d782830edf311571543114
+  encoded SHA256: 3aeadb8b86a49eec0acf0536bc35fa9942f39b41c5d782830edf311571543114
+Metal042A_1K-PNG_Displacement.png
+  source SHA256: 2223c8495ff57a039b07fbfc372121958ab3b609e0e6cb29ec06f912daa5137e
+  encoded SHA256: 02c780d9d0a9d447b40088909d364542082cf065461f58315d6494f1d22c69ea
+Metal042A_1K-PNG_Metalness.png
+  source SHA256: 0eb93d75b6fc5716f3c1f21cf3a94a759a40d542fb88584aa1f437eeb1efadc1
+  encoded SHA256: 0eb93d75b6fc5716f3c1f21cf3a94a759a40d542fb88584aa1f437eeb1efadc1
+
+rock: Rocks016 / https://ambientcg.com/view?id=Rocks016
+ZIP SHA256: 6fee9098e8c54d06f327a785afab373d7badf2a03f6780cfdc54532e21704736
+Rocks016_1K-PNG_Color.png
+  source SHA256: a38dfe8f1ae22f0104ffc322882d104b44b36611fa8c07111606bf8db055de6f
+  encoded SHA256: a38dfe8f1ae22f0104ffc322882d104b44b36611fa8c07111606bf8db055de6f
+Rocks016_1K-PNG_NormalGL.png
+  source SHA256: af4b50c5bb3eb210c4f295147c37f895411fd9979c7d0fe07983590373df60aa
+  encoded SHA256: 2a33952ddf39082d2d216a9428c44fab4ab118b0080692b900ae823d7fdc4dca
+Rocks016_1K-PNG_Roughness.png
+  source SHA256: 07e402c86325b616a0c37e9f04ca07feee5cc77de2778bced36857057d2c8f3b
+  encoded SHA256: 07e402c86325b616a0c37e9f04ca07feee5cc77de2778bced36857057d2c8f3b
+Rocks016_1K-PNG_Displacement.png
+  source SHA256: 676e53196852e64f21c709a4b67e9f6a0abfff111df3f27d791d4ed80ac5784f
+  encoded SHA256: a485cd3f73245a681701a86f2884ba1a1d4cb144b47b574d8e79441fff9aebbe
+
+Wood095 / https://ambientcg.com/view?id=Wood095
+ZIP SHA256: fd6bb741ca3551c5860fb8234228f49a7112121f16679d24b3e3cf1677f703bb
+Wood095_1K-PNG_Color.png
+  source SHA256: db7abc2ff1e3ec39be84a9e199d1d4b1195e6cc2c202ba5e06ad4069929895ae
+  encoded SHA256: db7abc2ff1e3ec39be84a9e199d1d4b1195e6cc2c202ba5e06ad4069929895ae
+Wood095_1K-PNG_NormalGL.png
+  source SHA256: 10196401d1665ce9ad98fc50a36f2057ab402b98bbe0c780929f68a6297f19b9
+  encoded SHA256: 00697ca91d26fd597ddbf295935c4917d1cde190e9f6e7711dbda46e16035d39
+Wood095_1K-PNG_Roughness.png
+  source SHA256: bbfa72df42407f3eb2159127b1bc1f7fa74bf9223b7e92843b6833dae1603bc7
+  encoded SHA256: bbfa72df42407f3eb2159127b1bc1f7fa74bf9223b7e92843b6833dae1603bc7
+Wood095_1K-PNG_Displacement.png
+  source SHA256: 5a03496440deab8a0121b7c02165a23347582cda4f3c08b14988756f70279406
+  encoded SHA256: 3e0c58984fe6311872f7944069bbf5b344c7734f09a3d5af18afacd7b8c79b12
+
+Porcelain001 / https://ambientcg.com/view?id=Porcelain001
+ZIP SHA256: c0665a1754da0df667066f8ef2a55652992f5e42f0663fc1f92c31d5a0cb1050
+Porcelain001_1K-PNG_Color.png
+  source SHA256: acec0df7f492cad7ab776fa2b913c115f164fdaa597510d74d70e18297afb169
+  encoded SHA256: acec0df7f492cad7ab776fa2b913c115f164fdaa597510d74d70e18297afb169
+Porcelain001_1K-PNG_NormalGL.png
+  source SHA256: d83207f9c35656a84396bc518ccf954e5aa44b2a3c0caa8bcd4da725a47ad684
+  encoded SHA256: 429b31b91e4bb39e556ef8acf7a19c420463d49723f356b2e6f47a231fe036c7
+Porcelain001_1K-PNG_Roughness.png
+  source SHA256: 4b467eae47713b3d1abd7c42b42f5a6897c3ce5e15dd9f40da00e49f4d78a81d
+  encoded SHA256: 4b467eae47713b3d1abd7c42b42f5a6897c3ce5e15dd9f40da00e49f4d78a81d
+Porcelain001_1K-PNG_Displacement.png
+  source SHA256: 5c0865771e5fcb15ca1053875c55c83d061a0cc610b3899d270559946608245c
+  encoded SHA256: 653ce87e4b4a95723c1fb2ace379afc817303516608ae3c7698d07c75bfc33b8
+
+Porcelain003 / https://ambientcg.com/view?id=Porcelain003
+ZIP SHA256: d391a61e1a1ae12acf32a16a272ad5aadbb7e5591847c1556bc8bf62e7942731
+Porcelain003_1K-PNG_Color.png
+  source SHA256: 1582ce94094f69e7404f498c4272c968ccace33923b48882132d13d89cf38e28
+  encoded SHA256: 1582ce94094f69e7404f498c4272c968ccace33923b48882132d13d89cf38e28
+Porcelain003_1K-PNG_NormalGL.png
+  source SHA256: 5ce92b8af92d0ed240e0d363a07f3d83a53b3f761f594b1ac49f517ce50d9f15
+  encoded SHA256: 6dd5d80905eb7abbe392e00e6dae9d3179b792aa249dd26da5ca75e63ad44189
+Porcelain003_1K-PNG_Roughness.png
+  source SHA256: c95bfa3e5ed84b0f31a08f15e7a8f2855b6aa43724e459a9991b165ae24250ef
+  encoded SHA256: c95bfa3e5ed84b0f31a08f15e7a8f2855b6aa43724e459a9991b165ae24250ef
+Porcelain003_1K-PNG_Displacement.png
+  source SHA256: 681bd14547f6992985108266621366749479b69885f993455a5391578afa3008
+  encoded SHA256: a68b673e24daa81501b12f0771994a536555f2d85e776858676f8e5112a1df1a

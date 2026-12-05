@@ -1,0 +1,3 @@
+Default battle skybox: autumn_field_puresky_2k.exr
+Project-supplied HDRI. Original bytes preserved.
+SHA256: 987ddfe354493ed7db4dd5b1075958001556976b6cd5d1409a694aabd7afc958
