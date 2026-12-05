@@ -527,6 +527,21 @@ bool startFirstBattle(Team firstTeam, const std::vector<StoneSetup>& placement, 
     return startBattle(firstTeam, placement, result, settings, startingPlayerStones);
 }
 
+bool startCampaignBattle(const BattleSettings& settings, const BattleStageSetup& stage, BattleState& result) {
+    if (!validEditedSettings(settings)) return false;
+    BattleState battle{stage.firstTeam, BattlePhase::AwaitingAction, {}, settings.seed};
+    battle.settings = settings;
+    for (int i = 0; i < startingPlayerStones; ++i) {
+        StoneState stone{battle.nextStoneId++, Team::Player, {360.0 + i * 120.0, 440.0}, 100.0};
+        stone.priority = 10 - i;
+        battle.stones.push_back(stone);
+    }
+    if (!progression::appendStageEnemies(battle, stage)) return false;
+    beginRound(battle);
+    result = std::move(battle);
+    return true;
+}
+
 bool startEditedBattle(Team firstTeam, const BattleSettings& settings,
                        const std::vector<PlacementEdit>& edits, BattleState& result) {
     if (!validEditedSettings(settings) ||
@@ -753,12 +768,18 @@ bool restartBattleRound(BattleState& battle) {
     return true;
 }
 
-bool advanceBattleStage(BattleState& battle, std::size_t expectedStage) {
+bool advanceBattleStage(BattleState& battle, std::size_t expectedStage, const BattleStageSetup* stage) {
     if (battle.phase != BattlePhase::Won || battle.stage != expectedStage || !battle.rewardSelected ||
         battle.stage == std::numeric_limits<std::size_t>::max()) {
         return false;
     }
-    progression::prepareNextStage(battle);
+    if (stage) {
+        auto next = battle;
+        if (!progression::prepareNextStage(next, stage)) return false;
+        battle = std::move(next);
+    } else {
+        progression::prepareNextStage(battle, nullptr);
+    }
     battle.events.clear();
     beginRound(battle);
     return true;

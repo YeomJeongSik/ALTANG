@@ -293,7 +293,26 @@ void prepareRewards(BattleState& battle) {
     battle.rewardSelected = battle.rewardChoices.empty();
 }
 
-void prepareNextStage(BattleState& battle) {
+bool appendStageEnemies(BattleState& battle, const BattleStageSetup& stage) {
+    if (stage.enemies.empty() || stage.enemies.size() > 10) return false;
+    for (auto enemy : stage.enemies) {
+        const auto [x, y] = enemy.position;
+        const auto radius = enemy.radius;
+        if (x - radius < board::left || x + radius > board::right ||
+            y - radius < board::top || y + radius > board::bottom ||
+            std::any_of(battle.stones.begin(), battle.stones.end(), [&](const StoneState& stone) {
+                return std::hypot(x - stone.position.x, y - stone.position.y) < radius + stone.radius;
+            })) return false;
+        enemy.id = battle.nextStoneId++;
+        enemy.hp = battleMaxHP(battle, enemy);
+        battle.stones.push_back(enemy);
+    }
+    battle.firstTeam = stage.firstTeam;
+    battle.enemyMaterialLevels = stage.enemyMaterialLevels;
+    return true;
+}
+
+bool prepareNextStage(BattleState& battle, const BattleStageSetup* stage) {
     ++battle.stage;
     battle.damage.stagePlayer=battle.damage.stageEnemy=0;
     battle.firstTeam = Team::Player;
@@ -314,6 +333,11 @@ void prepareNextStage(BattleState& battle) {
         materials::resetStone(stone);
     }
 
+    if (stage) {
+        layoutTeam(battle.stones, Team::Player);
+        return appendStageEnemies(battle, *stage);
+    }
+
     const auto stagesCleared = battle.stage - 1;
     const double difficulty = static_cast<double>(std::min<std::size_t>(4, stagesCleared / 5));
     if (battle.stage % 10 == 0) {
@@ -326,7 +350,7 @@ void prepareNextStage(BattleState& battle) {
         battle.stones.push_back(boss);
         layoutTeam(battle.stones, Team::Player);
         layoutTeam(battle.stones, Team::Enemy);
-        return;
+        return true;
     }
 
     const auto enemies = std::min<std::size_t>(10, 3 + stagesCleared / 2);
@@ -345,6 +369,7 @@ void prepareNextStage(BattleState& battle) {
     }
     layoutTeam(battle.stones, Team::Player);
     layoutTeam(battle.stones, Team::Enemy);
+    return true;
 }
 
 }

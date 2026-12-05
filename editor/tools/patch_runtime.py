@@ -113,6 +113,9 @@ def patch(text,source_sizes):
     reset="$('reset-experiment').addEventListener('click',()=>{"
     if engine.count(reset)!=1:raise ValueError('RESET_ENVIRONMENT_ANCHOR')
     engine=engine.replace(reset,"$('reset-experiment').addEventListener('click',async()=>{",1)
+    campaign_start="candidate=projectEngine.createRuntime('alkkagi',{difficulty:$('difficulty').value,seed:seed[0]"
+    if engine.count(campaign_start)!=1:raise ValueError('CAMPAIGN_START_ANCHOR')
+    engine=engine.replace(campaign_start,campaign_start.replace("{difficulty:","{campaign:'new',difficulty:"),1)
     reset="if(source){const candidate=projectEngine.createRuntime('alkkagi',source);"
     if engine.count(reset)!=1:raise ValueError('RESET_SOURCE_ANCHOR')
     engine=engine.replace(reset,"if(source){const owner=game,generation=editorDB.generation,revision=editorDB.revision;try{await EditorHDRI.warm(source,()=>{if(game!==owner||editorDB.generation!==generation||editorDB.revision!==revision)throw Error('ASSET_IMPORT_STALE');},{native:true});}catch(error){renderNotice('동일 장면 초기화 보류 · '+error.message,true);return;}if(game!==owner||editorDB.generation!==generation||editorDB.revision!==revision)return;const candidate=projectEngine.createRuntime('alkkagi',source);",1)

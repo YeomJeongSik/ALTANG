@@ -248,7 +248,14 @@ struct BattleState {
     void recordRemoval(const StoneState& stone, RemovalReason reason);
 };
 
+struct BattleStageSetup {
+    Team firstTeam = Team::Player;
+    std::array<int, 7> enemyMaterialLevels{};
+    std::vector<StoneState> enemies;
+};
+
 bool isOutsideBattlefield(Position center);
+bool startCampaignBattle(const BattleSettings& settings, const BattleStageSetup& stage, BattleState& result);
 
 bool startFirstBattle(Team firstTeam, const std::vector<StoneSetup>& placement, BattleState& result, std::uint32_t seed = defaultBattleSeed);
 bool startEditedBattle(Team firstTeam, const BattleSettings& settings,
@@ -264,7 +271,7 @@ bool applyBattleCommand(BattleState& battle, BattleCommand command, std::size_t 
 void stepBattleTick(BattleState& battle);
 double battleMaxHP(const BattleState& battle, const StoneState& stone);
 bool confirmBattleReward(BattleState& battle, std::size_t expectedStage, std::string_view key, std::size_t targetId = 0);
-bool advanceBattleStage(BattleState& battle, std::size_t expectedStage);
+bool advanceBattleStage(BattleState& battle, std::size_t expectedStage, const BattleStageSetup* stage = nullptr);
 bool useBattleActive(BattleState& battle, ActiveItem item, std::size_t actorId);
 
 }

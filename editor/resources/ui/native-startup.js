@@ -73,7 +73,7 @@ globalThis.runNativeProof=async()=>{
      advance().phase!=='physics')throw Error('Stale actor or duplicate command was not ignored');
 
   report('native-ai-hp-and-victory');
-  const fixture=NativeHost.call({op:'proof-battle'});
+  const fixture=NativeHost.call({op:'proof-battle',keepCampaign:true});
   NativeInput.sequence=0;
   game.applyNativeFrame(fixture);
   renderGame();
@@ -130,6 +130,15 @@ globalThis.runNativeProof=async()=>{
   if(game.s.stage!==2||game.nativeGeneration<=won.generation||game.s.phase!=='prepare'||!$('rewards').hidden||NativeInput.sequence!==0||players.length!==survivors.length)throw Error('Native stage transition not displayed');
   if(players.some((u,i)=>u.mat!==survivors[i].mat||u.baseHP!==survivors[i].baseHP||u.hp!==u.nativeMaxHP))throw Error('Survivor growth differs after transition');
   if(game.s.units.filter(u=>u.side==='E').length!==3||pendingCardKey!==null||pendingTarget!==null)throw Error('New stage roster or selection differs');
+  report('campaign-save-and-retry');
+  const checkpoint=NativeHost.call({op:'campaign-status'});
+  if(!checkpoint.available||!game.restart()||game.s.stage!==2)throw Error('Campaign checkpoint or retry unavailable');
+  game=nativeBaselineGame({campaign:'new',difficulty:'hard',seed:123456789});
+  if(game.s.stage!==1||game.s.units.filter(u=>u.side==='E').some(u=>u.hp!==85))throw Error('New campaign layout differs');
+  if(!game.restart()||game.s.stage!==1)throw Error('Unsaved campaign retry loaded another run');
+  if(NativeHost.call({op:'campaign-status'}).difficulty!==checkpoint.difficulty)throw Error('New run replaced previous save');
+  game=nativeBaselineGame({campaign:'continue',difficulty:checkpoint.difficulty});
+  if(game.s.stage!==2||game.s.difficulty!==checkpoint.difficulty)throw Error('Campaign continue differs');
   game.applyNativeFrame(NativeHost.call({op:'proof-battle'}));
   renderGame();
 

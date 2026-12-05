@@ -18,12 +18,16 @@ const NativeStartMenu={
     for(const node of [this.mask,this.canvas,this.label])node.setAttribute('aria-hidden','true');
     cover.prepend(this.mask,this.canvas);panel.append(this.label);
     this.settingsRows=[[this.label,$('start-normal'),$('show-advanced')],[panel.querySelector('.start-difficulty')],[$('mode-buttons'),$('cover-message'),$('setup-error')]];
-    this.frontRows=[['새로 하기',()=>this.switchPage('start')],['이어 하기',()=>$('restart').click()],['종료 하기',()=>NativeIO.close()]].map(([text,action])=>{
+    this.frontRows=[['새로 하기',()=>this.switchPage('start')],['이어 하기',()=>this.continueOrRetry()],['종료 하기',()=>NativeIO.close()]].map(([text,action])=>{
       const button=Object.assign(document.createElement('button'),{type:'button',className:'native-front-action',textContent:text});
       button.addEventListener('click',()=>{if(!cover.hasAttribute('data-start-busy'))action();});
       panel.append(button);
       return [button];
     });
+    this.frontError=Object.assign(document.createElement('small'),{className:'native-front-error'});
+    this.frontError.setAttribute('role','status');
+    this.frontRows[2].push(this.frontError);
+    panel.append(this.frontError);
     this.gl=this.setupGL();if(!this.gl)this.canvas.classList.add('fallback');
     const sync=()=>this.sync();
     new MutationObserver(sync).observe(cover,{attributes:true,subtree:true,attributeFilter:['hidden','data-state','data-settings']});
@@ -43,12 +47,7 @@ const NativeStartMenu={
   },
   sync(){
     const c=this.cover,setup=!c.hidden&&c.dataset.state==='setup'&&!window.SceneWorkspace?.enabled;
-    if(setup){
-      c.toggleAttribute('data-start-advanced',this.panel.dataset.settings==='advanced');
-      const resume=this.frontRows[1][0];
-      resume.textContent=game?'다시 하기':'이어 하기';
-      resume.disabled=!game;
-    }
+    if(setup)c.toggleAttribute('data-start-advanced',this.panel.dataset.settings==='advanced');
     if(this.leaving){if(!setup)return;this.reset();}
     const page=setup?'main':'';
     if(page===this.mode)return;
@@ -56,6 +55,11 @@ const NativeStartMenu={
     if(!page&&this.t>0&&game&&!showSetup&&!window.SceneWorkspace?.enabled&&!this.reduced()){this.leaving=true;this.wait=0;this.dir=0;this.done=()=>this.reset();c.dataset.startLeaving='';this.play();return;}
     this.reset();if(!page)return;
     this.mode='main';c.dataset.startMenu='main';this.screen?.setAttribute('data-start-menu','');
+    this.frontError.textContent='';
+    const resume=this.frontRows[1][0];
+    resume.textContent=game?'다시 하기':'이어 하기';
+    resume.disabled=!game;
+    if(!game&&this.hostReady)this.refreshContinue();
     this.selectPage('front');
     const pb=$('pause-indicator');this.pauseFrom=!!pb&&!!this.pauseWas&&!!game&&!this.reduced();this.pauseWas=false;
     if(this.pauseFrom){try{pauseAnimation?.cancel();pauseAnimation=null;}catch{}this.pauseDriven=true;pb.hidden=false;}
@@ -91,6 +95,31 @@ const NativeStartMenu={
     for(const els of this.frontRows)for(const el of els)el.inert=page!=='front'||this.rowDirection!==0;
     for(const els of this.settingsRows)for(const el of els)el.inert=page!=='start'||this.rowDirection!==0;
   },
+  onHostReady(){
+    this.hostReady=true;
+    if(this.mode==='main'&&!game)this.refreshContinue();
+  },
+  refreshContinue(){
+    const status=NativeHost.call({op:'campaign-status'});
+    this.frontRows[1][0].disabled=!status.available;
+    if(status.invalid)this.frontError.textContent='이전 진행 저장 파일을 읽을 수 없습니다.';
+  },
+  continueOrRetry(){
+    this.frontError.textContent='';
+    try{
+      if(game){$('restart').click();return;}
+      const status=NativeHost.call({op:'campaign-status'});
+      if(!status.available)throw Error('저장된 진행을 불러올 수 없습니다.');
+      const candidate=nativeBaselineGame({campaign:'continue',difficulty:status.difficulty,
+        background:$('background-color').value,soundVolume:Number($('sound-volume').value)/100});
+      game=candidate;savedNormal=null;
+      $('difficulty').value=game.s.difficulty;$('start-mode').value='normal';
+      $('random-placement').checked=!!game.s.config.randomPlacement;
+      $('custom-priority').checked=!!game.s.config.customPriority;
+      gameSettingValues.set(game,newGameValues());
+      resetUI();
+    }catch(error){this.frontError.textContent='게임을 다시 시작하지 못했습니다. '+error.message;}
+  },
   focusPage(){(this.page==='front'?this.frontRows[0][0]:$('start-normal')).focus({preventScroll:true});},
   switchPage(page){
     if(this.rowDirection){
@@ -121,6 +150,7 @@ const NativeStartMenu={
     box(this.panel.querySelector('.start-difficulty'),cx+290*u,cy,360*u);
     box($('mode-buttons'),x,cy+114*u,360*u);
     const note=cy+114*u+h/2+14*u;
+    this.set(this.frontError,'left',px(x));this.set(this.frontError,'top',px(note));
     for(const [id,top] of [['cover-message',note],['setup-error',note+Math.max(18,26*u)]]){this.set($(id),'left',px(x));this.set($(id),'top',px(top));}
     const size=2*this.extent*R,device=Math.max(2,Math.min(1600,Math.round(size*Math.min(2,devicePixelRatio||1))));
     this.canvas.style.width=this.canvas.style.height=px(size);
@@ -184,7 +214,8 @@ const NativeStartMenu={
     this.canvas.style.filter=blur>.01?`blur(${blur.toFixed(2)}px)`:'';
     this.rowsEls().forEach((els,i)=>{
       const rowPosition=this.rowDirection?this.rowPosition:t-this.rowStart;
-      const k=out(Math.max(0,Math.min(1,(rowPosition-i*this.stagger)/this.rowTime)));
+      const progress=Math.max(0,Math.min(1,(rowPosition-i*this.stagger)/this.rowTime));
+      const k=1-(1-progress)**3;
       for(const el of els){this.set(el,'opacity',String(k));this.set(el,'translate',(-48*g.u*(1-k))+'px 0');}
     });
     if(this.dir||this.rowDirection||this.leaving||t<this.end())this.cover.dataset.startBusy='true';else delete this.cover.dataset.startBusy;
