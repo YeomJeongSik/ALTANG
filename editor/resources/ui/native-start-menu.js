@@ -1,10 +1,10 @@
-'use strict';
+﻿'use strict';
 // Both game menus share the iris, glass stone and staggered row animation.
 // Switching between the menus reverses and replays only the three rows.
 // Reference frame 1920x1080: circle (960,540) r220; row text left 1220/1250/1220, centers 426/540/654.
 const NativeStartMenu={
   iris:[0,700],grow:[600,1100],settle:[130,600],shrink:[130,1100],overshoot:1.25,rowStart:1100,stagger:110,rowTime:330,extent:1.35,readyLimit:4000,
-  page:'front',rowPosition:0,rowDirection:0,pendingPage:'',
+  titleSize:84,titleCenter:.467,page:'front',rowPosition:0,rowDirection:0,pendingPage:'',
   t:0,dir:0,mode:'',leaving:false,wait:0,frame:0,last:0,done:null,geometry:null,light:[-1.4,1.4],target:[-1.4,1.4],styled:new Set(),
   props:['left','top','width','height','font-size','line-height','opacity','translate'],
   end(){return this.rowStart+2*this.stagger+this.rowTime;},
@@ -15,8 +15,9 @@ const NativeStartMenu={
     this.mask=Object.assign(document.createElement('div'),{className:'native-start-iris'});
     this.canvas=Object.assign(document.createElement('canvas'),{className:'native-start-glass'});
     this.label=Object.assign(document.createElement('span'),{className:'native-start-label',textContent:'게임 시작'});
-    for(const node of [this.mask,this.canvas,this.label])node.setAttribute('aria-hidden','true');
-    cover.prepend(this.mask,this.canvas);panel.append(this.label);
+    this.title=Object.assign(document.createElement('span'),{className:'native-start-title',textContent:'altang'});
+    for(const node of [this.mask,this.canvas,this.label,this.title])node.setAttribute('aria-hidden','true');
+    cover.prepend(this.mask,this.canvas);panel.append(this.label,this.title);
     this.settingsRows=[[this.label,$('start-normal'),$('show-advanced')],[panel.querySelector('.start-difficulty')],[$('mode-buttons'),$('cover-message'),$('setup-error')]];
     this.frontRows=[['새로 하기',()=>this.switchPage('start')],['이어 하기',()=>this.continueOrRetry()],['종료 하기',()=>NativeIO.close()]].map(([text,action])=>{
       const button=Object.assign(document.createElement('button'),{type:'button',className:'native-front-action',textContent:text});
@@ -28,6 +29,8 @@ const NativeStartMenu={
     this.frontError.setAttribute('role','status');
     this.frontRows[2].push(this.frontError);
     panel.append(this.frontError);
+    // Clicking the "게임 시작" title goes back to the front menu.
+    this.label.addEventListener('click',()=>{if(this.page==='start'&&!cover.hasAttribute('data-start-busy')&&!cover.hasAttribute('data-start-advanced'))this.switchPage('front');});
     this.gl=this.setupGL();if(!this.gl)this.canvas.classList.add('fallback');
     const sync=()=>this.sync();
     new MutationObserver(sync).observe(cover,{attributes:true,subtree:true,attributeFilter:['hidden','data-state','data-settings']});
@@ -140,8 +143,12 @@ const NativeStartMenu={
     const pb=$('pause-indicator'),pause=pb&&!pb.hidden&&pb.offsetWidth||Math.max(48,Math.min(92,.06*(this.screen?.clientWidth||W)));this.geometry={cx,cy,R,u,small:Math.min(1,1.4*pause/(2*R))};
     this.cover.style.setProperty('--start-menu-font',px(Math.max(12,24*u)));
     this.cover.style.setProperty('--start-menu-note',px(Math.max(11,17*u)));
+    // The play and settings icons keep their proportion to the button as the window grows.
+    this.cover.style.setProperty('--start-menu-icon',px(.55*h));
     const box=(el,left,center,width,height=h)=>{if(!el)return;this.set(el,'left',px(left));this.set(el,'top',px(center-height/2));if(width!=null)this.set(el,'width',px(width));this.set(el,'height',px(height));};
     this.set(this.label,'font-size',px(48*u));this.set(this.label,'line-height',px(h));
+    // Wordmark left of the stone (reference frame: x 375..670, baseline near y 568).
+    this.set(this.title,'font-size',px(this.titleSize*u));this.set(this.title,'left',px(cx-585*u));this.set(this.title,'top',px(cy-this.titleSize*u*this.titleCenter));
     box(this.label,x,cy-114*u,null);
     this.frontRows.forEach(([button],i)=>{
       this.set(button,'font-size',px(48*u));this.set(button,'line-height',px(h));
@@ -226,6 +233,7 @@ const NativeStartMenu={
       const k=1-(1-progress)**3;
       for(const el of els){this.set(el,'opacity',String(k));this.set(el,'translate',(-48*g.u*(1-k))+'px 0');}
     });
+    {const k=1-(1-seg(this.rowStart+this.stagger,this.rowStart+this.stagger+this.rowTime))**3;this.set(this.title,'opacity',String(k));this.set(this.title,'translate',(48*g.u*(1-k))+'px 0');}
     if(this.dir||this.rowDirection||this.leaving||t<this.end())this.cover.dataset.startBusy='true';else delete this.cover.dataset.startBusy;
     if(grow>0)this.render(1);
   },

@@ -1,4 +1,4 @@
-html.native-starting body{visibility:hidden}
+﻿html.native-starting body{visibility:hidden}
 .native-play-only > header,.native-play-only > footer,.native-play-only .prototype-description,.native-play-only #play-details{display:none!important}
 html,body.native-play-only{width:100%;height:100%;margin:0;overflow:hidden}
 .native-play-only .native-page-chrome{display:none!important}
@@ -148,3 +148,20 @@ body.native-play-only > main,.native-play-only #page-3,.native-play-only #page-3
 /* Loading a started game: a light arc with a fading tail runs along the play button's outline. */
 .board-cover[data-start-loading] #start-normal::after{content:'';position:absolute;inset:-1px;border-radius:50%;pointer-events:none;background:conic-gradient(#fff0 0 40%,#fff 100%);-webkit-mask:radial-gradient(farthest-side,#0000 calc(100% - 2.5px),#000 calc(100% - 2px));mask:radial-gradient(farthest-side,#0000 calc(100% - 2.5px),#000 calc(100% - 2px));will-change:transform;animation:native-start-spin .9s linear infinite}
 @keyframes native-start-spin{from{transform:rotate(0)}to{transform:rotate(1turn)}}
+
+/* Front menu: text at 80% alpha, 100% on hover, no underline. The start title returns to the front menu. */
+.board-cover[data-start-menu=main] .native-front-action{color:#ffffffcc;transition:color .15s}
+.board-cover[data-start-menu=main] .native-front-action:hover:not(:disabled){color:#fff;text-decoration:none}
+.board-cover[data-start-menu=main] .native-front-action:disabled{color:#ffffff6b}
+.board-cover[data-start-menu=main][data-start-page=start]:not([data-start-busy]):not([data-start-advanced]) .native-start-label{pointer-events:auto;cursor:pointer;color:#ffffffe6;transition:color .15s}
+.board-cover[data-start-menu=main][data-start-page=start]:not([data-start-busy]):not([data-start-advanced]) .native-start-label:hover{color:#fff}
+/* No focus ring when tabbing through the play screen. */
+.native-play-only :where(button,a,summary,input,select,canvas):focus-visible{outline:none}
+/* Play and settings icons follow the button size. */
+.board-cover[data-start-menu=main] :is(#start-normal,#show-advanced) svg{width:var(--start-menu-icon,22px)!important;height:var(--start-menu-icon,22px)!important}
+
+/* "altang" wordmark in both menus. */
+@font-face{font-family:abeatbyKai;src:url(fonts/abeatbyKaiRegular.otf) format('opentype');font-display:block}
+.native-start-title{display:none}
+.board-cover[data-start-menu=main] .native-start-title{display:block;position:absolute;margin:0;color:#fff;font-family:abeatbyKai,sans-serif;font-weight:400;line-height:1;letter-spacing:.114em;white-space:nowrap;pointer-events:none}
+.board-cover[data-start-advanced] .native-start-title{filter:blur(8px)!important}
