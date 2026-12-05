@@ -108,16 +108,19 @@ globalThis.runNativeProof=async()=>{
   const premature=NativeHost.call({op:'progress-command',kind:'NextStage',payload:{},expected:scope});
   if(premature.accepted||premature.revision!==won.revision||premature.progression.stage!==1)throw Error('Premature transition changed battle');
   const card=game.s.choices.find(c=>c.kind==='hp')||game.s.choices[0];
+  NativeReward.finish();
   let button=$('rewards').querySelector('[data-reward="'+card.key+'"]');button.click();
-  if(game.s.rewardSelected)throw Error('Reward applied on first click');
-  $('rewards').querySelector('[data-reward="'+card.key+'"]').click();
+  if(game.s.rewardSelected||pendingCardKey!==card.key)throw Error('Reward card click did not only select');
+  let targetId;
   if(['clone','material'].includes(card.kind)){
     if(game.confirmReward(card.key,999))throw Error('Invalid target accepted');
     const targets=game.targets(card),buttons=$('rewards').querySelectorAll('[data-target]');
     if(!targets.length||buttons.length!==targets.length)throw Error('Native reward targets differ');
-    buttons[0].click();if(game.s.rewardSelected)throw Error('Target applied on first click');
-    $('rewards').querySelector('[data-target="'+targets[0].id+'"]').click();
+    buttons[0].click();if(game.s.rewardSelected||pendingTarget!==targets[0].id)throw Error('Target click did not only select');
+    targetId=targets[0].id;
   }
+  if($('next-stage').disabled||!game.confirmReward(card.key,targetId))throw Error('Native reward apply unavailable');
+  renderGame();
   if(!game.s.rewardSelected||game.s.rewardKey!==card.key||$('next-stage').disabled||game.confirmReward(card.key))throw Error('Native reward confirmation differs');
   const selected=NativeHost.call({op:'snapshot'}),survivors=selected.units.filter(u=>u.side==='P').sort((a,b)=>b.priority-a.priority||a.id-b.id);
   const duplicate=NativeHost.call({op:'progress-command',kind:'ConfirmReward',payload:{key:card.key,targetId:0},expected:scope});
