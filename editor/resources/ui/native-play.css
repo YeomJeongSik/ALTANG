@@ -46,7 +46,14 @@ body.native-play-only > main,.native-play-only #page-3,.native-play-only #page-3
 .board-cover[data-start-menu=main] .start-title-row{display:none!important}
 .board-cover[data-start-menu=main] #setup,.board-cover[data-start-menu=main] #setup-main,.board-cover[data-start-menu=main] .start-row,.board-cover[data-start-menu=main] .start-actions{display:contents!important}
 .board-cover[data-start-menu=main] .native-start-label,.board-cover[data-start-menu=main] .start-difficulty,.board-cover[data-start-menu=main] #start-normal,.board-cover[data-start-menu=main] #mode-buttons,.board-cover[data-start-menu=main] #show-advanced,.board-cover[data-start-menu=main] #cover-message,.board-cover[data-start-menu=main] #setup-error{position:absolute!important;margin:0!important;box-sizing:border-box;pointer-events:auto}
-.board-cover[data-start-menu=main] .native-start-label{display:block;color:#fff;font-weight:800;white-space:nowrap;letter-spacing:0;pointer-events:none}
+.board-cover[data-start-menu=main] .native-start-label,.board-cover[data-start-menu=main] .native-front-action{display:block;color:#fff;font-weight:800;white-space:nowrap;letter-spacing:0}
+.board-cover[data-start-menu=main] .native-start-label{pointer-events:none}
+.native-front-action{display:none}
+.board-cover[data-start-menu=main] .native-front-action{position:absolute;margin:0;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;pointer-events:auto}
+.board-cover[data-start-menu=main] .native-front-action:hover:not(:disabled){background:transparent;text-decoration:underline}
+.board-cover[data-start-menu=main] .native-front-action:disabled{color:#ffffff6b;cursor:default}
+.board-cover[data-start-page=front] :is(.native-start-label,.start-difficulty,#start-normal,#show-advanced,#mode-buttons,#cover-message,#setup-error),
+.board-cover:not([data-start-page=front]) .native-front-action{visibility:hidden!important;pointer-events:none!important}
 .board-cover[data-start-menu=main] .start-difficulty{display:flex!important}
 .board-cover[data-start-menu=main] .difficulty-buttons{width:100%!important;height:100%!important}
 .board-cover[data-start-menu=main] .difficulty-buttons,.board-cover[data-start-menu=main] #mode-buttons{min-height:0!important;box-sizing:border-box}
