@@ -33,4 +33,35 @@ body.native-play-only > main,.native-play-only #page-3,.native-play-only #page-3
 .native-play-only .battle-dock[data-gauge-visible="false"]>.timing-panel,.native-play-only .battle-dock[data-gauge-visible="false"]>p,.native-play-only .battle-dock[data-gauge-visible="false"]>.dock-actives{opacity:0;filter:blur(6px);visibility:hidden;pointer-events:none;transition-delay:0s,0s,360ms}
 /* The dock already animates its children when the whole HUD leaves. */
 .native-play-only .battle-dock[data-attack-inactive="true"][data-gauge-visible="false"]>.timing-panel,.native-play-only .battle-dock[data-attack-inactive="true"][data-gauge-visible="false"]>p,.native-play-only .battle-dock[data-attack-inactive="true"][data-gauge-visible="false"]>.dock-actives{opacity:1;filter:blur(0px);visibility:inherit;transition:none}
+/* Start settings menu (ref/GameModeMenu.png). Positions come from NativeStartMenu.layout(). */
+.native-start-iris,.native-start-glass,.native-start-label{display:none}
+.board-cover[data-start-menu]{background:transparent!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+.board-cover[data-start-leaving]{display:flex!important}
+.board-cover[data-start-leaving] #cover-message,.board-cover[data-start-leaving] #setup-error{visibility:hidden!important}
+.board-cover[data-start-menu] .native-start-iris{display:block;position:absolute;inset:0;z-index:0;pointer-events:none}
+.board-cover[data-start-menu] .start-panel{position:relative;z-index:2}
+.board-cover[data-start-menu=main] .native-start-glass{display:block;position:absolute;left:50%;top:50%;z-index:1;border-radius:50%;pointer-events:none}
+.board-cover[data-start-menu=main] .native-start-glass.fallback{border-radius:50%;background:radial-gradient(circle at 38% 32%,#fff 0 3%,#d8f1fb 9%,#5d7f8c 46%,#12191c 74%,#c4e6f4 100%)}
+.board-cover[data-start-menu=main] .start-panel{position:absolute!important;inset:0!important;width:auto!important;height:auto!important;min-width:0!important;max-width:none!important;margin:0!important;padding:0!important;background:transparent!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;transform:none!important;pointer-events:none}
+.board-cover[data-start-menu=main] .start-title-row{display:none!important}
+.board-cover[data-start-menu=main] #setup,.board-cover[data-start-menu=main] #setup-main,.board-cover[data-start-menu=main] .start-row,.board-cover[data-start-menu=main] .start-actions{display:contents!important}
+.board-cover[data-start-menu=main] .native-start-label,.board-cover[data-start-menu=main] .start-difficulty,.board-cover[data-start-menu=main] #start-normal,.board-cover[data-start-menu=main] #mode-buttons,.board-cover[data-start-menu=main] #show-advanced,.board-cover[data-start-menu=main] #cover-message,.board-cover[data-start-menu=main] #setup-error{position:absolute!important;margin:0!important;box-sizing:border-box;pointer-events:auto}
+.board-cover[data-start-menu=main] .native-start-label{display:block;color:#fff;font-weight:800;white-space:nowrap;letter-spacing:0;pointer-events:none}
+.board-cover[data-start-menu=main] .start-difficulty{display:flex!important}
+.board-cover[data-start-menu=main] .difficulty-buttons{width:100%!important;height:100%!important}
+.board-cover[data-start-menu=main] .difficulty-buttons,.board-cover[data-start-menu=main] #mode-buttons{min-height:0!important;box-sizing:border-box}
+.board-cover[data-start-menu=main] .difficulty-buttons button,.board-cover[data-start-menu=main] #mode-buttons button{min-height:0!important;padding:0 4px!important;font-size:var(--start-menu-font)!important;line-height:1!important}
+.board-cover[data-start-menu=main] #start-normal,.board-cover[data-start-menu=main] #show-advanced{min-height:0!important;padding:0!important}
+.board-cover[data-start-menu=main] #cover-message,.board-cover[data-start-menu=main] #setup-error{width:max-content!important;max-width:none!important;text-align:left!important;white-space:nowrap!important;font-size:var(--start-menu-note)!important;line-height:1.3!important;pointer-events:none}
+/* Play and settings buttons share one tone. */
+.board-cover[data-start-menu=main] #start-normal,.board-cover[data-start-menu=main] #show-advanced{background:#ffffff20!important;border:1px solid #d3e4c25c!important;color:#fff!important;box-shadow:none!important;filter:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+.board-cover[data-start-menu=main] #start-normal:hover:not(:disabled),.board-cover[data-start-menu=main] #show-advanced:hover:not(:disabled){background:#ffffff33!important}
+/* Detailed settings float over the blurred start menu. */
+.board-cover[data-start-advanced] .native-start-glass,.board-cover[data-start-advanced] .native-start-label,.board-cover[data-start-advanced] .start-difficulty,.board-cover[data-start-advanced] #start-normal,.board-cover[data-start-advanced] #mode-buttons,.board-cover[data-start-advanced] #show-advanced,.board-cover[data-start-advanced] #cover-message{filter:blur(8px)!important;pointer-events:none!important}
+.board-cover[data-start-menu] .native-start-glass,.board-cover[data-start-menu] .native-start-label,.board-cover[data-start-menu] .start-difficulty,.board-cover[data-start-menu] #mode-buttons,.board-cover[data-start-menu] #cover-message{transition:filter .25s ease}
+.board-cover[data-start-advanced] #setup-advanced{position:absolute!important;left:50%;top:50%;z-index:3;translate:-50% -50%;box-sizing:border-box;width:min(94cqw,850px);max-height:94%;overflow:auto;margin:0;padding:clamp(12px,1.5cqw,22px);border:1px solid var(--ui-border,#edf3e744);border-radius:17px;background:var(--frosted-surface,rgba(25,37,30,.76));backdrop-filter:blur(16px) saturate(1.1);-webkit-backdrop-filter:blur(16px) saturate(1.1);box-shadow:0 12px 32px #00000038;color:var(--ui-text,#edf3e7);text-align:left;pointer-events:auto}
+/* Only the fullscreen toggle stays on the start screen. */
+.play-screen[data-start-menu] .corner-controls>:not(#fullscreen-toggle){display:none!important}
+.play-screen[data-start-menu] #fullscreen-toggle,.play-screen[data-start-menu] #fullscreen-toggle:hover:not(:disabled){color:#fff!important}
+.board-cover[data-start-busy] .start-panel *{pointer-events:none!important}
 @media(prefers-reduced-motion:reduce){.native-play-only .battle-dock>.timing-panel,.native-play-only .battle-dock>p,.native-play-only .battle-dock>.dock-actives{transition:none!important;filter:none!important}}
