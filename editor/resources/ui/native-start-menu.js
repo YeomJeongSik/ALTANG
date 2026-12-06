@@ -14,6 +14,12 @@ const NativeStartMenu={
     this.cover=cover;this.panel=panel;this.screen=$('play-screen');this.host=$('fullscreen-host');
     this.mask=Object.assign(document.createElement('div'),{className:'native-start-iris'});
     this.canvas=Object.assign(document.createElement('canvas'),{className:'native-start-glass'});
+    // Keep the visible image out of WebGL's disposable fullscreen presentation surface.
+    this.image=this.canvas.getContext('2d',{alpha:true,willReadFrequently:true});this.glCanvas=document.createElement('canvas');
+    this.canvas.addEventListener('contextlost',e=>e.preventDefault());
+    this.canvas.addEventListener('contextrestored',()=>this.refresh());
+    this.glCanvas.addEventListener('webglcontextlost',e=>e.preventDefault());
+    this.glCanvas.addEventListener('webglcontextrestored',()=>{this.gl=this.setupGL();this.canvas.classList.toggle('fallback',!this.gl);this.refresh();});
     this.label=Object.assign(document.createElement('span'),{className:'native-start-label',textContent:'게임 시작'});
     this.title=Object.assign(document.createElement('span'),{className:'native-start-title',textContent:'altang'});
     for(const node of [this.mask,this.canvas,this.label,this.title])node.setAttribute('aria-hidden','true');
@@ -34,8 +40,15 @@ const NativeStartMenu={
     this.gl=this.setupGL();if(!this.gl)this.canvas.classList.add('fallback');
     const sync=()=>this.sync();
     new MutationObserver(sync).observe(cover,{attributes:true,subtree:true,attributeFilter:['hidden','data-state','data-settings']});
-    new ResizeObserver(()=>{if(this.mode==='main'){this.layout();this.apply();}}).observe(cover);
-    cover.addEventListener('pointermove',e=>{const b=cover.getBoundingClientRect();this.pointer(e.clientX-b.left,e.clientY-b.top);});
+    new ResizeObserver(()=>this.refresh()).observe(cover);
+    document.addEventListener('fullscreenchange',()=>this.refresh());
+    addEventListener('resize',()=>this.refresh());
+    // Controls and letterbox margins are outside the cover; capture before controls consume the move.
+    this.host.addEventListener('pointermove',e=>{
+      const g=this.geometry;if(this.mode!=='main'||!g)return;
+      const b=cover.getBoundingClientRect();if(!b.width||!b.height)return;
+      this.pointer((e.clientX-b.left)*2*g.cx/b.width,(e.clientY-b.top)*2*g.cy/b.height);
+    },true);
     addEventListener('keydown',e=>this.key(e),true);
     // The prototype hides the pause button as the menu opens; note it first so the menu can open out of it.
     $('new-game').addEventListener('click',()=>{const b=$('pause-indicator');this.pauseWas=!!b&&!b.hidden;},true);
@@ -71,7 +84,7 @@ const NativeStartMenu={
     this.layout();this.t=this.reduced()?this.end():0;this.dir=1;this.apply();this.play();
   },
   reset(){
-    const c=this.cover,was=this.mode;this.stop();this.clear();this.cool();this.warmed=false;this.handoff=false;this.pauseFrom=false;this.releasePause(false);this.mode='';this.leaving=false;this.done=null;this.dir=0;this.t=0;
+    const c=this.cover,was=this.mode;this.stop();this.renderPending=false;this.clear();this.cool();this.warmed=false;this.handoff=false;this.pauseFrom=false;this.releasePause(false);this.mode='';this.leaving=false;this.done=null;this.dir=0;this.t=0;
     this.rowDirection=0;this.rowPosition=0;this.pendingPage='';
     for(const name of ['startMenu','startPage','startBusy','startLeaving','startLoading'])delete c.dataset[name];
     if(c.hidden||c.dataset.state!=='setup')c.removeAttribute('data-start-advanced');
@@ -163,22 +176,31 @@ const NativeStartMenu={
     for(const [id,top] of [['cover-message',note],['setup-error',note+Math.max(18,26*u)]]){this.set($(id),'left',px(x));this.set($(id),'top',px(top));}
     const size=2*this.extent*R,device=Math.max(2,Math.min(1600,Math.round(size*Math.min(2,devicePixelRatio||1))));
     this.canvas.style.width=this.canvas.style.height=px(size);
-    if(this.canvas.width!==device)this.canvas.width=this.canvas.height=device;
+    if(this.glCanvas.width!==device)this.glCanvas.width=this.glCanvas.height=device;
     this.aa=2*this.extent/device;
     try{updateDifficultySelection();updateModeSelection();}catch{}
   },
-  play(){if(!this.frame&&this.mode==='main'){this.last=performance.now();this.frame=requestAnimationFrame(now=>this.tick(now));}},
-  stop(){if(this.frame)cancelAnimationFrame(this.frame);this.frame=0;},
+  play(){if(!this.frame&&this.mode==='main'){this.last||=performance.now();this.frame=requestAnimationFrame(now=>this.tick(now));}},
+  stop(){if(this.frame)cancelAnimationFrame(this.frame);this.frame=0;this.last=0;},
+  refresh(){
+    if(this.mode!=='main')return;
+    this.stop();this.frameKey=null;this.renderPending=false;this.layout();this.play();
+  },
   tick(now){
     this.frame=0;if(this.mode!=='main')return;
-    now=performance.now();const dt=Math.min(64,Math.max(0,now-this.last));this.last=now;
+    // Include rendering time in the timeline; resetting the clock after each draw slows the animation.
+    now=performance.now();let dt=Math.max(0,now-this.last);this.last=now;
     // The page stays invisible until startup ends; hold the timeline until then.
     const starting=document.documentElement.classList.contains('native-starting');
     // A paused new battle draws nothing new by itself; keep the board dirty until its first frame exists.
-    if(this.leaving&&!this.dir){this.wait+=dt;this.warmup();if(this.ready()){this.cool();delete this.cover.dataset.startLoading;this.reverse(this.done);}else{this.cover.dataset.startLoading='';boardDirty=true;try{drawBoard();}catch{}}}
+    if(this.leaving&&!this.dir){this.wait+=dt;this.warmup();if(this.ready()){
+      this.cool();delete this.cover.dataset.startLoading;this.reverse(this.done);
+      // First-frame preparation belongs to the loading phase, not the opening animation.
+      dt=0;this.last=performance.now();
+    }else{this.cover.dataset.startLoading='';boardDirty=true;try{drawBoard();}catch{}}}
     if(this.dir&&!starting){
       this.t+=this.dir*dt*(this.dir<0?1.3:1);
-      if(this.t>=this.end()){this.t=this.end();this.dir=0;this.focusPage();}
+      if(this.dir>0&&this.t>=this.end()){this.t=this.end();this.dir=0;this.focusPage();}
       else if(this.dir<0&&this.t<=0){this.t=0;this.dir=0;const done=this.done;this.done=null;this.apply();done?.();return;}
     }
     if(this.rowDirection){
@@ -191,9 +213,9 @@ const NativeStartMenu={
       }
     }
     const k=1-Math.exp(-dt/70);let moving=false;
-    for(let i=0;i<2;i++){const d=this.target[i]-this.light[i];this.light[i]+=d*k;if(Math.abs(d)>.002)moving=true;}
+    for(let i=0;i<2;i++){const d=this.target[i]-this.light[i];if(Math.abs(d)>.002){this.light[i]+=d*k;moving=true;}else this.light[i]=this.target[i];}
     this.apply();
-    if(this.dir||this.rowDirection||moving||starting||this.leaving)this.play();
+    if(this.dir||this.rowDirection||moving||starting||this.leaving||this.renderPending)this.play();else this.last=0;
   },
   irisEase(x){return x<.5?4*x*x*x:1-(-2*x+2)**3/2;},
   paintIris(g){
@@ -291,28 +313,46 @@ const NativeStartMenu={
     this.handoff=true;this.reverse(()=>{if(this.pauseDriven)this.releasePause(true);close();},true);
   },
   setupGL(){
-    const gl=this.canvas.getContext('webgl',{alpha:true,premultipliedAlpha:true,antialias:false,depth:false,stencil:false});if(!gl)return null;
+    const gl=this.glCanvas.getContext('webgl',{alpha:true,premultipliedAlpha:true,antialias:false,depth:false,stencil:false});if(!gl)return null;
     const shader=(type,source)=>{const s=gl.createShader(type);gl.shaderSource(s,source);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error('START_GLASS_SHADER '+gl.getShaderInfoLog(s));return s;};
     try{
       const program=gl.createProgram();
-      gl.attachShader(program,shader(gl.VERTEX_SHADER,'attribute vec2 a;varying vec2 v;void main(){v=a;gl_Position=vec4(a,0.,1.);}'));
+      // readPixels rows become ImageData rows; flip the shader's Y to keep cursor lighting upright.
+      gl.attachShader(program,shader(gl.VERTEX_SHADER,'attribute vec2 a;varying vec2 v;void main(){v=vec2(a.x,-a.y);gl_Position=vec4(a,0.,1.);}'));
       gl.attachShader(program,shader(gl.FRAGMENT_SHADER,this.fragment));
       gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error('START_GLASS_LINK');
       gl.useProgram(program);
-      gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+      const buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
       const a=gl.getAttribLocation(program,'a');gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,2,gl.FLOAT,false,0,0);
       this.uniforms=Object.fromEntries(['uL','uE','uAA','uA'].map(n=>[n,gl.getUniformLocation(program,n)]));
-      this.canvas.addEventListener('webglcontextlost',e=>e.preventDefault());
-      this.canvas.addEventListener('webglcontextrestored',()=>{this.gl=this.setupGL();this.apply();});
+      this.program=program;this.vertexBuffer=buffer;this.position=a;
+      this.frameKey=null;
       return gl;
     }catch(error){console.warn(error.message);return null;}
   },
   render(alpha){
-    const gl=this.gl;if(!gl||gl.isContextLost())return;const u=this.uniforms;
-    gl.viewport(0,0,this.canvas.width,this.canvas.height);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
+    const gl=this.gl;if(!gl||gl.isContextLost()){this.renderPending=false;return;}const u=this.uniforms;
+    // Bound readback while moving; the first settled frame restores the full layout resolution.
+    const moving=this.dir||this.rowDirection||this.leaving||this.light.some((v,i)=>v!==this.target[i]);
+    const limit=moving?768:1600,w=Math.min(this.glCanvas.width,limit),h=Math.min(this.glCanvas.height,limit),aa=2*this.extent/w;
+    const key=[w,h,...this.light,aa,alpha].join('|');if(key===this.frameKey){this.renderPending=false;return;}
+    gl.useProgram(this.program);gl.bindBuffer(gl.ARRAY_BUFFER,this.vertexBuffer);gl.enableVertexAttribArray(this.position);gl.vertexAttribPointer(this.position,2,gl.FLOAT,false,0,0);
+    gl.viewport(0,0,w,h);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
     // PointLight sits at the cursor, lifted toward the viewer.
-    gl.uniform3f(u.uL,this.light[0],this.light[1],1.25);gl.uniform1f(u.uE,this.extent);gl.uniform1f(u.uAA,this.aa||.01);gl.uniform1f(u.uA,alpha);
+    gl.uniform3f(u.uL,this.light[0],this.light[1],1.25);gl.uniform1f(u.uE,this.extent);gl.uniform1f(u.uAA,aa);gl.uniform1f(u.uA,alpha);
     gl.drawArrays(gl.TRIANGLES,0,3);
+    if(!this.framePixels||this.framePixels.width!==w||this.framePixels.height!==h)this.framePixels=new ImageData(w,h);
+    const pixels=this.framePixels.data;
+    gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+    // A GPU reset can return a blank/solid frame before Context loss arrives. Keep the last good CPU image.
+    if(gl.isContextLost()||gl.getError()!==gl.NO_ERROR||!pixels[(Math.floor(h/2)*w+Math.floor(w/2))*4+3]||pixels[3]>8){
+      if(!this.renderPending)this.renderDeadline=performance.now()+2000;
+      this.renderPending=performance.now()<this.renderDeadline;return;
+    }
+    if(this.canvas.width!==w||this.canvas.height!==h){this.canvas.width=w;this.canvas.height=h;}
+    this.image.putImageData(this.framePixels,0,0);
+    this.frameKey=key;
+    this.renderPending=false;
   },
   // Lens-profile glass disc (MI_Glass body/edge tint, IOR 1.52) lit by one point light; the caustic lands opposite the light.
   fragment:`precision highp float;
