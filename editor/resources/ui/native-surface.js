@@ -99,7 +99,7 @@ const NativeSurface={
     for(const e of SceneProject.world(project).values())if(e.active&&e.visible&&e.collectionVisible!==false){
       const c=e.object.components.find(c=>c.type==='Skybox');if(!c)continue;
       const asset=project.assets.find(a=>a.id===c.environmentId),resource=view.environmentTextures?.get(asset?.metadata.sourceSHA256);
-      if(resource){const inverse=Render3D.inverse(SceneProject.matrix({...SceneProject.transform(),rotation:c.rotation}));view.nativeOpticalEnvironment={texture:resource.texture,rotation:new Float32Array([inverse[0],inverse[1],inverse[2],inverse[4],inverse[5],inverse[6],inverse[8],inverse[9],inverse[10]]),yaw:c.yaw*Math.PI/180,scale:c.intensity};}break;
+      if(resource){const inverse=Render3D.inverse(SceneProject.matrix({...SceneProject.transform(),rotation:e.object.transform.rotation}));view.nativeOpticalEnvironment={texture:resource.texture,rotation:new Float32Array([inverse[0],inverse[1],inverse[2],inverse[4],inverse[5],inverse[6],inverse[8],inverse[9],inverse[10]]),yaw:c.yaw*Math.PI/180,scale:c.intensity};}break;
     }
   },
   shader(material,artifact){

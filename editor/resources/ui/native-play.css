@@ -52,7 +52,7 @@ body.native-play-only > main,.native-play-only #page-3,.native-play-only #page-3
 .board-cover[data-start-leaving] #cover-message,.board-cover[data-start-leaving] #setup-error{visibility:hidden!important}
 .board-cover[data-start-menu] .native-start-iris{display:block;position:absolute;inset:0;z-index:0;pointer-events:none}
 .board-cover[data-start-menu] .start-panel{position:relative;z-index:2}
-.board-cover[data-start-menu=main] .native-start-glass{display:block;position:absolute;left:50%;top:50%;z-index:1;border-radius:50%;pointer-events:none}
+.board-cover[data-start-menu=main] .native-start-glass{display:block;position:absolute;left:50%;top:50%;z-index:1;pointer-events:none}
 .board-cover[data-start-menu=main] .native-start-glass.fallback{border-radius:50%;background:radial-gradient(circle at 38% 32%,#fff 0 3%,#d8f1fb 9%,#5d7f8c 46%,#12191c 74%,#c4e6f4 100%)}
 .board-cover[data-start-menu=main] .start-panel{position:absolute!important;inset:0!important;width:auto!important;height:auto!important;min-width:0!important;max-width:none!important;margin:0!important;padding:0!important;background:transparent!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;transform:none!important;pointer-events:none}
 .board-cover[data-start-menu=main] .start-title-row{display:none!important}
