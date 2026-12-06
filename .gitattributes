@@ -2,3 +2,4 @@
 /reference/** -text -whitespace
 /editor/resources/examples/*.altang -text -whitespace
 /editor/resources/fonts/** -text -whitespace
+team_altang.zip filter=lfs diff=lfs merge=lfs -text
